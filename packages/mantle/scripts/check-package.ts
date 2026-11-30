@@ -31,6 +31,8 @@ try {
     );
   for (const name of names.filter(name => name.startsWith("package/dist/") && name.endsWith(".d.ts"))) {
     const text = (await readFile(resolve(directory, name), "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+    // surface.md: the public types compile without the optional MCP SDK peer.
+    assert.ok(!text.includes("@modelcontextprotocol/"), `${name} names the optional MCP SDK peer`);
     for (const [, path] of text.matchAll(/["'](\.[^"']+)["']/g)) {
       const target = resolve(dirname(name), path!).replace(/\.js$/, ".d.ts");
       if (target.startsWith(resolve("package") + "/"))

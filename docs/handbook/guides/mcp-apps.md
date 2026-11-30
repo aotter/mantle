@@ -299,6 +299,53 @@ ext-apps 2.0.4) gets an "Invalid result for tools/call" error for a non-object
 2025 protocol revisions did: give a tool an App calls an object output. A host's
 tool-result notification reaches the App with any value.
 
+### Prompts and other SDK features: the `server` hook
+
+Core registers tools and App resources and nothing else. For what it does not serve, such as prompts a person picks
+from a client's prompt menu, `mcp(...)` takes `server`, an escape hatch to the official SDK: it receives each request's
+`McpServer` from `@modelcontextprotocol/server`, after Core registered its tools, and calls the SDK's own API. Core
+adds no prompt types or registry and ships no prompts.
+
+```ts
+import type { McpServer } from '@modelcontextprotocol/server';
+import { mcp } from './generated/mcp.js';
+
+declare const db: (env: Env) => D1Database; // as in service composition
+
+export const serveMcp = mcp({
+  db,
+  server(server: McpServer, { caller, surface }) {
+    if (surface !== 'admin' || caller.kind !== 'user') return;
+    server.registerPrompt('weekly_review', { title: 'Weekly review', description: 'Review this week\'s orders.' }, () => ({
+      messages: [{ role: 'user', content: { type: 'text', text: 'List this week\'s orders and flag the late ones.' } }],
+    }));
+  },
+});
+```
+
+- **Annotate the parameter** as the SDK's `McpServer`. Mantle types it `object`, so its own declarations never name
+  the optional SDK peer and a project that does not serve MCP still typechecks without it.
+- **Called per request** on both protocol eras, once the caller is admitted, with `{ request, env, caller, surface }`;
+  it may be async. Choose prompts per caller or endpoint here; listing a prompt grants nothing, and a tool a prompt
+  names is still authorized when called.
+- **Keep it cheap.** It runs for every MCP request the SDK serves, `tools/call` and 2025-era notifications included,
+  not only for prompt requests. Register from data the application already has, and do slow work inside the prompt's
+  own callback, which runs only for `prompts/get`.
+- **Direct clients only.** A host-forwarded caller (one pinned target) may only connect and call `tools/call`, so the
+  prompts and resources the hook registers are served to clients that connect directly. For a cookie session,
+  `prompts/list`, `prompts/get` and `resources/templates/list` count as reads, like `tools/list`.
+- **Core owns `tools/list` and `tools/call`**, with per-caller filtering, paging and the unknown-tool message: inside the
+  hook `server.registerTool(...)` and setting or removing a `tools/*` request handler throw. That guards the obvious
+  calls; it is not a sandbox, so leave the SDK's private tool registry alone.
+- **Stateless.** The server lives for one request and sends no list-change notifications: after the hook every
+  advertised capability has `listChanged: false`, also where the SDK would say `true` (it does for prompts). Anything
+  that needs a session or a server-to-client request does not work.
+- **Errors.** A hook that throws fails the request with HTTP 500. The error is logged to the console, and a host
+  caller's access event records `INTERNAL_ERROR`.
+- Without `server` nothing changes: no `prompts` capability is advertised and `tools/list` is byte-identical.
+
+Decision: [ADR-lite #2189](../../adr/adr-lite-2189-mcp-server-hook.md).
+
 ### Open an App from a host's entry point
 
 Claude can list an App on its Artifacts page, so people open it without asking
