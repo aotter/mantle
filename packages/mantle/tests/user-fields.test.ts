@@ -74,7 +74,7 @@ test("verified identities freeze values, discard unknown fields and lose authori
     }),
   );
   expect(() => userCaller({ id: "host:bad" })).toThrow();
-  expect(() => userRefs(true, 4)).toThrow("version");
+  expect(() => userRefs(true, 3)).toThrow("version");
   expect(() => binds({ userRefs: userRefs(true, 1) }, [{ k: "future" }] as never, caller)).toThrow(
     "Unknown user-reference",
   );

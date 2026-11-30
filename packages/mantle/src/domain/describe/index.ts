@@ -1,5 +1,5 @@
 import type { RuntimePlan } from "../../build/compiler.js";
-import type { PlanRestrict, RestrictTerm } from "../../build/spec/domain/model/RuntimePlan.js";
+import type { PlanRestrict } from "../../build/spec/domain/model/RuntimePlan.js";
 import type { UserFieldSpec } from "../../build/spec/domain/model/UserFields.js";
 import { canonical, hashDefinition } from "./target-hash.js";
 import { targetDefinitions, type TargetDefinition } from "./targets.js";
@@ -50,8 +50,6 @@ function requirements(d: TargetDefinition, surface: string): Requirements {
 export interface AppDescription {
   schemaVersion: 1;
   access: Readonly<Record<string, UserFieldSpec>>;
-  /** Present only for output generated with the gateway's opt-in (#2188); each liftable restrict term carries `lift`. */
-  gateway?: { allValues: "lift-restrict" };
   targets: DescribeTarget[];
 }
 
@@ -105,14 +103,7 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
       },
     })),
   );
-  return JSON.parse(
-    canonical({
-      schemaVersion: 1,
-      access: plan.access?.userFields ?? {},
-      ...(plan.gateway ? { gateway: plan.gateway } : {}),
-      targets,
-    }),
-  ) as AppDescription;
+  return JSON.parse(canonical({ schemaVersion: 1, access: plan.access?.userFields ?? {}, targets })) as AppDescription;
 }
 
 export interface AppChange {
@@ -142,18 +133,13 @@ const combine = (directions: Direction[]): Direction =>
     : directions.length && directions.every(d => d === "narrowed")
       ? "narrowed"
       : "changed";
-/** A term as rows and refusals see it: `lift` (#2188) is compared on its own. */
-const term = (t: RestrictTerm): string => {
-  const { lift: _, ...rest } = t as RestrictTerm & { lift?: true };
-  return canonical(rest);
-};
 /** A policy as an AND of OR-clauses, each a list of terms; a single-term clause (`owner`, `terms`) is a clause of one. */
 const clauses = (p: PlanRestrict[string] | undefined): string[][] =>
   p
     ? [
         ...(p.owner ? [[canonical({ owner: p.owner })]] : []),
-        ...p.terms.map(t => [term(t)]),
-        ...(p.or ?? []).map(c => c.map(term)),
+        ...p.terms.map(t => [canonical(t)]),
+        ...(p.or ?? []).map(c => c.map(canonical)),
       ]
     : [];
 // Clause `c` follows from clause `d` when every disjunct of `d` is one of `c`'s.
@@ -164,12 +150,8 @@ const clauseDirection = (before: string[][], after: string[][]): Direction =>
   before.some(c => !implied(c, after)) ? "widened" : after.some(c => !implied(c, before)) ? "narrowed" : "changed";
 /** The `IN auth.user(...)` terms, wherever they stand: each refuses some callers before SQL (`{ all: true }`, a host
  *  that did not forward the field), whatever rows the rest of the policy matches. */
-const fieldTerms = (p: PlanRestrict[string] | undefined, lifted = false): string[] =>
-  p
-    ? [...p.terms, ...(p.or ?? []).flat().filter(t => !("owner" in t))]
-        .filter(t => !lifted || ("lift" in t && t.lift))
-        .map(term)
-    : [];
+const fieldTerms = (p: PlanRestrict[string] | undefined): string[] =>
+  p ? [...p.terms, ...(p.or ?? []).flat().filter(t => !("owner" in t))].map(canonical) : [];
 /**
  * A Schema's direction: its rows, then the callers refused before SQL (#2128). Widened rows stay widened. A user-field term
  * that disappears admits callers it refused: with fewer rows for the rest, or with a term that refuses others added, no
@@ -177,28 +159,13 @@ const fieldTerms = (p: PlanRestrict[string] | undefined, lifted = false): string
  */
 function schemaDirection(x: PlanRestrict[string] | undefined, y: PlanRestrict[string] | undefined): Direction {
   const rows = clauseDirection(clauses(x), clauses(y));
-  // A kept term that becomes liftable (#2188) admits a gateway's host callers to every row it filtered: widened. One that
-  // stops being liftable refuses them again: narrowed, unless something else already gives a direction.
-  const turned = (p: typeof x, q: typeof y) =>
-    fieldTerms(q, true).some(t => fieldTerms(p).includes(t) && !fieldTerms(p, true).includes(t));
-  if (rows === "widened" || turned(x, y)) return "widened";
+  if (rows === "widened") return rows;
   const before = fieldTerms(x),
     after = fieldTerms(y),
     admits = before.some(t => !after.includes(t)),
     refuses = after.some(t => !before.includes(t));
-  const direction: Direction =
-    rows === "narrowed"
-      ? admits
-        ? "changed"
-        : "narrowed"
-      : admits
-        ? refuses
-          ? "changed"
-          : "widened"
-        : refuses
-          ? "narrowed"
-          : "changed";
-  return direction === "changed" && turned(y, x) ? "narrowed" : direction;
+  if (rows === "narrowed") return admits ? "changed" : "narrowed";
+  return admits ? (refuses ? "changed" : "widened") : refuses ? "narrowed" : "changed";
 }
 function policyDirection(before: PlanRestrict, after: PlanRestrict, scope: boolean): Direction {
   const directions: Direction[] = [];
