@@ -63,6 +63,36 @@ command: every generated `access-targets.ts` value recorded on alpha.1 changes a
   replacement. `behavior` `changed` is reported when `targetHash` differs and nothing else was recorded for the
   target, so a diff against a report saved on alpha.1 reads `behavior` `changed` on every such target.
 
+New in alpha.2, picked up by upgrading with no manifest change:
+
+- **`matchVariant` (#2187).** `@aotter/mantle/describe` exports `matchVariant(describe, request)` beside `matchTarget`.
+  It returns `{ target, variant }`:
+  - `target` is the same object `matchTarget` returns.
+  - `variant.id` is the canonical `view:<name>` or `procedure:<name>` that the Admin router dispatches on
+    `/views/:name`, `/views/:name/export`, `/operations/:name` and `/webmcp/:tool`.
+  - Other routes give `variant: null`, and a gateway then decides on `target`
+    ([the named variant of an Admin route](../reference/describe.md#the-named-variant-of-an-admin-route)).
+  - `matchTarget` is unchanged.
+- **MCP `server` hook (#2189, ADR-lite #2189).** `mcp(tools, { server(server, { request, env, caller, surface }) })`
+  hands the application each request's SDK `McpServer` after Core registers its tools, on both protocol eras, for
+  example to register prompts.
+  - Core keeps `tools/list` and `tools/call`, and every capability stays `listChanged: false`.
+  - Without the hook, nothing changes
+    ([prompts and other SDK features](../guides/mcp-apps.md#prompts-and-other-sdk-features-the-server-hook)).
+- **`mantle generate` names a migration when `schema.sql` changes (#2181).** Rewriting an existing `generated/schema.sql`
+  prints one warning that points to `mantle help migrations`.
+- **Migration order around a deploy (#2184, #2186).**
+  - [Schema migrations](../guides/migrations.md#order-with-a-deploy) splits a migration's changes: additive ones
+    go before the deploy, and tightening ones (`NOT NULL`, a new check or unique index on a table running code writes)
+    go after the new code is live.
+  - [Acceptance](../guides/agent-workflow-acceptance.md#check-data-rules-where-they-hold) tests data rules where
+    request validation is skipped, on a migrated database.
+- **Developer UI shows where each data rule holds (#2190).** A field's required rule reads NOT NULL, to publish or
+  input only; `enum`, `pattern` and bounds are marked input only; Schema `checks` are listed.
+
+Not verified: production upgrade and soak. A gateway that authorizes per variant with `matchVariant` has been checked
+only against the repository's conformance apps.
+
 ### Upgrading to 0.2.3-alpha.1
 
 These notes describe alpha.1; alpha.2 withdraws its fingerprints, `targetHash` formula 2 and `diffApp` changes (above).
