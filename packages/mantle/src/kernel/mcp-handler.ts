@@ -25,8 +25,17 @@ type ReadCatalogue = readonly { readonly name: string; readonly surface: string 
 const BODY_LIMIT = 1024 * 1024;
 /** The SDK's own batch limit (`MAX_BATCH_SIZE`, @modelcontextprotocol/server 2.4.0 dist/index.mjs:39, refused at 515-517). */
 const MAX_BATCH_SIZE = 100;
-/** Methods that only read the catalogue: they suit cached cookie authority. The connect steps name no tool. */
-const CATALOGUE_METHODS = ["initialize", "server/discover", "tools/list", "resources/list", "resources/read"];
+/** Methods that only read the catalogue or what `server` registers: they suit cached cookie authority. The connect steps name no tool. */
+const CATALOGUE_METHODS = [
+  "initialize",
+  "server/discover",
+  "tools/list",
+  "resources/list",
+  "resources/read",
+  "resources/templates/list",
+  "prompts/list",
+  "prompts/get",
+];
 /** Methods whose answer names tools, so it is filtered to what the caller may call. */
 const LISTING_METHODS = ["tools/list", "resources/read"];
 /** The scopes a challenge asks for: the credential’s, plus what the request needs. */
@@ -299,12 +308,13 @@ function readsOnly(messages: readonly unknown[], reads: ReadCatalogue, surface: 
   );
 }
 
-/** The tool a single message names, looked up before the caller is known. */
+/** The tool a single `tools/call` names, looked up before the caller is known (a prompt's name is not a tool's). */
 function namedTool<T extends { readonly name: string }>(
   message: unknown,
   mounted: readonly T[],
 ): { name: unknown; tool?: T } {
-  const name = isRecord(message) && isRecord(message.params) ? message.params.name : undefined;
+  const name =
+    isRecord(message) && message.method === "tools/call" && isRecord(message.params) ? message.params.name : undefined;
   return { name, tool: mounted.find(tool => tool.name === name) };
 }
 

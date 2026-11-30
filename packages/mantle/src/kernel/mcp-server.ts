@@ -93,7 +93,7 @@ export async function serveTools<Env, Database, Handlers>(
 ): Promise<Response> {
   const pending: unknown[] = [];
   let settled = false;
-  const handler = sdk.createMcpHandler(async ({ era }) => buildServer(sdk, serving, era === "legacy"), {
+  const handler = sdk.createMcpHandler(({ era }) => buildServer(sdk, serving, era === "legacy"), {
     legacy: "stateless",
     maxRequestBodySize: 1024 * 1024,
     onerror: error => (settled ? log(error) : void pending.push(error)),
@@ -252,15 +252,18 @@ async function buildServer<Env, Database, Handlers>(
     server.server.setRequestHandler("tools/call", () => ({ content: [] }));
   }
   if (options.server) {
-    // The application's hook adds what Core does not serve. The catalogue stays Core's, and a stateless server never
-    // sends list changes, whatever the SDK advertises for what the hook registers.
-    const set = server.server.setRequestHandler.bind(server.server);
+    // The application's hook adds what Core does not serve. The catalogue stays Core's (a guard on the public calls that
+    // would replace it, not a sandbox), and a stateless server never sends list changes, whatever the SDK advertises for
+    // what the hook registers.
+    const set = server.server.setRequestHandler.bind(server.server),
+      remove = server.server.removeRequestHandler.bind(server.server);
     const owned = () => {
       throw new TypeError("mcp server: tools/list and tools/call are Core's; the hook adds other capabilities.");
     };
     server.registerTool = owned;
     server.server.setRequestHandler = ((method: string, handler: never) =>
       method.startsWith("tools/") ? owned() : set(method as never, handler)) as typeof set;
+    server.server.removeRequestHandler = method => (method.startsWith("tools/") ? owned() : remove(method));
     const { request, env, caller, surface } = serving;
     await options.server(server, { request, env, caller, surface });
     const capabilities = server.server.getCapabilities();

@@ -73,11 +73,13 @@ export interface Options<Env, Database> extends GatewayOptions {
   /**
    * An escape hatch to the official SDK: called on each MCP request with that request's `McpServer`, after Core
    * registered its tools and App resources, to register what Core does not serve (prompts, for example). `tools/list` and
-   * `tools/call` stay Core's (`registerTool` and their handlers throw), the server is stateless, and every capability is
-   * advertised with `listChanged: false`. It runs once the caller is admitted, on both protocol eras.
+   * `tools/call` stay Core's (`registerTool` and setting or removing their handlers throw), the server is stateless, and
+   * every capability is advertised with `listChanged: false`. It runs once the caller is admitted, on both protocol eras.
+   * Annotate the parameter as the SDK's `McpServer`: it is typed `object` here so this declaration never names the
+   * optional peer, and a method parameter accepts the narrower annotation.
    */
   server?(
-    server: import("@modelcontextprotocol/server").McpServer,
+    server: object,
     context: {
       readonly request: Request;
       readonly env: Env;

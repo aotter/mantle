@@ -349,7 +349,7 @@ the connect step (`initialize` or `server/discover`).
 `tools: { listChanged: false }`, and `resources: { listChanged: false }` when the
 endpoint registers App resources for the request: a stateless server sends no
 list-change notifications. `server(server, { request, env, caller, surface })` is an escape hatch to the official SDK:
-it gets each request's `McpServer` after Core registered its tools, to register what Core does not serve (prompts, for
+it gets each request's `McpServer` (typed `object`; annotate it) after Core registered its tools, to register what Core does not serve (prompts, for
 example); `tools/list` and `tools/call` stay Core's and every capability keeps `listChanged: false`
 ([the `server` hook](../guides/mcp-apps.md#prompts-and-other-sdk-features-the-server-hook)).
 The scope floor defaults to `["mcp"]` for every credential except cookie sessions;

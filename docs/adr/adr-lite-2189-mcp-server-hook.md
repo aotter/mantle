@@ -1,7 +1,8 @@
 # ADR-lite: The application gets each request's MCP SDK server
 
 **Status:** Accepted, issue #2189. Adds the `mcp(...)` option `server`, an application seam (`mcp-server-hook`). No
-grammar, no new export, no new dependency. Additive: an application that does not set it is served byte for byte as
+grammar, no new export, no new dependency: the option types its parameter `object`, so no declaration names the optional
+SDK peer. Additive: an application that does not set it is served byte for byte as
 before.
 
 ## Context
@@ -25,11 +26,11 @@ before.
    SDK's own API (`server.registerPrompt(...)`). `caller` and `surface` let it choose per caller or endpoint; Core adds
    no policy, no prompt types, no prompt registry and no manifest kind. #284 stays closed: Core ships no prompts.
 2. **Core keeps what it owns.** `tools/list` and `tools/call`, with the catalogue wrappers (the unknown-tool message,
-   `toolsPageSize` paging) and per-caller filtering: inside the hook `server.registerTool` and setting a `tools/*`
-   handler throw. The server stays stateless: after the hook every advertised capability has `listChanged: false`, even
+   `toolsPageSize` paging) and per-caller filtering: inside the hook `server.registerTool` and setting or removing a
+   `tools/*` handler throw. That guards the obvious calls and is not a sandbox. The server stays stateless: after the hook every advertised capability has `listChanged: false`, even
    where the SDK would advertise `true` (it does for prompts once one is registered).
 3. **Errors are the application's.** A hook that throws fails the request with the SDK's server error (HTTP 500),
-   logged as any failed MCP request is.
+   logged to the console; a host caller's access event records `INTERNAL_ERROR`.
 4. **Without the hook nothing changes:** no `prompts` capability, and `tools/list` is byte-identical.
 5. **Startup.** The hook runs in the SDK-side module that loads on the first MCP request; the MCP startup graph does not
    grow.
@@ -38,6 +39,10 @@ before.
 
 - The application can register anything the SDK offers on a request-scoped, stateless server (prompts, other
   resources, completions). What needs a session or server-to-client requests does not work, as for Core's own tools.
-- The option's type is the SDK's `McpServer`, so the application compiles against the SDK version Core peers on; an SDK
-  major upgrade can change what the hook sees. That is the price of not wrapping it.
+- The parameter is typed `object` so Mantle's declarations compile without the optional SDK peer
+  (`scripts/check-package.ts` checks that none names it). The application annotates it as the SDK's `McpServer`, which
+  a method parameter accepts, and compiles against the SDK version Core peers on; an SDK major upgrade can change what
+  the hook sees. That is the price of not wrapping it.
+- Host-forwarded callers may only connect and call tools, so what the hook registers reaches direct clients. For a
+  cookie session, prompt reads count as catalogue reads.
 - Checked by `packages/mantle/tests/mcp-server-hook.test.ts` on both eras and the `mcp-server-hook` seam.
