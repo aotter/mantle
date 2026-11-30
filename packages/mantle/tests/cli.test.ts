@@ -73,22 +73,23 @@ test("generate points to mantle help migrations only when an existing schema.sql
     const run = (...args: string[]) =>
       spawnSync("node", [cli, "generate", "bun-sqlite", "generated", source, ...args], { cwd: dir, encoding: "utf8" });
     const hint = "warning: generated/schema.sql changed. Databases built from the earlier generated/schema.sql";
+    const quiet = (r: ReturnType<typeof run>) => [r.status, r.stderr.includes(hint)];
     await notes({ label: { type: "string" } });
-    expect(run().stderr).not.toContain(hint); // a first generation has no earlier database
-    expect(run().stderr).not.toContain(hint); // unchanged
+    expect(quiet(run())).toEqual([0, false]); // a first generation has no earlier database
+    expect(quiet(run())).toEqual([0, false]); // unchanged
     await notes({ label: { type: "string" }, body: { type: "string" } });
     const check = run("--check");
-    expect([check.status, check.stderr.includes(hint)]).toEqual([1, false]); // --check reports staleness only
+    expect(quiet(check)).toEqual([1, false]); // --check reports staleness only
     const changed = run();
     expect(changed.status).toBe(0);
     expect(changed.stderr).toContain(
-      `${hint} do not change: generate and the runtime run no DDL. If \`git diff -- generated/schema.sql\` changes a table, write a migration from that diff and apply it with your own tooling (mantle help migrations).`,
+      `${hint} do not change: generate and the runtime run no DDL. If \`git diff -- generated/schema.sql\` shows a change, write a migration from that diff and apply it with your own tooling; \`mantle help migrations\` says what each change needs and when to apply it, since a tightening change waits until the new code is live.`,
     );
-    expect(run().stderr).not.toContain(hint); // once per change
+    expect(quiet(run())).toEqual([0, false]); // once per change
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 test("generate creates valid Wrangler config; edits preserve unrelated keys, comments and idempotence", async () => {
   const dir = await mkdtemp(join(tmpdir(), "next-cli-"));
