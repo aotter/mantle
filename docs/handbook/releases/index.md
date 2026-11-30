@@ -36,7 +36,8 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ### Upgrading to 0.2.3-alpha.2
 
-Pin the three Mantle packages to `0.2.3-alpha.2` and move Better Auth with them.
+Pin the three Mantle packages to `0.2.3-alpha.2`, move Better Auth with them, and regenerate with your application's
+command: every generated `access-targets.ts` value recorded on alpha.1 changes again.
 
 - **Breaking: Better Auth peers (#2179, #2182).** `better-auth`, `@better-auth/core` and `@better-auth/oauth-provider`
   `1.7.16` → `1.7.20`; move every Better Auth package you install (`@better-auth/mcp`, `@better-auth/cimd`,
@@ -46,8 +47,25 @@ Pin the three Mantle packages to `0.2.3-alpha.2` and move Better Auth with them.
 - **Generated output no longer depends on source order.** `mantle generate` reads manifests in the order of their
   paths, whatever order the command line or a shell glob lists them in. An application that passed its manifests in
   another order regenerates once: declarations move inside the generated files, and `access-targets.ts` is unchanged.
+- **Breaking: `targetHash` is back to the 0.2.2 formula (ADR-0047, amended 2026-11-30).** Formula 2 of alpha.1 → the
+  0.2.2 formula, one hash over the target's whole definition; no replacement for formula 2. Every pin recorded on
+  alpha.1, and every value in alpha.1's `access-targets.ts`, changes again: a host re-reads describe after upgrading,
+  and one still holding an alpha.1 pin gets 412 `TARGET_HASH_MISMATCH` before any data. For an application without a
+  GET View Trigger, describe output and `access-targets.ts` equal 0.2.2's, so pins recorded on 0.2.2 are valid again.
+  A GET View Trigger is part of its View's `targetHash`, as an http Trigger is of its Procedure's, and its `rest:GET`
+  target has a pin of its own.
+- **Breaking: describe fingerprints are removed.** `_meta.behaviorHash`, `_meta.exposureHash`, `_meta.exposure`,
+  `_meta.targetHashV1` and the report's `targetHashVersion` → absent; no replacement. Compare `targetHash` to see
+  whether a target changed.
+- **Breaking: `diffApp` reports as in 0.2.2.** An http Trigger whose path alone changed, `triggers` `changed` →
+  `triggers` `widened`; a `rest:` target that only moved, one `exposure` `changed` record → one removed (`narrowed`)
+  and one added (`widened`) target; the `*` `targetHashVersion` line, `exposure` records and `unverified` → none; no
+  replacement. `behavior` `changed` is reported when `targetHash` differs and nothing else was recorded for the
+  target, so a diff against a report saved on alpha.1 reads `behavior` `changed` on every such target.
 
 ### Upgrading to 0.2.3-alpha.1
+
+These notes describe alpha.1; alpha.2 withdraws its fingerprints, `targetHash` formula 2 and `diffApp` changes (above).
 
 Pin the three Mantle packages to `0.2.3-alpha.1`, upgrade `@aotter/mantle/describe` wherever a gateway uses it at the
 same time as Core, and regenerate with your application's command: every generated `access-targets.ts` value changes.
