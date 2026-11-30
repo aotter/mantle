@@ -50,13 +50,19 @@ function requirements(d: TargetDefinition, surface: string): Requirements {
 export interface AppDescription {
   schemaVersion: 1;
   access: Readonly<Record<string, UserFieldSpec>>;
+  /** Present only when the application's gateway opts in (#2188): a host caller's `{ all: true }` lifts restrict terms. */
+  gateway?: { allValues: "lift-restrict" };
   targets: DescribeTarget[];
+}
+/** What a report cannot read from manifests: the gateway configuration the application passes its surfaces. */
+export interface DescribeOptions {
+  readonly gateway?: { readonly allValues?: "lift-restrict" };
 }
 
 const listed = (schema: DescribeTarget["inputSchema"]) =>
   localizedSchema(schema, "en") as DescribeTarget["inputSchema"];
 /** A report of sealed declarations; no SQL or row values leave this function. */
-export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
+export async function describeApp(plan: RuntimePlan, options?: DescribeOptions): Promise<AppDescription> {
   const scope = (d: TargetDefinition) =>
     Object.fromEntries(
       d.schemas.map(name => {
@@ -103,7 +109,10 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
       },
     })),
   );
-  return JSON.parse(canonical({ schemaVersion: 1, access: plan.access?.userFields ?? {}, targets })) as AppDescription;
+  const gateway = options?.gateway?.allValues === "lift-restrict" ? { gateway: { allValues: "lift-restrict" } } : {};
+  return JSON.parse(
+    canonical({ schemaVersion: 1, access: plan.access?.userFields ?? {}, ...gateway, targets }),
+  ) as AppDescription;
 }
 
 export interface AppChange {
@@ -191,6 +200,16 @@ export function diffApp(a: AppDescription, b: AppDescription): AppChange[] {
   const changes: AppChange[] = [],
     old = new Map(a.targets.map(t => [t._meta.id, t])),
     next = new Map(b.targets.map(t => [t._meta.id, t]));
+  // App-level (#2188): turning the gateway's lift on admits a host's `{ all: true }` to every restrict field term.
+  const [lift, lifted] = [a.gateway?.allValues, b.gateway?.allValues];
+  if (lift !== lifted)
+    changes.push({
+      id: "app",
+      field: "gateway.allValues",
+      direction: lifted ? "widened" : "narrowed",
+      before: lift,
+      after: lifted,
+    });
   for (const id of [...new Set([...old.keys(), ...next.keys()])].sort()) {
     const before = old.get(id),
       after = next.get(id);

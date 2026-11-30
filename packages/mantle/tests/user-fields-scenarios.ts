@@ -5,6 +5,7 @@ import type { Caller } from "../src/kernel/contracts.js";
 const system: Caller = { kind: "system", reason: "attrs-seed" };
 type Fields = Readonly<Record<string, string | number | readonly (string | number)[] | { readonly all: true }>>;
 type MakeCaller = typeof import("../src/kernel/user-caller.js").userCaller;
+type MakeHost = typeof import("../src/kernel/host-caller.js").hostCaller;
 
 const titles = (rows: { title: string }[]) => rows.map(r => r.title).sort();
 const code = async (run: () => Promise<unknown>) =>
@@ -19,6 +20,8 @@ export async function verifyUserFields(
   makeCaller: MakeCaller,
   /** Paged View functions by name (`paged/views/<name>.ts`), when the harness loads them. */
   pages?: Readonly<Record<string, Function>>,
+  /** The same module instance's `hostCaller`, for the gateway's restrict lift (#2188). */
+  makeHost?: MakeHost,
 ): Promise<number> {
   const sales = (id: string, values: Fields = {}, extra: Record<string, unknown> = {}): Caller =>
     makeCaller(
@@ -377,7 +380,7 @@ export async function verifyUserFields(
     "INPUT_VALIDATION_FAILED",
     "even { all: true } cannot SET the partition",
   );
-  await verifyRestrictOr(app, db, makeCaller, is, pages);
+  await verifyRestrictOr(app, db, makeCaller, is, pages, makeHost);
   return checks;
 }
 
@@ -388,6 +391,7 @@ async function verifyRestrictOr(
   makeCaller: MakeCaller,
   is: (actual: unknown, expected: unknown, label: string) => void,
   pages?: Readonly<Record<string, Function>>,
+  makeHost?: MakeHost,
 ): Promise<void> {
   const fields = {
     ownerOrgIds: { type: "string", multiple: true },
@@ -448,6 +452,7 @@ async function verifyRestrictOr(
   );
   const allOwners = as("staff", { ownerOrgIds: { all: true } });
   is(await code(() => view("my-docs", allOwners)), "AUTH_DENIED", "{ all: true } in an OR-clause is refused");
+  if (makeHost) await verifyLiftRestrict(app, db, makeHost, is, ids, pages);
   is(await code(() => view("my-docs", { kind: "anonymous" })), "UNAUTHENTICATED", "an anonymous caller is refused");
   // Writes carry the same clause: a caller neither creator nor owner changes nothing.
   const rename = (caller: Caller, title: string, to: string) =>
@@ -465,4 +470,88 @@ async function verifyRestrictOr(
   is(await remove(as("o", { ownerOrgIds: ["o1"] }), "d3"), "ok", "delete: owner only");
   is(await remove(as("c1", { ownerOrgIds: [] }), "d2"), "ok", "delete: creator only");
   is(titles((await docs(system).find({})).rows), ["d1", "d4"], "refused writes changed nothing");
+}
+
+/**
+ * A gateway's `allValues: "lift-restrict"` (ADR-0046 amendment, #2188): a host caller's `{ all: true }` satisfies a
+ * restrict's `IN auth.user` terms on that field, on reads, paged reads (as Admin's export reads) and Procedure writes.
+ * Without the option the same host is refused; other fields of a clause keep their rules.
+ */
+async function verifyLiftRestrict(
+  app: any,
+  db: any,
+  makeHost: MakeHost,
+  is: (actual: unknown, expected: unknown, label: string) => void,
+  ids: Readonly<Record<string, string>>,
+  pages?: Readonly<Record<string, Function>>,
+): Promise<void> {
+  const fields = {
+    tier: { type: "string", multiple: false },
+    ownerOrgIds: { type: "string", multiple: true },
+    orgIds: { type: "string", multiple: true },
+  } as const;
+  const host = (user: Fields, lift = true): Caller =>
+    makeHost(
+      {
+        v: 1,
+        tenant: "example",
+        layer: "member",
+        user: { id: "staff", ...user },
+        authenticatedAs: "fresh",
+        credential: "session",
+        requestId: "lift",
+      },
+      { tenant: "example", fields, ...(lift ? { allValues: "lift-restrict" as const } : {}) },
+    );
+  const view = (name: string, caller: Caller, input: object = {}) =>
+    app.views[name](db, caller, input) as Promise<{ title: string }[]>;
+  const all = ["d1", "d2", "d3", "d4"];
+  const every = host({ ownerOrgIds: { all: true } });
+  is(titles(await view("my-docs", every)), all, "lift: an OR-clause term reads every row");
+  is(titles(await view("my-doc", every, { id: ids.d3 })), ["d3"], "lift: a single read of another author's row");
+  if (pages?.["my-docs"]) {
+    const page = await pages["my-docs"](db, every, {}, { limit: 10 });
+    is(titles(page.rows), all, "lift: a paged read, as Admin's export reads");
+  }
+  is(
+    await code(() => view("my-docs", host({ ownerOrgIds: { all: true } }, false))),
+    "AUTH_DENIED",
+    "lift: off by default, the same host is refused",
+  );
+  // Field by field. `member-docs` is (orgIds OR ownerOrgIds) AND (uid OR ownerOrgIds): a lifted term makes its clause
+  // true; a forwarded field keeps its values; an `= auth.uid()` term is never lifted; an unforwarded field is 412.
+  is(
+    titles(await view("member-docs", host({ ownerOrgIds: { all: true }, orgIds: [] }))),
+    all,
+    "lift: a field in every clause reads every row",
+  );
+  is(
+    titles(await view("member-docs", host({ orgIds: { all: true }, ownerOrgIds: ["o3"] }))),
+    ["d4"],
+    "lift: a mixed OR-clause with one field lifted; the other clause keeps its uid and values",
+  );
+  is(await code(() => view("member-docs", host({}))), "HOST_CONTRACT", "lift: neither field forwarded is 412");
+  is(
+    await code(() => view("member-docs", host({ ownerOrgIds: { all: true } }))),
+    "HOST_CONTRACT",
+    "lift: an unforwarded field of the same clause is still 412",
+  );
+  // A single-term restrict, and Procedure writes.
+  is(
+    (await view("tier-orders", host({ tier: { all: true } }))).length,
+    (await view("all-orders", system)).length,
+    "lift: a single-term restrict reads every row",
+  );
+  is(
+    await code(() => app.procedures["rename-doc"](db, every, { id: ids.d3, title: "d3" })),
+    "ok",
+    "lift: a Procedure UPDATE reaches another author's row",
+  );
+  is(
+    await code(() =>
+      app.procedures["rename-doc"](db, host({ ownerOrgIds: { all: true } }, false), { id: ids.d3, title: "d3" }),
+    ),
+    "AUTH_DENIED",
+    "lift: a Procedure write without the option is refused",
+  );
 }

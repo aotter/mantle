@@ -33,8 +33,11 @@ const anyOf = (raw: SqlNode) =>
   raw[1]?.ColumnRef &&
   raw[5]?.ParamRef &&
   /^ (IN \(SELECT value FROM json_each\(|= ANY\()/.test(raw[3]);
-// A scope prints `/*s:field*/ kept /*|*/ kept OR 1 = 1 /*;*/`, so `{ all: true }` drops it; any other anyOf is a restrict, which it never lifts.
+// A scope prints `/*s:field*/ kept /*|*/ kept OR 1 = 1 /*;*/`, so `{ all: true }` drops it. A restrict term prints the
+// same pair marked `r`, which only a gateway's opt-in drops, for its host callers (#2188): an index offered for
+// `{ all: true }` callers must still serve it.
 const scopeTerm = (raw: SqlNode) => typeof raw?.[0] === "string" && raw[0].startsWith("/*s:");
+const marked = (raw: SqlNode) => typeof raw?.[0] === "string" && /^\/\*[sr]:/.test(raw[0]);
 const restricts = (n: SqlNode): boolean =>
   !!n &&
   typeof n === "object" &&
@@ -208,6 +211,7 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
     // Columns an OR compares to a value, as `fixed` tests an equality (a restrict OR-clause, #2105, or the View's own SQL):
     // an OR fixes none of them, so they only guide the refusal.
     const either = (n: SqlNode): void => {
+      if (marked(n?.Raw?.parts)) return either(n.Raw.parts[1]);
       const raw = n?.Raw?.parts,
         e = n?.A_Expr,
         col = anyOf(raw)
@@ -227,7 +231,7 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
       // `col IN auth.user(field)` (a scope or restrict) never fixes a prefix (#1644): the plan is prepared for a set, so
       // native ORDER BY after it reads and sorts all the caller's rows. It is only remembered for the refusal's guidance.
       const raw = n?.Raw?.parts;
-      if (scopeTerm(raw)) return fixed(raw[1]);
+      if (marked(raw)) return fixed(raw[1]);
       if (anyOf(raw)) {
         const col = resolve(raw[1], false);
         if (col && col.source === base!.fields.get("id")?.source) base!.sets.add(col.name);

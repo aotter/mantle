@@ -22,6 +22,9 @@ export type RowValue =
       readonly scope?: true;
       /** A term of a restrict OR-clause (#2105): a missing or empty value binds an empty set, so the other terms decide. */
       readonly any?: true;
+      /** A restrict term: printed twice like a scope term, its always-true form kept only for a host caller's
+       *  `{ all: true }` behind a gateway that opted in (#2188). */
+      readonly lift?: true;
     };
 /** `eq`: `column = value`. `ttl`: `column IS NULL OR column > value`. `admin`: published, or the bound caller holds the admin layer. */
 export type RowTerm =
@@ -51,7 +54,8 @@ export function protectedColumns(s: RowSchema, restrict?: PlanRestrict[string]):
     ...(restrict?.or ?? []).flat().map(t => ("owner" in t ? t.owner : t.column)),
   ];
 }
-/** `swappable`: a Schema scope term, which `{ all: true }` drops at run time; a target's restrict term is never swappable. */
+/** `swappable`: a Schema scope term, which `{ all: true }` drops at run time; otherwise a target's restrict term, which
+ *  only a gateway's opt-in lets a host caller's `{ all: true }` lift (#2188). */
 export function userScopeTerm(
   scope: UserScope,
   swappable = false,
@@ -65,7 +69,7 @@ export function userScopeTerm(
       field: scope.field,
       type: scope.type,
       multiple: true,
-      ...(swappable ? { scope: true as const } : {}),
+      ...(swappable ? { scope: true as const } : { lift: true as const }),
       ...(any ? { any: true as const } : {}),
     },
   ];

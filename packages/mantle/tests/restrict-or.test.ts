@@ -6,9 +6,9 @@ import { resolve } from "node:path";
 import { parseRestrict } from "../src/build/spec/domain/model/UserFields.js";
 import { compilePlan, d1Dialect } from "../src/build/compiler.js";
 import { describeApp, diffApp } from "../src/domain/describe/index.js";
-import { userBinds, userRefs } from "../src/kernel/user-fields.js";
+import { scoped, userBinds, userRefs } from "../src/kernel/user-fields.js";
 import { userCaller } from "../src/kernel/user-caller.js";
-import { hostCaller } from "../src/kernel/host-caller.js";
+import { gatewayCaller, hostCaller } from "../src/kernel/host-caller.js";
 import { generateOrThrow, link, loadFixtureSources, writeGenerated } from "./apps/link.js";
 import { mantleProps } from "./gateway-fixture.js";
 
@@ -493,38 +493,46 @@ test("host callers: a field the host did not forward is 412 inside a clause too;
   }
 });
 
-test("bind capability: output with an OR-clause needs USER_REFS_V2, and a V1-only runtime refuses it instead of misreading binds", async () => {
-  const v1 = await generate(docs(), view("author_id = auth.uid() AND org IN auth.user('ownerOrgIds')"));
-  const v2 = await generate(docs(), view(OR));
-  if (typeof v1 === "string" || typeof v2 === "string") throw Error(String(v1) + String(v2));
+test("bind capability: output with a restrict field term needs USER_REFS_V3, and a V1/V2 runtime refuses it instead of leaving its marks in SQL", async () => {
+  // A field scope and an owner restrict bind user values but no restrict field term.
+  const v1 = await generate(
+    docs([["member", "id"]], "member IN auth.user('teams')"),
+    view("author_id = auth.uid()", "SELECT id, title FROM docs", "internal"),
+  );
+  const single = await generate(docs(), view("author_id = auth.uid() AND org IN auth.user('ownerOrgIds')"));
+  const or = await generate(docs(), view(OR));
+  if (typeof v1 === "string" || typeof single === "string" || typeof or === "string")
+    throw Error(String(v1) + String(single) + String(or));
   expect(v1["generated.ts"]).toContain("USER.userRefs(true, 1)");
-  expect(v2["generated.ts"]).toContain("USER.userRefs(true, 2)");
-  expect(Object.values(v2).some(code => code.includes("USER.userRefs(true, 1)"))).toBe(false);
-  // This runtime links both; an unknown version still fails.
-  expect(() => userRefs(true, 1)).not.toThrow();
-  expect(() => userRefs(true, 2)).not.toThrow();
-  expect(() => userRefs(true, 3)).toThrow("version");
-  // A runtime that knows only V1 (the user-fields module before #2105) fails to load the OR output.
-  const dir = resolve(directory, "v1-runtime"),
+  for (const output of [single, or]) {
+    expect(output["generated.ts"]).toContain("USER.userRefs(true, 3)");
+    expect(output["generated.ts"]).toContain("/*r:ownerOrgIds*/");
+    expect(Object.values(output).some(code => /USER\.userRefs\(true, [12]\)/.test(code))).toBe(false);
+  }
+  // This runtime links every version; an unknown one still fails.
+  for (const version of [1, 2, 3]) expect(() => userRefs(true, version)).not.toThrow();
+  expect(() => userRefs(true, 4)).toThrow("version");
+  // A runtime that knows only V1 and V2 (the user-fields module before #2188) fails to load the output.
+  const dir = resolve(directory, "v2-runtime"),
     kernel = resolve(import.meta.dir, "../src/kernel");
   await mkdir(dir, { recursive: true });
   await writeFile(
-    resolve(dir, "user-fields-v1.ts"),
+    resolve(dir, "user-fields-v2.ts"),
     [
       `export * from ${JSON.stringify(resolve(kernel, "user-fields.ts"))};`,
       `import { userRefs as current } from ${JSON.stringify(resolve(kernel, "user-fields.ts"))};`,
       `import { ContractError } from ${JSON.stringify(resolve(kernel, "contract-error.ts"))};`,
       "export const userRefs = (sqlite: boolean, version: number) => {",
-      '  if (version !== 1) throw new ContractError("USER_REFS_VERSION", "User-reference bind version differs.");',
+      '  if (version !== 1 && version !== 2) throw new ContractError("USER_REFS_VERSION", "User-reference bind version differs.");',
       "  return current(sqlite, version);",
       "};",
     ].join("\n"),
   );
   await writeFile(
     resolve(dir, "generated.ts"),
-    link(v2["generated.ts"]!.replace('"@aotter/mantle/internal/user-fields"', '"USER_FIELDS_V1"')).replace(
-      '"USER_FIELDS_V1"',
-      JSON.stringify(resolve(dir, "user-fields-v1.ts")),
+    link(or["generated.ts"]!.replace('"@aotter/mantle/internal/user-fields"', '"USER_FIELDS_V2"')).replace(
+      '"USER_FIELDS_V2"',
+      JSON.stringify(resolve(dir, "user-fields-v2.ts")),
     ),
   );
   const code = await import(resolve(dir, "generated.ts")).then(
@@ -532,4 +540,84 @@ test("bind capability: output with an OR-clause needs USER_REFS_V2, and a V1-onl
     (e: any) => e?.code ?? String(e),
   );
   expect(code).toBe("USER_REFS_VERSION");
+});
+
+test("gateway lift (#2188): only a host caller of an opted-in gateway lifts a restrict term, field by field", () => {
+  const fields = {
+    handlers: { type: "string" as const, multiple: true },
+    units: { type: "string" as const, multiple: true },
+  };
+  const recipe = (field: string) =>
+    ({ k: "user", field, type: "string", multiple: true, any: true, lift: true }) as const;
+  const host = (user: Record<string, unknown>, allValues?: "lift-restrict") =>
+    hostCaller(mantleProps({ layer: "member", user: { id: "c1", ...user } as never }), {
+      tenant: "example",
+      fields,
+      ...(allValues ? { allValues } : {}),
+    });
+  const failure = (run: () => unknown) => {
+    try {
+      return run();
+    } catch (e: any) {
+      return [e?.code, e?.status];
+    }
+  };
+  const lifted = host({ handlers: { all: true }, units: [] }, "lift-restrict");
+  for (const sqlite of [true, false]) {
+    const bind = userBinds(sqlite);
+    // Off by default: the same host, an application caller and an app credential are refused as before.
+    for (const caller of [
+      host({ handlers: { all: true }, units: [] }),
+      userCaller({ id: "u", handlers: { all: true } }, { fields }),
+      userCaller({ id: "u", handlers: { all: true } }, { fields, credential: "oauth" }),
+    ])
+      expect(failure(() => bind(recipe("handlers"), caller))).toEqual(["AUTH_DENIED", undefined]);
+    // On: the lifted field binds the empty set and keeps its always-true form; the other field keeps its values.
+    expect(bind(recipe("handlers"), lifted)).toBe(sqlite ? "[]" : "{}");
+    expect(bind(recipe("units"), lifted)).toBe(sqlite ? "[]" : "{}");
+    expect(bind(recipe("units"), host({ handlers: { all: true }, units: ["u1"] }, "lift-restrict"))).toBe(
+      sqlite ? '["u1"]' : '{"u1"}',
+    );
+    // An unforwarded field is still the host's contract error, lifted neighbour or not.
+    expect(failure(() => bind(recipe("units"), host({ handlers: { all: true } }, "lift-restrict")))).toEqual([
+      "HOST_CONTRACT",
+      412,
+    ]);
+    expect(failure(() => bind(recipe("handlers"), host({}, "lift-restrict")))).toEqual(["HOST_CONTRACT", 412]);
+    // The surfaces' gateway option reaches the host caller they resolve.
+    const viaGateway = (allValues?: "lift-restrict") =>
+      gatewayCaller(
+        { props: { mantle: mantleProps({ layer: "member", user: { id: "c1", handlers: { all: true } } as never }) } },
+        { tenant: "example", ...(allValues ? { allValues } : {}) },
+        fields,
+      );
+    expect(bind(recipe("handlers"), viaGateway("lift-restrict"))).toBe(sqlite ? "[]" : "{}");
+    expect(failure(() => bind(recipe("handlers"), viaGateway()))).toEqual(["AUTH_DENIED", undefined]);
+  }
+  // `r` marks a restrict term, `s` a scope term; an `= auth.uid()` term is never marked, so never lifted.
+  const sql = "/*r:handlers*/A/*|*/A OR 1 = 1/*;*/ OR /*r:units*/U/*|*/U OR 1 = 1/*;*/ AND /*s:handlers*/S/*|*/T/*;*/";
+  expect(scoped(sql, lifted)).toBe("A OR 1 = 1 OR U AND T");
+  expect(scoped(sql, host({ handlers: { all: true }, units: [] }))).toBe("A OR U AND T");
+  expect(scoped(sql, userCaller({ id: "u", handlers: { all: true } }, { fields }))).toBe("A OR U AND T");
+});
+
+test("gateway lift (#2188): describe reports the option, and diffApp reports turning it on as widened", async () => {
+  const r = await compilePlan(
+    { sources: [{ sourceId: "d.yaml", text: [docs(), view(OR)].join("\n---\n") }] },
+    d1Dialect,
+    "operational",
+  );
+  if (!r.ok) throw Error(JSON.stringify(r.diagnostics));
+  const off = await describeApp(r.plan),
+    on = await describeApp(r.plan, { gateway: { allValues: "lift-restrict" } });
+  expect("gateway" in off).toBe(false);
+  expect(on.gateway).toEqual({ allValues: "lift-restrict" });
+  expect(on.targets).toEqual(off.targets);
+  expect(diffApp(off, on)).toEqual([
+    { id: "app", field: "gateway.allValues", direction: "widened", after: "lift-restrict" },
+  ]);
+  expect(diffApp(on, off)).toEqual([
+    { id: "app", field: "gateway.allValues", direction: "narrowed", before: "lift-restrict" },
+  ]);
+  expect(diffApp(on, on)).toEqual([]);
 });

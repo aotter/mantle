@@ -5,6 +5,7 @@ import postgres from "postgres";
 import { resolve } from "node:path";
 import { rm } from "node:fs/promises";
 import { userCaller } from "../src/kernel/user-caller.js";
+import { hostCaller } from "../src/kernel/host-caller.js";
 import { generateOrThrow, loadFixtureSources, writeGenerated } from "./apps/link.js";
 import { d1Shim } from "./apps/d1-shim.js";
 import { verifyUserFields } from "./user-fields-scenarios.js";
@@ -25,9 +26,9 @@ for (const target of ["bun-sqlite", "cloudflare-d1"] as const)
       db = new Database(":memory:");
     db.exec(ddl);
     try {
-      expect(await verifyUserFields(app, target === "bun-sqlite" ? db : d1Shim(db), userCaller, pages)).toBeGreaterThan(
-        54,
-      );
+      expect(
+        await verifyUserFields(app, target === "bun-sqlite" ? db : d1Shim(db), userCaller, pages, hostCaller),
+      ).toBeGreaterThan(54);
     } finally {
       db.close();
     }
@@ -45,7 +46,7 @@ for (const driver of ["bun", "postgres.js"] as const)
         : postgres(url!, { max: 1, connection: { search_path: name }, onnotice: () => {} });
     try {
       await (db.unsafe as (query: string, values: never[]) => PromiseLike<unknown>)(ddl, []);
-      expect(await verifyUserFields(app, db, userCaller, pages)).toBeGreaterThan(54);
+      expect(await verifyUserFields(app, db, userCaller, pages, hostCaller)).toBeGreaterThan(54);
     } finally {
       if (driver === "bun") await (db as SQL).close();
       else await (db as ReturnType<typeof postgres>).end();
