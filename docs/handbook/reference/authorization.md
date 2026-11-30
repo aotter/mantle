@@ -137,7 +137,7 @@ await store(db, caller).collection("documents").insert({ org, title });
 
 - `ownedOrganizations` is the application's own query, for example over the organization plugin's member rows with role `owner`. Which organization a caller may create a document in is the application's check before the insert; a Schema without a field scope does not check `org`.
 - Insert through the Store, not an `INSERT` Procedure carrying this `restrict`: on a Schema without a field scope such a Procedure is refused at generation (`USER_FIELD_POSITION`), and with one (`scope: "org IN auth.user('orgIds')"`, which also makes the Store refuse an `org` outside the caller's organizations) it runs only for system callers.
-- A creator with an empty `ownerOrgIds` still sees their documents, and so does one whose session has no `ownerOrgIds` at all; a caller who is neither sees none. Under [gateway mode](#gateway-mode) the host forwards `ownerOrgIds: []` for a user who owns nothing: a host that does not forward the field is refused with `HOST_CONTRACT` (412). `{ all: true }` for `ownerOrgIds` is refused with `AUTH_DENIED`: it never lifts a restrict term.
+- A creator with an empty `ownerOrgIds` still sees their documents, and so does one whose session has no `ownerOrgIds` at all; a caller who is neither sees none. Under [gateway mode](#gateway-mode) the host forwards `ownerOrgIds: []` for a user who owns nothing: a host that does not forward the field is refused with `HOST_CONTRACT` (412). `{ all: true }` for `ownerOrgIds` is refused with `AUTH_DENIED`: it lifts a restrict term only for a host caller whose gateway opted in ([`allValues: "lift-restrict"`](#lifting-restrict-for-all-values)).
 - Put the same `restrict` on the update and delete Procedures: their `UPDATE`/`DELETE` then change only rows the caller may see, and `org` and `author_id` can never be `SET` through them.
 - A paged View needs an index on its ordered columns (`[title, id]` here): an OR fixes no index prefix ([index prefixes](schema.md#index-prefixes-for-paged-views)).
 - The example is the `documents` part of the SDK's user-fields test application, run on all four targets.
@@ -173,6 +173,37 @@ Pins use [describe](describe.md)'s `_meta.id`: `rest:<METHOD> <path>`, `admin:<M
 A gateway computes the pin from the request with [`matchTarget(describe, request)`](describe.md#matching-a-request-to-its-target), which applies the routers' own path normalisation, `HEAD` handling, Admin mount and precedence to the saved `mantle describe` JSON. Upgrade it together with Core: an older matcher maps `HEAD` on a GET Trigger's path to that target, which Core answers 405. It returns the target's `_meta`, including `targetHash` and the `readOnly` flag that the freshness rule reads, or `null` when the application serves no such route or tool.
 
 MCP host callers forward one message per request, in either protocol era: the connect step pinned to a mounted tool (`initialize` in the 2025 form, `server/discover` on 2026-07-28) or `tools/call` of their pinned tool. Batches stay refused, and `tools/list`, `resources/*` and notifications return 403 because the host provides its catalogue. See [Forwarding MCP requests](#forwarding-mcp-requests).
+
+### Lifting restrict for all values
+
+By default a host caller's `{ all: true }` lifts `scope` terms on that field but no `restrict` term: a target whose
+`restrict` reads the field refuses it with `AUTH_DENIED`. An application whose host has directory-level administrators
+who must see and act on every row of such targets opts in twice, with the same value (ADR-0046 amendment, #2188):
+
+- At generation: `mantle generate <target> <dir> <manifest>... --gateway-all-values lift-restrict`, and the same flag
+  for `mantle describe`. Generated output then prints each restrict `IN auth.user('<field>')` term so it can be lifted,
+  and the report marks each such term `lift: true`, which changes its target's `targetHash`.
+- At run time, on every boundary that accepts `gateway`: `gateway: { tenant: "example", allValues: "lift-restrict" }`.
+
+Either one alone lifts nothing: output generated without the flag has no liftable term, so the option alone still gets
+`AUTH_DENIED`, and output generated with it filters as before for every caller until the option is set. With both, for
+host callers only:
+
+- A `<column> IN auth.user('<field>')` restrict term on a field the host forwarded as `{ all: true }` is true, so an
+  OR-clause that contains it is true. This holds for View reads, paged reads (Admin's export) and Procedure `UPDATE`
+  and `DELETE`.
+- Every other term keeps its rules. An `= auth.uid()` term is never lifted: to let administrators pass an ownership
+  term, add a user-field disjunct beside it (`handler_subject = auth.uid() OR handler_subject IN auth.user('handlers')`).
+  Explicit values match only their rows, a forwarded `[]` matches none, and a field the host did not forward is still
+  412 `HOST_CONTRACT`, even when another term of its clause is lifted.
+- Restricted columns are still never `SET`, and a Procedure `INSERT` into a restricted Schema keeps its rule.
+- The application's own callers, app credentials and every caller of an application without the option keep
+  `AUTH_DENIED` for `{ all: true }` on a restrict field. The option adds no key to the host props; tests and manually
+  composed boundaries pass it as `hostCaller(props, { tenant, fields, allValues: "lift-restrict" })`.
+
+`mantle describe --diff` against a report made without the flag lists a `restrict` change with direction `widened`
+for every target with such a term ([describe](describe.md)). Output generated with the flag and a restrict field term
+needs a runtime with bind capability `USER_REFS_V3`.
 
 ### Forwarding MCP requests
 

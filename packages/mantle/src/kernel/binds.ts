@@ -13,6 +13,8 @@ export type Recipe =
       readonly multiple: boolean;
       readonly scope?: true;
       readonly any?: true;
+      /** A restrict term: a gateway may opt in to let a host caller's `{ all: true }` satisfy it (#2188). */
+      readonly lift?: true;
     }
   | { readonly k: "uid" | "admin" | "now" | "version" }
   | { readonly k: "cutoff"; readonly seconds: number }

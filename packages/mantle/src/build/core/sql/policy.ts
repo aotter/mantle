@@ -157,11 +157,19 @@ function term(c: C, a: string, t: RowTerm): N {
     const value = t[2];
     if (value.k !== "user") throw new Refused("SQL_UNSUPPORTED", "User scope needs native set lowering.");
     const kept = c.lower.anyOf(col(a, t[0]), param$(c, value), value.type);
-    // Both scope forms read the same parameter, preserving numbering and PostgreSQL type.
-    return value.scope
+    // Both forms read the same parameter, preserving numbering and PostgreSQL type. A scope term is marked `s`, a
+    // restrict term `r` (#2188); the runtime's `scoped` keeps one form.
+    const mark = value.scope ? "s" : value.lift ? "r" : undefined;
+    return mark
       ? {
           Raw: {
-            parts: [`/*s:${value.field}*/`, kept, "/*|*/", or(structuredClone(kept), op("=", num(1), num(1))), "/*;*/"],
+            parts: [
+              `/*${mark}:${value.field}*/`,
+              kept,
+              "/*|*/",
+              or(structuredClone(kept), op("=", num(1), num(1))),
+              "/*;*/",
+            ],
           },
         }
       : kept;

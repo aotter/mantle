@@ -1,6 +1,6 @@
 /** Deployment compiler leaves. Optional request surfaces are never constructed. */
 export { compilePlan, tableOutputs, viewOutputs, jsonOutputs } from "./spec/infrastructure/sql/compilePlan.js";
-export { refChecks, userScopeTerm } from "./spec/domain/service/SqlRowPolicy.js";
+export { liftRestrict, refChecks, userScopeTerm } from "./spec/domain/service/SqlRowPolicy.js";
 export { BUILT_IN_NAV_GROUPS } from "./spec/domain/model/AdminNav.js";
 export {
   enumOptions,
