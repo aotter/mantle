@@ -47,17 +47,17 @@ command: every generated `access-targets.ts` value recorded on alpha.1 changes a
 - **Generated output no longer depends on source order.** `mantle generate` reads manifests in the order of their
   paths, whatever order the command line or a shell glob lists them in. An application that passed its manifests in
   another order regenerates once: declarations move inside the generated files, and `access-targets.ts` is unchanged.
-- **Breaking: `targetHash` is back to the 0.2.2 formula (ADR-0047, amended 2026-11-30).** Formula 2 of alpha.1 → the
+- **Breaking: `targetHash` is back to the 0.2.2 formula (#2185; ADR-0047, amended 2026-11-30).** Formula 2 of alpha.1 → the
   0.2.2 formula, one hash over the target's whole definition; no replacement for formula 2. Every pin recorded on
   alpha.1, and every value in alpha.1's `access-targets.ts`, changes again: a host re-reads describe after upgrading,
   and one still holding an alpha.1 pin gets 412 `TARGET_HASH_MISMATCH` before any data. For an application without a
   GET View Trigger, describe output and `access-targets.ts` equal 0.2.2's, so pins recorded on 0.2.2 are valid again.
   A GET View Trigger is part of its View's `targetHash`, as an http Trigger is of its Procedure's, and its `rest:GET`
   target has a pin of its own.
-- **Breaking: describe fingerprints are removed.** `_meta.behaviorHash`, `_meta.exposureHash`, `_meta.exposure`,
+- **Breaking: describe fingerprints are removed (#2185).** `_meta.behaviorHash`, `_meta.exposureHash`, `_meta.exposure`,
   `_meta.targetHashV1` and the report's `targetHashVersion` → absent; no replacement. Compare `targetHash` to see
   whether a target changed.
-- **Breaking: `diffApp` reports as in 0.2.2.** An http Trigger whose path alone changed, `triggers` `changed` →
+- **Breaking: `diffApp` reports as in 0.2.2 (#2185).** An http Trigger whose path alone changed, `triggers` `changed` →
   `triggers` `widened`; a `rest:` target that only moved, one `exposure` `changed` record → one removed (`narrowed`)
   and one added (`widened`) target; the `*` `targetHashVersion` line, `exposure` records and `unverified` → none; no
   replacement. `behavior` `changed` is reported when `targetHash` differs and nothing else was recorded for the
