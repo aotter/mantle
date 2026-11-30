@@ -883,11 +883,26 @@ export async function compileLinkedPlan(
         }
         return [{ column: found, field, type }];
       };
+      // A bare `auth.user('field')` (#2188) names no column: its field is a single boolean.
+      const flag = ({ field }: { field: string }) => {
+        if (!resolved.has(field)) {
+          resolved.set(field, []);
+          try {
+            registerUserField(userFields, field, { type: "boolean", multiple: false });
+          } catch (error) {
+            if (!(error instanceof SqlRefusal)) throw error;
+            fail(error.message);
+          }
+        }
+        return [{ field }];
+      };
       const terms = template.terms.flatMap(userTerm);
       // A clause of two or more terms (#2105): its terms in canonical order, so describe and composition compare clauses.
       const or = template.or.map(clause =>
         clause
-          .flatMap((t): RestrictTerm[] => ("owner" in t ? [{ owner: t.owner.toLowerCase() }] : userTerm(t)))
+          .flatMap((t): RestrictTerm[] =>
+            "owner" in t ? [{ owner: t.owner.toLowerCase() }] : "column" in t ? userTerm(t) : flag(t),
+          )
           .sort((a, b) => (canonical(a) < canonical(b) ? -1 : 1)),
       );
       out[table] = { ...(owner ? { owner } : {}), terms, ...(or.length ? { or } : {}) };

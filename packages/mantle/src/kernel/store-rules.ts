@@ -11,7 +11,7 @@ export type Term =
   | readonly [column: string, op: "eq" | "ttl", value: Recipe]
   | readonly [column: string, op: "admin", value: Recipe, published: string]
   | readonly [column: string, op: "parent", value: Recipe, parent: ParentPolicy]
-  | readonly [column: string, op: "in", value: Extract<Recipe, { k: "user" }>];
+  | readonly [column: string, op: "in", value: Extract<Recipe, { k: "user"; type: "string" | "number" }>];
 export interface ParentPolicy {
   readonly table: string;
   readonly terms: readonly Term[];

@@ -93,13 +93,13 @@ the generated surface.
 A user field is a value the identity provider verified on the user, such as `region`. It limits rows in two places only:
 
 - A Schema `scope` applies to every SQL relation, Store, REST/MCP and native Admin access: `scope: "region IN auth.user('region')"`. See [Schema](schema.md#field-scope).
-- A View or Procedure `restrict` applies to one target: `restrict: { orders: "region IN auth.user('region')" }`. Its terms may be joined by `OR` as well as `AND`; `scope` stays AND-only. See [View](view.md#restrict).
+- A View or Procedure `restrict` applies to one target: `restrict: { orders: "region IN auth.user('region')" }`. Its terms may be joined by `OR` as well as `AND`, and an OR-clause may hold a boolean field as a bare `auth.user('allStores')` term ([every store](#every-store)); `scope` stays AND-only. See [View](view.md#restrict).
 
 Values come from the verified Better Auth user record. Declare stored fields with `input: false` in `user.additionalFields`, or produce derived fields through `customSession`. Session, OAuth and service credentials read roles, bans and stored fields from the same current database user record; customSession-only fields are refused on OAuth/service paths with `AUTH_CONFIGURATION_ERROR`. `input: false` protects only public endpoints. Anyone permitted to update users can change row-access field values through the admin API; control that authority with Better Auth access control (`user:update`, and `user:set-role` for roles). Store `{ all: true }` in a `json` additional field. Pass the generated `userFields` constant as `resolveCaller(request, auth, { fields: userFields })`.
 
 SQL cannot reference caller values: `auth.user()` fails with `USER_REF_SCOPE_ONLY`, and `auth.hasRole()` / `auth.role()` with `AUTH_ROLE_REMOVED`. Put the term in a `scope` or `restrict` instead; memberships and roles reach them as user fields, never as reads of an auth plugin's tables ([organization members](#organization-members-and-invitations)). Names are literals; Better Auth core fields and names beginning `mantle` are reserved.
 
-Values come from the original frozen Caller, which holds identity in a private WeakMap. Anonymous and copied/unbranded callers have no roles or user fields. Values are validated and frozen: finite numbers, integers when the field scopes an `integer` column; strings of 1–256 UTF-8 bytes without NUL or lone surrogates; arrays of at most 64 items with duplicates removed, only for multi-valued fields. `{ all: true }` is the typed "every value" state of one field; storing it requires a Better Auth additional field of type `json`. Unknown user fields are discarded. A missing or empty value is refused before SQL runs (`UNAUTHENTICATED` for anonymous callers, otherwise `AUTH_DENIED`); it never matches every row. Inside a restrict OR-clause it instead matches no row for that term, so the clause's other terms decide ([creator or organization owner](#creator-or-organization-owner)); a host caller's field that the host did not forward at all is still refused there (`HOST_CONTRACT`, 412), and only a forwarded empty array matches no row. Never mint verified users from request data. Resolve credentials before constructing an identity, and pass the original Caller to generated operations.
+Values come from the original frozen Caller, which holds identity in a private WeakMap. Anonymous and copied/unbranded callers have no roles or user fields. Values are validated and frozen: finite numbers, integers when the field scopes an `integer` column; `true` or `false` for a field a bare restrict term reads; strings of 1–256 UTF-8 bytes without NUL or lone surrogates; arrays of at most 64 items with duplicates removed, only for multi-valued fields. `{ all: true }` is the typed "every value" state of one field; storing it requires a Better Auth additional field of type `json`. Unknown user fields are discarded. A missing or empty value is refused before SQL runs (`UNAUTHENTICATED` for anonymous callers, otherwise `AUTH_DENIED`); it never matches every row. Inside a restrict OR-clause it instead matches no row for that term, so the clause's other terms decide ([creator or organization owner](#creator-or-organization-owner)); a host caller's field that the host did not forward at all is still refused there (`HOST_CONTRACT`, 412), and only a forwarded empty array matches no row. Never mint verified users from request data. Resolve credentials before constructing an identity, and pass the original Caller to generated operations.
 
 ### Creator or organization owner
 
@@ -141,6 +141,37 @@ await store(db, caller).collection("documents").insert({ org, title });
 - Put the same `restrict` on the update and delete Procedures: their `UPDATE`/`DELETE` then change only rows the caller may see, and `org` and `author_id` can never be `SET` through them.
 - A paged View needs an index on its ordered columns (`[title, id]` here): an OR fixes no index prefix ([index prefixes](schema.md#index-prefixes-for-paged-views)).
 - The example is the `documents` part of the SDK's user-fields test application, run on all four targets.
+
+### Every store
+
+For "a quotation is visible to a member of its store, or to a caller allowed every store", keep a `stores` field and a boolean `allStores` field, and OR them. `{ all: true }` for `stores` would not do it: it never lifts a restrict term.
+
+```yaml
+kind: Schema
+metadata: { name: quotations }
+spec:
+  title: Quotations
+  lifecycle: operational
+  indexes: [[title, id]]
+  schema:
+    type: object
+    required: [store, title]
+    properties: { store: { type: string }, title: { type: string } }
+---
+kind: View
+metadata: { name: store-quotes }
+spec:
+  surface: public
+  restrict: { quotations: "store IN auth.user('stores') OR auth.user('allStores')" }
+  sql: SELECT id, title, store FROM quotations ORDER BY title, id
+```
+
+- `allStores` is typed `boolean` in `access.userFields`; the application sets it, like `stores`, from its own records (for example `true` for an organization owner). A string `"true"` or an array is refused when the identity is built (`USER_FIELD_INVALID`, 400).
+- A caller with `allStores: true` sees every quotation, even with no `stores`; with `false`, or without the field, it sees its stores' quotations. Under [gateway mode](#gateway-mode) the host forwards both fields: `allStores: false` for callers without it, and `stores: []` for callers with no store. A field the host does not forward is `HOST_CONTRACT` (412).
+- `{ all: true }` for either field is refused with `AUTH_DENIED`.
+- Put the same `restrict` on the update and delete Procedures. `store` can never be `SET` through them, and an `INSERT` Procedure follows the [rule above](#creator-or-organization-owner).
+- `auth.user('allStores')` alone is refused at generation: deciding whether a caller may use a target at all belongs in `authorize(target, caller)`.
+- The example is the SDK's every-store test application (an extension of the user-fields one), run on all four targets.
 
 ### Organization members and invitations
 

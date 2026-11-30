@@ -48,6 +48,7 @@ const sources = await loadFixtureSources(
   "publishing.yaml",
   "search.yaml",
   "user-fields.yaml",
+  "every-store.yaml",
   "app-transaction.yaml",
 );
 for (const target of selected ? [selected as Target] : targets) {
