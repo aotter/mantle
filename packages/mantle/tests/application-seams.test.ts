@@ -195,6 +195,21 @@ const exercising = async (ids: readonly string[], body: () => Promise<void>) => 
     );
   }
 };
+test("the required application seams without a database run (describe-match-variant)", async () => {
+  await exercising(["describe-match-variant"], async () => {
+    const { variantOf } = await import(pathToFileURL(resolve(dir, STACKS[0], "describe-match.ts")).href);
+    const route = { id: "admin:GET /views/:name", variants: [{ id: "view:notes" }] };
+    const describe = {
+      schemaVersion: 1,
+      access: {},
+      targets: [{ inputSchema: { anyOf: [{ properties: { name: { const: "notes" } } }] }, _meta: route }],
+    };
+    const request = (path: string) => ({ surface: "admin", method: "GET", path: "/admin/api" + path });
+    expect(variantOf(describe, request("/views/notes"))).toEqual({ variant: "view:notes", same: true });
+    expect(variantOf(describe, request("/views/other"))).toEqual({ variant: null, same: true });
+  });
+});
+
 const apps = {
   "io.modelcontextprotocol/clientCapabilities": {
     extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } },

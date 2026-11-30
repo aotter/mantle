@@ -15,7 +15,7 @@ the whole isolate memory (ADR-0034); do not import compiler files from `dist`.
 mantle describe cloudflare-d1 manifests/*.yaml > describe.json
 ```
 
-`@aotter/mantle/describe` exports `matchTarget` and the `AppDescription`,
+`@aotter/mantle/describe` exports `matchTarget`, `matchVariant` and the `AppDescription`,
 `DescribeTarget` and `TargetRequest` types; `AppDescription` is the contract.
 It loads no compiler, SQL parser or Node API.
 
@@ -130,6 +130,46 @@ application then answers `NOT_FOUND`. Routes and tools the application adds
 itself, including Admin `routes` it passes to `admin()`, are not in describe and
 return `null`. Web and site pages (pinned by `view:<name>`) and auth routes are
 outside `matchTarget`.
+
+### The named variant of an Admin route
+
+`matchVariant(describe, request)` returns `{ target, variant }`, or `null` where
+`matchTarget` returns `null`. `target` is the object `matchTarget` returns for
+the same request. `variant` is the `_meta.variants` entry the Admin router
+dispatches the request to on its per-name routes:
+
+| Route | `variant.id` |
+|---|---|
+| `admin:GET /views/:name`, `admin:GET /views/:name/export` | `view:<name>` |
+| `admin:POST /operations/:name` | `procedure:<name>` |
+| `admin:POST /webmcp/:tool` | the tool's target: `view:<name>`, `procedure:<name>` (publishing `procedure:<schema>.<verb>`), or `admin:tool:<name>` for a media tool |
+
+The id is always the variant's describe id, never the path segment: on
+`/webmcp/:tool` the segment is the tool name (`regional_orders`), and the
+variant is `view:regional-orders`. The matcher reads the segment from the
+canonical path and decodes it as the router does, so `/admin/api/views/%6Frders`
+names `view:orders`; it then looks it up among the route's `inputSchema.anyOf`
+consts, which list the variants in `_meta.variants` order. A name no variant
+answers to (an unknown name, a name of another route kind, a segment that stays
+encoded such as `a%20b`, a dot segment) has a `null` variant.
+Every other route has a `null` variant: `/entries`, `/entries/:id`, `/view-batch`,
+`/collections/:name/statistics`, `/bootstrap` and the rest, the REST and MCP
+surfaces, and `admin:GET /developer/views/:name`, whose variants list every View
+conservatively. A trimmed description keeps `inputSchema.anyOf` and
+`_meta.variants` of these routes to resolve variants.
+
+```ts
+import { matchVariant } from "@aotter/mantle/describe";
+const matched = matchVariant(describe, { surface: "admin", method: "POST", path: "/admin/api/operations/approve" });
+matched?.target.id;    // admin:POST /operations/:name, the target to forward and pin
+matched?.variant?.id;  // procedure:approve, what the request runs
+```
+
+The host still forwards the generic route's `target` and `targetHash` in
+`props.mantle`; the variant is for the gateway's own decision before it
+forwards, and admission is unchanged. The Admin conformance test checks, for
+every per-name route of the example apps, that the variant is the target the
+router asks `authorize` about.
 
 Diff records contain `id`, `field`, `direction` and optional `before`/`after`.
 Removing a scope or restrict term widens access; adding one narrows it. A restrict is an AND of
