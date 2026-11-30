@@ -134,7 +134,9 @@ fast at a realistic volume, and no hot path scans a table that grows.
   2. Add the index that serves it in the Schema's `indexes`
      ([indexes](../reference/schema.md#indexes-checks-and-search))
      together with a native migration ([database changes](../cloudflare/deploy-and-operate.md#install-and-change-schemas)).
-     Index only what a measured query uses; every index costs writes. Paged Views
+     Index only what a measured query uses; every index costs writes. Read the
+     plan on a database that reached the schema through migrations too: a fresh
+     one has every index, so a migration that left one out shows only there. Paged Views
      and [Schema locks](../reference/schema.md#locks) are index-proven
      already: generation refuses one no index serves.
   3. Move complex reads (joins, aggregates, OR, reuse) into an
