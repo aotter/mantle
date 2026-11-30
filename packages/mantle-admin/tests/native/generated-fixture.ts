@@ -5,12 +5,14 @@ const sdk = process.env.MANTLE_ADMIN_GENERATOR_ROOT ?? resolve(import.meta.dir, 
 export async function generateAdmin(
   target: "bun-sqlite" | "cloudflare-d1" | "bun-postgres" | "cloudflare-postgres",
   text: string,
+  gateway?: { readonly allValues?: "lift-restrict" },
 ) {
   const { generateFromSources } = await import(join(sdk, "src/infrastructure/generate.ts"));
   const result = await generateFromSources({
     target,
     admin: true,
     sources: { sources: [{ sourceId: "admin.yaml", text }] },
+    ...(gateway ? { gateway } : {}),
   });
   if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
   return result.files as Readonly<Record<string, string>>;

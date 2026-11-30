@@ -9,6 +9,9 @@ export interface UserScope {
   readonly column: string;
   readonly field: string;
   readonly type: "string" | "number";
+  /** A restrict term of an application generated with `gateway.allValues: "lift-restrict"` (#2188): a host caller's
+   *  `{ all: true }` may lift it. Never on a scope term. */
+  readonly lift?: true;
 }
 import { validUserFieldName } from "../../../../kernel/user-field-name.js";
 export interface RowTemplate {
