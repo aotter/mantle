@@ -513,7 +513,6 @@ test("@aotter/mantle/describe exports only matchTarget and statically loads no c
 
 // Compatibility baselines for #2174: targetHash formula v1 as literal values, and a saved v1 report
 // (`fixtures/describe-v1-report.json`, the user-fields fixture on D1) that later readers must keep reading.
-// Formula 2 (ADR-0047 §7) re-pinned `targetHash` once; `targetHashV1` keeps the formula-1 values.
 const v1Pins: Record<string, string> = {
   "procedure:delete-doc": "080c2bd858f12a8f2b6be5910fffd850b461b9e479ee2be429fa5ee7bf9a4b84",
   "procedure:rename-doc": "1c203344691a8b94d8a812f043ddc3516480144cea905bd6ef23e6be60c461a6",
@@ -532,73 +531,31 @@ const v1Pins: Record<string, string> = {
   "admin:POST /operations/:name": "6c0a12174a0779b96732bb446170cbcd7ec8053675087d28778cc93d2dcd734c",
   "admin:tool:find_media": "d66331e2aa742ee8c3a4faf5e805f51014debc0f85f51b1e57e7594b5ab6840e",
 };
-const v2Pins: Record<string, string> = {
-  "procedure:delete-doc": "5358484e1311141df6f74706b676494eb03f58cc7a21f25095ba05af77dbd09f",
-  "procedure:rename-doc": "252616b1b79d60df34f411c193dacbffac030487572ca8ff5a430cd35a1fe307",
-  "procedure:rename-order": "a92ec97d493265508ed5a26ffa5057ecebd99a3f0ecdddbf72319dfcf39b19f5",
-  "rest:GET /api/views/my-doc": "831060125c20f70a92dbc855a4863203d5fef050767c1270235695fcd2cdf9fa",
-  "rest:GET /api/views/my-docs": "65f3fa736183776e666b7d405fe1da4f95d84def9486a11cadea2743caff1b46",
-  "rest:POST /api/orders/rename": "24b2b67bb3c1b16a18693a84c3143f20aeb475b2a5b44ccdc153d35be80f7ef0",
-  "view:all-orders": "c1dccb35b3d5c82c94d558a3755569d4da4b6733c80b4a9da5ff5d5d429ea57c",
-  "view:member-docs": "8ea44837c2c5abdd5f4a1efd732a067799533f70d5d8a88af63b2483ee1d202d",
-  "view:my-doc": "7dd7efb7d5d33bc025699587983eff1e656c707dad49f5bb7be4f46f058fe65c",
-  "view:my-docs": "29b09e1b761eb21117ad2a4031400f75928e9ab0abb8146420e677bc4ab8799c",
-  "view:notes-list": "b790feea9b19eb8768d310dac272df0a18a4bc6fd255c357c84097c022f23ed0",
-  "view:regional-orders": "907e1d678bb8f55e3cd1525aab4fc4154eb76ea0b919cb3e152639f1e8c3ba8a",
-  "view:tier-orders": "b08585e0603a42178517ff372c541ea32dfdfdae9f38048f751854dde2809918",
-  "admin:GET /entries": "6abd9e6b323e23f39d29a3c18bbd5f0a15a866f8fe80c0ffb839eb908c9bd6e4",
-  "admin:POST /operations/:name": "9b1f2e3b0d85dc835a879ef067c8047d9c40861225fc579ef5b0340953b5695c",
-  "admin:tool:find_media": "ae5c6f05f0960bb4d9559529be0b606b58035087af2a01d043950dabdf0c6179",
-};
 const savedV1 = async () =>
   JSON.parse(await readFile(new URL("fixtures/describe-v1-report.json", import.meta.url), "utf8")) as Awaited<
     ReturnType<typeof describeApp>
   >;
 
-test("targetHash formula v1 keeps its literal values as targetHashV1, and the saved v1 report carries them", async () => {
+test("targetHash formula v1 keeps its literal values, and the saved v1 report carries them", async () => {
   const report = await describeApp(await fixture()),
     saved = await savedV1();
-  expect(report.targetHashVersion).toBe(2);
   for (const [id, hash] of Object.entries(v1Pins)) {
-    expect([id, target(report, id).targetHashV1]).toEqual([id, hash]);
+    expect([id, target(report, id).targetHash]).toEqual([id, hash]);
     expect([id, target(saved, id).targetHash]).toEqual([id, hash]);
   }
-  for (const [id, hash] of Object.entries(v2Pins)) expect([id, target(report, id).targetHash]).toEqual([id, hash]);
-  // Every target carries the transition value, and it is formula 1 for every one of them, not only the pinned ones.
-  for (const t of saved.targets)
-    expect([t._meta.id, target(report, t._meta.id).targetHashV1]).toEqual([t._meta.id, t._meta.targetHash]);
 });
 
-/** A formula-2 report with only the formula-1 keys: the additive keys dropped and `targetHash` read from `targetHashV1`. */
-const asFormulaV1 = (report: Awaited<ReturnType<typeof describeApp>>) => {
-  const { targetHashVersion: _, ...rest } = structuredClone(report);
-  for (const t of rest.targets) {
-    t._meta.targetHash = t._meta.targetHashV1!;
-    for (const key of ["targetHashV1", "behaviorHash", "exposureHash", "exposure"]) delete t._meta[key];
-  }
-  return rest;
-};
-
-test("the saved v1 report equals today's report read through formula 1, and diffApp reads it", async () => {
+test("the saved v1 report equals today's report and diffApp reads it in both directions", async () => {
   const report = JSON.parse(JSON.stringify(await describeApp(await fixture()))),
     saved = await savedV1();
   expect(saved.schemaVersion).toBe(1);
   expect("targetHashVersion" in saved).toBe(false);
-  expect(asFormulaV1(report)).toEqual(saved);
+  expect(report).toEqual(saved);
+  // Byte-identical, key order included: describe's output for an app without GET View Triggers is 0.2.2's.
+  expect(JSON.stringify(report)).toBe(JSON.stringify(saved));
   expect(diffApp(saved, saved)).toEqual([]);
-  expect(diffApp(report, report)).toEqual([]);
-  expect(diffApp(saved, asFormulaV1(report))).toEqual([]);
-  // Across the formula change every pin differs; diffApp compares formula 1 on both sides (ADR-0047 §8.6), so an
-  // unchanged application reads as the formula change alone.
-  const line = (before: number, after: number) => ({
-    id: "*",
-    field: "targetHashVersion",
-    direction: "changed" as const,
-    before,
-    after,
-  });
-  expect(diffApp(saved, report)).toEqual([line(1, 2)]);
-  expect(diffApp(report, saved)).toEqual([line(2, 1)]);
+  expect(diffApp(saved, report)).toEqual([]);
+  expect(diffApp(report, saved)).toEqual([]);
 });
 
 test("matchTarget resolves the saved v1 report as it resolves today's report", async () => {

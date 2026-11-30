@@ -21,8 +21,6 @@ It loads no compiler, SQL parser or Node API.
 
 The schemaVersion 1 report contains:
 
-- `targetHashVersion`: the `targetHash` formula, `2` since ADR-0047. A saved
-  report without it used formula 1.
 - `access`: `plan.access.userFields`, mapping declared user fields to their
   type, multiplicity and optional enum.
 - `targets`: MCP Tool-shaped objects with `name`, `title`, `description`,
@@ -34,8 +32,7 @@ The schemaVersion 1 report contains:
   locale), so a host can list a target as an MCP tool unchanged; `targetHash`
   still covers every locale. A label-only edit in another locale therefore
   shows in `diffApp` as `{ field: "behavior", direction: "changed" }`, without
-  before and after values. A target's own `title` or `description` edited in
-  another locale shows as `{ field: "exposure", direction: "changed" }`.
+  before and after values.
 
 Each target’s `_meta` contains:
 
@@ -48,32 +45,12 @@ Each target’s `_meta` contains:
   media tool ids use `admin:tool:<name>`. A [GET Trigger](trigger.md#get-triggers-for-a-view)
   on a View adds a `rest:GET <path>` target, such as `rest:GET /api/orders/:id`,
   whose one variant is `view:<name>`.
-- `behaviorHash`: what the operation does: its declaration without
-  presentation (`title`, `description`, MCP annotations and tool display
-  fields, and `uiSchema` other than a View list's `filterFields` and
-  `searchFields`, which decide what its Admin routes accept and run),
-  effective requirements, restrictions, related Schema
-  definitions, user fields and flags. Authored SQL is included, so a
-  whitespace-only SQL edit changes it. A `rest:` or `admin:` target with one
-  variant and nothing of its own has that variant's `behaviorHash`.
-- `exposureHash`: where and how the operation is reachable: surfaces other than
-  REST and `internal`, non-http Triggers, input schema, requirements, flags and presentation;
-  for a `rest:` or `admin:` target, its variant ids and, on `rest:`, its
-  binding. An http
-  Trigger counts toward the hashes of its own `rest:` target only, although
-  `triggers` still lists it on the targets it reaches.
-- `targetHash`: the runtime pin, a hash of `behaviorHash` and `exposureHash`.
-  Moving an http Trigger to another path changes only that Trigger's `rest:`
-  target id and pin; `procedure:<name>`, `view:<name>` and the other targets
-  keep theirs. Optional lowering caches do not affect it. Ref registration keys
-  are included; application-owned handler implementations are not.
-- `targetHashV1`: the formula-1 `targetHash`, so a report can be compared with
-  one saved before formula 2. It is carried through the 0.2.x line.
-- `exposure` (`rest:` targets): how the route binds a request:
-  `{ path, input, strict, head, response }`, where `path` maps each path
-  parameter to its type, `input` is `query` or `body`, `strict` is true for a
-  GET Trigger's route, `head` says whether `HEAD` is served and `response` is
-  `page` or `result`.
+- `targetHash`: a hash of behavior, inputs, requirements, restrictions,
+  related Schema definitions, surfaces and Triggers. Adding, removing or moving
+  a GET Trigger changes the pin of every target that lists it in `triggers`:
+  `view:<name>`, the built-in `rest:GET /api/views/<name>`, Admin's `admin:GET /developer/views/:name` and its own `rest:GET` target, as an http Trigger changes its Procedure's and Admin's operation pins.
+  Optional lowering caches do not affect it. Ref registration keys are
+  included; application-owned handler implementations are not.
 - `scope` and `restrict`: per-Schema owner and user-field terms. Owner terms
   use `owner`; user-field terms name their `column`, `field` and `type`. A
   restrict's OR-clauses are listed under `or`, each a list of such terms of
@@ -182,25 +159,3 @@ widens access. Variants are compared separately. Adding a target widens;
 removing one narrows. Every input schema change is `changed`, as are other
 behavior changes. Directions describe individual changes, not an overall
 proof when several fields change.
-
-When both reports carry the fingerprints:
-
-- A different `behaviorHash` is `{ field: "behavior", direction: "changed" }`,
-  even when other fields of the target were also reported.
-- A different `exposure` on a `rest:` target is `changed`, with before and after.
-  A different `exposureHash` with nothing else reported is
-  `{ field: "exposure", direction: "changed" }`.
-- An http Trigger whose path alone changed is `changed` in `triggers`, not
-  widened.
-- A `rest:` target that only moved to another path (same method, behavior,
-  binding, requirements, row policies, input schema, variants and flags) is one record
-  `{ id: <new id>, field: "exposure", direction: "changed", before: <old id>, after: <new id> }`
-  instead of one removed and one added target.
-
-Comparing a formula-1 report with a formula-2 one adds
-`{ id: "*", field: "targetHashVersion", direction: "changed", before: 1, after: 2 }`
-and, for every target, even one with other fields reported, compares its
-formula-1 value (`targetHash` in the older report, `targetHashV1` in the newer),
-reporting `behavior` `changed` when they differ, so a SQL change shipped with
-the upgrade always shows. When the newer report lacks `targetHashV1`, the target gets
-`{ field: "behavior", direction: "changed", unverified: true }`.
