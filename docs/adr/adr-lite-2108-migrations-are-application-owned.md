@@ -2,7 +2,8 @@
 
 **Status:** Accepted, issue #2108. Core ships no migration tooling. Its opening is the generated `schema.sql`, which
 stays deterministic and diffable, and a handbook guide gives the knowledge a migration's author needs. No command,
-subpath, grammar, generated file or runtime change.
+subpath, grammar, generated file or runtime change. The 2026-11-27 amendment adds one CLI warning; see
+[Amendment](#amendment-2026-11-27-a-changed-schemasql-points-to-the-guide).
 
 ## Context
 
@@ -59,7 +60,25 @@ only … Mantle never runs that SQL".
 
 ## Consequences
 
-- No new command or generated file: `generate --check`, the CLI and existing applications see no change.
+- No new command or generated file: `generate --check` and existing applications see no change. Since the 2026-11-27
+  amendment, `generate` prints one warning when it rewrites an existing `schema.sql`.
 - The generator's DDL templates stay free to change; a change shows up in an application's `schema.sql` diff and in its
   release notes, and the guide's test fails when a documented statement no longer reproduces a fresh database.
 - Applications keep their ledger and apply policy, and their coding agent writes each migration from the diff.
+
+## Amendment 2026-11-27: a changed `schema.sql` points to the guide
+
+The guide reaches an author only if the author goes looking for it. In a blind test, a coding agent asked to add a
+required field to a deployed application's Schema found it and wrote the migration, but nothing in the workflow it ran
+said a migration was due: `mantle generate` rewrote `schema.sql` silently. Its one mistake was order: it set the column
+`NOT NULL` before the deploy, on a table that a generated Procedure in the running code still writes. That is
+knowledge, so under Decision 3 the guide answers it ([order with a deploy](../handbook/guides/migrations.md)), not a
+tool.
+
+`mantle generate` (not `--check`) now prints one warning when it rewrites a `schema.sql` that already existed: the
+databases built from the earlier file do not change, and if `git diff` of that file shows a change, a migration is due
+(`mantle help migrations`, which also says when to apply it). It does not classify the change, read git, connect to a database or decide whether a
+migration is needed, so Decision 4's reasons stand: it shares no rule table with the DDL templates, and a reordered
+`schema.sql` still prints it. A first generation, an unchanged file and `--check`, which already fails on a stale file,
+print nothing. The warning is not migration tooling in Decision 1's sense (it writes, applies and records nothing) and
+not a reopening under Decision 5, whose bar stands for any tool. Decisions 1 to 5 are unchanged.
