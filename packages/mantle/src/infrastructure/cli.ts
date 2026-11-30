@@ -157,10 +157,11 @@ try {
       values.check,
     );
     // A hint, not a classification (ADR-lite #2108): generate cannot see the databases built from the earlier file.
+    // `changed` holds join(destination, name), as writeArtifacts builds it, so `schema` compares equal.
     if (!values.check && hadSchema && changed.includes(schema)) {
       const path = relative(process.cwd(), resolve(schema)).replaceAll("\\", "/");
       console.warn(
-        `warning: ${path} changed. Databases built from the earlier ${path} do not change: generate and the runtime run no DDL. If \`git diff -- ${path}\` changes a table, write a migration from that diff and apply it with your own tooling (mantle help migrations).`,
+        `warning: ${path} changed. Databases built from the earlier ${path} do not change: generate and the runtime run no DDL. If \`git diff -- ${path}\` shows a change, write a migration from that diff and apply it with your own tooling; \`mantle help migrations\` says what each change needs and when to apply it, since a tightening change waits until the new code is live.`,
       );
     }
     // After writing: the entry's imports of generated modules only resolve once they exist.
