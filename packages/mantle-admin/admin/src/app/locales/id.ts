@@ -208,4 +208,15 @@ export default {
     "Preferensi ini tetap di browser ini. Preferensi hanya mengubah konsol admin dan tidak mengubah pengaturan situs.",
   "preferences.page.languageBody": "Pilih bahasa untuk halaman sistem dan antarmuka admin.",
   "preferences.page.appearanceBody": "Pilih terang, gelap, atau ikuti sistem operasi.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "Database menolak baris tanpa nilai ini pada setiap penulisan.",
+  "model.enforcement.publish": "Saat terbit",
+  "model.enforcement.publishHint": "Draf boleh mengosongkannya; penerbitan memeriksanya.",
+  "model.enforcement.input": "Hanya input",
+  "model.enforcement.inputHint":
+    "Hanya diperiksa pada permintaan REST, MCP, dan Admin; penulisan Store dan panggilan Procedure langsung melewatinya. Tambahkan check Schema untuk menegakkannya pada setiap penulisan.",
+  "model.checks": "Pemeriksaan database",
+  "model.checksHint": "Database menegakkan ini pada setiap penulisan.",
+  "developer.erd.requiredToPublish": "Wajib untuk terbit",
+  "developer.erd.requiredInput": "Wajib hanya di input",
 } as const;

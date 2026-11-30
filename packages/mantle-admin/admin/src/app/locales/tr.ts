@@ -209,4 +209,15 @@ export default {
     "Bu tercihler bu tarayıcıda kalır. Yalnızca yönetim konsolunu değiştirir, site ayarlarını değiştirmez.",
   "preferences.page.languageBody": "Sistem sayfaları ve yönetim arayüzü için dili seçin.",
   "preferences.page.appearanceBody": "Açık, koyu veya işletim sistemini takip et seçeneğini seçin.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "Veritabanı her yazmada bu değeri olmayan satırı reddeder.",
+  "model.enforcement.publish": "Yayınlarken",
+  "model.enforcement.publishHint": "Taslaklar boş bırakabilir; yayınlama bunu denetler.",
+  "model.enforcement.input": "Yalnızca girdi",
+  "model.enforcement.inputHint":
+    "Yalnızca REST, MCP ve Admin isteklerinde denetlenir; Store yazmaları ve doğrudan Procedure çağrıları bunu atlar. Her yazmada uygulamak için bir Schema check ekleyin.",
+  "model.checks": "Veritabanı denetimleri",
+  "model.checksHint": "Veritabanı bunları her yazmada uygular.",
+  "developer.erd.requiredToPublish": "Yayınlamak için zorunlu",
+  "developer.erd.requiredInput": "Yalnızca girdide zorunlu",
 } as const;

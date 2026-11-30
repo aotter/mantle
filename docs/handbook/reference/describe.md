@@ -58,6 +58,9 @@ Each target’s `_meta` contains:
   `view:<name>`, the built-in `rest:GET /api/views/<name>`, Admin's `admin:GET /developer/views/:name` and its own `rest:GET` target, as an http Trigger changes its Procedure's and Admin's operation pins.
   Optional lowering caches do not affect it. Ref registration keys are
   included; application-owned handler implementations are not.
+  `admin:GET /developer-console`'s pin is constant on purpose: the route always
+  returns the owner the app's snapshot, so a change to the app changes what it
+  returns, not what it does.
 - `scope` and `restrict`: per-Schema owner and user-field terms. Owner terms
   use `owner`; user-field terms name their `column`, `field` and `type`. A
   restrict's OR-clauses are listed under `or`, each a list of such terms of

@@ -213,4 +213,15 @@ export default {
     "Ces préférences restent dans ce navigateur. Elles modifient seulement la console admin, pas les paramètres du site.",
   "preferences.page.languageBody": "Choisissez la langue des pages système et de l'interface admin.",
   "preferences.page.appearanceBody": "Choisissez clair, sombre ou le thème du système.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "La base de données refuse, à chaque écriture, une ligne sans cette valeur.",
+  "model.enforcement.publish": "À la publication",
+  "model.enforcement.publishHint": "Un brouillon peut le laisser vide ; la publication le vérifie.",
+  "model.enforcement.input": "Entrée seulement",
+  "model.enforcement.inputHint":
+    "Vérifié uniquement pour les requêtes REST, MCP et Admin ; les écritures du Store et les appels directs de Procedure l'ignorent. Ajoutez un check de Schema pour l'imposer à chaque écriture.",
+  "model.checks": "Contrôles de la base de données",
+  "model.checksHint": "La base de données les impose à chaque écriture.",
+  "developer.erd.requiredToPublish": "Requis pour publier",
+  "developer.erd.requiredInput": "Requis en entrée seulement",
 } as const;
