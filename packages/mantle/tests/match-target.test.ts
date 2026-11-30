@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
-import { describeApp, matchTarget } from "../dist/domain/describe/index.js";
+import { describeApp, matchTarget, matchVariant } from "../dist/domain/describe/index.js";
 import { compilePlan, d1Dialect } from "../src/build/compiler.js";
 import { routeOrder, routePath, routeSource } from "../src/kernel/route-pattern.js";
 import { generateFromSources } from "../src/infrastructure/generate.js";
@@ -19,6 +19,38 @@ test("matchTarget accepts trimmed historical descriptions and returns their own 
   expect(matchTarget(describe, { surface: "rest", method: "HEAD", path: "/api/orders" })).toBeNull();
   const trimmedTools = { targets: [{ name: "orders", _meta: { id: "view:orders" } }] } as const;
   expect(matchTarget(trimmedTools, { surface: "mcp", tool: "orders", path: "/mcp/admin" })).toBeNull();
+  expect(matchVariant(describe, { surface: "rest", method: "GET", path: "/api/orders" })).toEqual({
+    target: rest,
+    variant: null,
+  });
+  // A saved route without `anyOf` or `variants` names no variant; one with both maps the const to the variant's id.
+  type Meta = { id: string; variants?: { id: string }[] };
+  const views: Meta = { id: "admin:GET /views/:name" },
+    tool: Meta = { id: "admin:POST /webmcp/:tool", variants: [{ id: "view:regional-orders" }] };
+  const webmcp = {
+    targets: [
+      { _meta: views },
+      { inputSchema: { anyOf: [{ properties: { tool: { const: "regional_orders" } } }] }, _meta: tool },
+    ],
+  };
+  const admin = (method: string, path: string) => ({ surface: "admin", method, path: "/admin/api" + path }) as const;
+  expect(matchVariant(webmcp, admin("GET", "/views/orders"))).toEqual({ target: views, variant: null });
+  const variant = matchVariant(webmcp, admin("post", "/webmcp/regional_%6Frders"));
+  expect(variant?.variant).toBe(tool.variants![0]!);
+  expect(variant?.target).toBe(matchTarget(webmcp, admin("POST", "/webmcp/regional_orders"))!);
+  for (const path of ["/webmcp/regional-orders", "/webmcp/regional_orders%20", "/webmcp/constructor"])
+    expect(matchVariant(webmcp, admin("POST", path))).toEqual({ target: tool, variant: null });
+  // A declared tool keeps a name a media tool also lists; a media tool runs as the Procedure named after it.
+  const media = {
+    id: "admin:POST /webmcp/:tool",
+    variants: [{ id: "procedure:upload-media" }, ...["upload", "find"].map(n => ({ id: `admin:tool:${n}_media` }))],
+  };
+  const consts = ["upload_media", "upload_media", "find_media"].map(tool => ({
+    properties: { tool: { const: tool } },
+  }));
+  const collision = { targets: [{ inputSchema: { anyOf: consts }, _meta: media }] };
+  expect(matchVariant(collision, admin("POST", "/webmcp/upload_media"))?.variant).toBe(media.variants[0]!);
+  expect(matchVariant(collision, admin("POST", "/webmcp/find_media"))?.variant).toEqual({ id: "procedure:find_media" });
 });
 
 test("matchTarget resolves what the generated REST and MCP routers resolve, for every route of the example apps", async () => {

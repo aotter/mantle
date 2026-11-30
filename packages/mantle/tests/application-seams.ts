@@ -256,4 +256,15 @@ export const SEAMS: readonly Seam[] = [
     check: "packages/mantle/tests/seams/consent-brand.ts",
     run: false, // the pages it brands need a session: rendered in tests/auth-caller.test.ts
   },
+  {
+    id: "describe-match-variant",
+    package: "@aotter/mantle",
+    subpath: "./describe",
+    exports: ["matchTarget", "matchVariant"],
+    entry:
+      "matchVariant(describe, request): { target, variant: { id } | null } | null; target is matchTarget(describe, request)",
+    stacks: [],
+    decided: "#2187",
+    check: "packages/mantle/tests/seams/describe-match.ts",
+  },
 ];
