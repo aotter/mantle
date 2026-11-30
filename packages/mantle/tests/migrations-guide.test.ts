@@ -297,6 +297,7 @@ const EXAMPLES: Record<string, Doc[]> = {
     notes({ checks: ["body IS NOT NULL"] }, { body: { type: "string" } }),
   ],
   "a new required field": [notes({}, { body: { type: "string" } }, ["label", "body"])],
+  "a new required field, around a deploy": [notes({}, { body: { type: "string" } }, ["label", "body"])],
   "publishing turned on": [notes({ lifecycle: "publishing" })],
   "publishing turned on (a table rebuild)": [notes({ lifecycle: "publishing" })],
 };

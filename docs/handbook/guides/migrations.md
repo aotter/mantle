@@ -6,8 +6,8 @@ description: Write a schema migration yourself from the diff of generated/schema
 The runtime never creates, alters or checks tables, and Mantle ships no migration command, apply helper or ledger
 (ADR-lite #2108).
 A new database gets the generated `schema.sql`. Every later change is a migration that you, the application's author or
-its coding agent, write from the diff of `schema.sql` and apply with the application's own tooling, before the code that
-needs it deploys.
+its coding agent, write from the diff of `schema.sql` and apply with the application's own tooling: a migration that adds
+before the code that needs it deploys, one that tightens after that code is live ([order with a deploy](#order-with-a-deploy)).
 
 ## What `schema.sql` guarantees
 
@@ -41,7 +41,9 @@ unless the field is a geo field.
    SQLite `PRAGMA table_xinfo(<table>)` and `SELECT type, name, sql FROM sqlite_schema WHERE type IN ('index',
    'trigger')`; on PostgreSQL `information_schema.columns`, `pg_indexes` and `pg_constraint`. A column added with
    `ALTER TABLE` comes last where a fresh table may have it earlier; generated SQL names its columns, so that is fine.
-6. Apply it with the application's tooling ([applying migrations](#applying-migrations)) before the new code deploys.
+6. Apply it with the application's tooling ([applying migrations](#applying-migrations)) in the order its changes need
+   ([order with a deploy](#order-with-a-deploy)): before the new code deploys when it only adds, after the new code is
+   live when it tightens what code already running may write.
 
 The examples below start from this Schema, with rows in it:
 
@@ -198,6 +200,10 @@ enforce it in one of two ways:
 A scope or user field added to an existing Schema is the same case: its column is `NOT NULL`, and only you know which
 owner each existing row belongs to.
 
+Both ways enforce the new field in the same migration that adds it. When deployed code already writes the table, that
+refuses its writes until the new code replaces it: split the migration around the deploy
+([order with a deploy](#order-with-a-deploy)).
+
 ### Publishing turned on
 
 `lifecycle: publishing` adds `status` (existing rows become drafts), `published_at` and an index, and makes every
@@ -224,6 +230,38 @@ ALTER TABLE "notes_new" RENAME TO "notes";
 CREATE INDEX "_mantle_ix_notes_published" ON "notes" ("published_at", "id");
 ```
 
+## Order with a deploy
+
+A deploy does not swap code at one instant. While it rolls out, the code already running keeps writing, and a rollback
+brings it back. The database must accept both versions' writes from the moment the migration runs until no old code
+remains. So a migration's changes go in two groups:
+
+| Applied | Changes | Why |
+| --- | --- | --- |
+| **Before** the new code deploys (expand) | A new Schema; a new optional field, or one with a constant DDL default; a new non-unique index; a field made optional; a dropped check | The old code does not see them, and the new code needs them from its first request. |
+| **After** the new code is live everywhere (contract) | `NOT NULL` on a table deployed code writes (a field made required, or a new required field); a new check or unique index over a field deployed code writes; a dropped or renamed field or Schema | The old code still writes rows without the new value, or reads what is gone. Applied first, its writes fail. |
+
+A change in the second group goes before the deploy only when no deployed code writes that table: no Procedure inserting
+into or updating it, no Store write to it and no Admin edit of it. A Procedure that no Trigger exposes still writes when
+application code calls it. Once a contract migration has run, rolling back to the old code brings its failing writes
+back, so treat it as the point of no return for that release.
+
+A new required field is the common case. Add it optional and fill it before the deploy; after the new code is live,
+fill it again for the rows the old code wrote meanwhile, then enforce it:
+
+```sql
+-- postgres: a new required field, around a deploy
+-- before the new code deploys
+ALTER TABLE "notes" ADD COLUMN "body" text COLLATE "C";
+UPDATE "notes" SET "body" = '' WHERE "body" IS NULL; -- the value existing rows should have
+-- after the new code is live everywhere: rows the old code wrote meanwhile, then the constraint
+UPDATE "notes" SET "body" = '' WHERE "body" IS NULL;
+ALTER TABLE "notes" ALTER COLUMN "body" SET NOT NULL;
+```
+
+These are two migrations, each with its own id, applied at those two points. On SQLite the second one is the table
+rebuild, or, with the field enforced by a check instead, the check's two triggers.
+
 ## Changes that are not additive
 
 Mantle drops nothing, and these need a migration that moves data. Write it, rehearse it on a copy, and deploy code that
@@ -234,7 +272,7 @@ works with both the old and the new shape when old and new code overlap during a
 | Dropped Schema or field | Drop the table or column after no deployed code reads it, in a later release. Keep the data until then. |
 | Renamed Schema or field | The diff shows a drop plus an add; only you know it is a rename. `ALTER TABLE … RENAME TO` or `RENAME COLUMN` keeps the data (both dialects), then recreate every index, trigger, check or search table whose definition names it, from the new `schema.sql`, and compare with a fresh database. |
 | Changed type | A new column, a backfill that converts each value, code switched to the new column, the old one dropped later. On SQLite, or to keep the name, rebuild the table with the conversion in its `INSERT … SELECT`. |
-| Optional made required | Backfill, then PostgreSQL `ALTER COLUMN … SET NOT NULL`; SQLite rebuild. |
+| Optional made required | Backfill, then PostgreSQL `ALTER COLUMN … SET NOT NULL`; SQLite rebuild. After the new code is live ([order with a deploy](#order-with-a-deploy)). |
 | Required made optional | PostgreSQL `ALTER COLUMN … DROP NOT NULL`; SQLite rebuild. |
 | Changed index | Drop the old index and create the new one (a name shift from an inserted entry is a changed index too). On PostgreSQL see the lock notes below. |
 | Changed check | SQLite: drop and recreate its two triggers. PostgreSQL: `DROP CONSTRAINT`, then `ADD CONSTRAINT`. Existing rows that violate the new rule need fixing first on PostgreSQL. |
@@ -331,7 +369,8 @@ export async function migrate(db: Postgres, migrations: readonly Migration[]): P
 ```
 
 `tx.unsafe(m.sql, [])` sends a migration of several statements in one round trip (the simple protocol, which postgres.js
-and Bun.SQL use when there are no values). Run it from the release pipeline before the new code deploys; for databases
+and Bun.SQL use when there are no values). Run it from the release pipeline before the new code deploys, and run a
+contract migration ([order with a deploy](#order-with-a-deploy)) in a second step after it is live; for databases
 the application creates lazily, when it opens a database, before its first query. A `CREATE INDEX CONCURRENTLY` cannot
 go through it: run that on its own.
 
