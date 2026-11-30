@@ -209,4 +209,15 @@ export default {
     "Estas preferências ficam neste navegador. Elas mudam apenas o console admin e não alteram as configurações do site.",
   "preferences.page.languageBody": "Escolha o idioma das páginas do sistema e da interface admin.",
   "preferences.page.appearanceBody": "Escolha claro, escuro ou seguir o sistema operacional.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "O banco de dados recusa, em toda escrita, uma linha sem este valor.",
+  "model.enforcement.publish": "Ao publicar",
+  "model.enforcement.publishHint": "Rascunhos podem deixá-lo vazio; a publicação o verifica.",
+  "model.enforcement.input": "Somente entrada",
+  "model.enforcement.inputHint":
+    "Verificado apenas em requisições REST, MCP e Admin; escritas do Store e chamadas diretas de Procedure o ignoram. Adicione um check de Schema para aplicá-lo em toda escrita.",
+  "model.checks": "Verificações do banco de dados",
+  "model.checksHint": "O banco de dados as aplica em toda escrita.",
+  "developer.erd.requiredToPublish": "Obrigatório para publicar",
+  "developer.erd.requiredInput": "Obrigatório só na entrada",
 } as const;

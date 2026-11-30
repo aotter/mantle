@@ -213,4 +213,15 @@ export default {
     "Deze voorkeuren blijven in deze browser. Ze wijzigen alleen de adminconsole en niet de site-instellingen.",
   "preferences.page.languageBody": "Kies de taal voor systeempagina's en de admininterface.",
   "preferences.page.appearanceBody": "Kies licht, donker of volg het besturingssysteem.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "De database weigert bij elke schrijfactie een rij zonder deze waarde.",
+  "model.enforcement.publish": "Bij publiceren",
+  "model.enforcement.publishHint": "Concepten mogen het leeg laten; publiceren controleert het.",
+  "model.enforcement.input": "Alleen invoer",
+  "model.enforcement.inputHint":
+    "Alleen gecontroleerd bij REST-, MCP- en Admin-verzoeken; Store-schrijfacties en directe Procedure-aanroepen slaan het over. Voeg een Schema-check toe om het bij elke schrijfactie af te dwingen.",
+  "model.checks": "Databasecontroles",
+  "model.checksHint": "De database dwingt deze bij elke schrijfactie af.",
+  "developer.erd.requiredToPublish": "Verplicht om te publiceren",
+  "developer.erd.requiredInput": "Alleen verplicht in invoer",
 } as const;

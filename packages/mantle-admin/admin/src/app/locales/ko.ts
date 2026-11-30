@@ -209,4 +209,15 @@ export default {
     "이 설정은 이 브라우저에만 저장됩니다. 관리 콘솔에만 적용되며 사이트 설정은 변경하지 않습니다.",
   "preferences.page.languageBody": "시스템 페이지와 관리 UI에 사용할 언어를 선택합니다.",
   "preferences.page.appearanceBody": "라이트, 다크 또는 운영체제 설정을 따르도록 선택합니다.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "데이터베이스는 모든 쓰기에서 이 값이 없는 행을 거부합니다.",
+  "model.enforcement.publish": "게시 시",
+  "model.enforcement.publishHint": "초안에서는 비워 둘 수 있으며, 게시할 때 검사합니다.",
+  "model.enforcement.input": "입력만",
+  "model.enforcement.inputHint":
+    "REST, MCP, Admin 요청에서만 검사합니다. Store 쓰기와 Procedure 직접 호출은 건너뜁니다. 모든 쓰기에 적용하려면 Schema check를 추가하세요.",
+  "model.checks": "데이터베이스 검사",
+  "model.checksHint": "데이터베이스는 모든 쓰기에서 이를 강제합니다.",
+  "developer.erd.requiredToPublish": "게시 시 필수",
+  "developer.erd.requiredInput": "입력에서만 필수",
 } as const;

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildSchemaDiagram, erdRows } from "../src/features/logic/schema-diagram";
+import { flattenSchemaFields, requiredEnforcement } from "../src/features/logic/data-model-view";
 import type { DeveloperConsoleSnapshot } from "../src/lib/types";
 
 // #1890: the generated Developer snapshot of fixtures/erd-marketplace.yaml (18 Schemas, every relation shape).
@@ -19,6 +20,30 @@ describe("schema ER diagram", () => {
     expect(row("product_tags", "productId").unique).toEqual(["productid", "tagid"]);
     expect(row("products", "status")).toMatchObject({ system: true });
     expect(erdRows(model("orders")).some((entry) => entry.name === "status")).toBe(false);
+  });
+
+  it("says where each required field holds: NOT NULL, on publish, or only in input validation", () => {
+    expect(row("orders", "owner").enforcement).toBe("database");
+    expect(row("orders", "couponId").enforcement).toBeNull();
+    expect(row("products", "sellerId")).toMatchObject({ required: true, enforcement: "publish" });
+    expect(edge("Schema:products:field:sellerId:sellers").data).toMatchObject({ target: "zeroOrOne" }); // a draft may leave it empty
+    const fields = flattenSchemaFields({
+      type: "object",
+      required: ["qty", "note", "address"],
+      properties: {
+        qty: { type: "integer", minimum: 1 },
+        note: { type: ["string", "null"] },
+        address: { type: "object", required: ["city"], properties: { city: { type: "string", enum: ["a", "b"] } } },
+      },
+    });
+    const field = (path: string) => fields.find((entry) => entry.path === path)!;
+    expect(requiredEnforcement(field("qty"), "operational")).toBe("database");
+    expect(field("qty").inputRules).toBe(true); // minimum binds REST, MCP and Admin input only
+    expect(requiredEnforcement(field("note"), "operational")).toBe("input"); // a type that allows null is never NOT NULL
+    expect(requiredEnforcement(field("address"), "operational")).toBe("database");
+    expect(requiredEnforcement(field("address.city"), "operational")).toBe("input"); // inside the JSON column
+    expect(field("address.city").inputRules).toBe(true);
+    expect(requiredEnforcement(field("qty"), "publishing")).toBe("publish");
   });
 
   it("joins each reference column to the referenced column with its cardinality", () => {
