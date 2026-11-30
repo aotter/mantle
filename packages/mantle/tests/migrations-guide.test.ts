@@ -297,6 +297,7 @@ const EXAMPLES: Record<string, Doc[]> = {
     notes({ checks: ["body IS NOT NULL"] }, { body: { type: "string" } }),
   ],
   "a new required field": [notes({}, { body: { type: "string" } }, ["label", "body"])],
+  "a new required field, around a deploy": [notes({}, { body: { type: "string" } }, ["label", "body"])],
   "publishing turned on": [notes({ lifecycle: "publishing" })],
   "publishing turned on (a table rebuild)": [notes({ lifecycle: "publishing" })],
 };
@@ -344,6 +345,24 @@ for (const dialect of ["sqlite", "postgres"] as const)
       },
     );
   });
+
+// The two-step example is two migrations around a deploy: the old code inserts a row without the new field between them.
+(pgUrl ? test : test.skip)(
+  "postgres: a new required field, around a deploy: the old code writes between the steps",
+  async () => {
+    const [expand, contract] = examples
+      .get("postgres: a new required field, around a deploy")!
+      .split(/^-- after the new code is live.*$/m);
+    expect(contract).toContain("SET NOT NULL");
+    const oldWrite = rows.postgres.replace("'n1'", "'n2'");
+    await expectSameShape(
+      "postgres",
+      await generated("postgres", [notes()]),
+      await generated("postgres", EXAMPLES["a new required field, around a deploy"]!),
+      `${expand}\n${oldWrite};\n${contract}`,
+    );
+  },
+);
 
 describe("the guide's claims about existing rows", () => {
   test("sqlite: the search rebuild indexes rows already stored", async () => {

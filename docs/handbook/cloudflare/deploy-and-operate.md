@@ -71,8 +71,8 @@ for the deploy.
 
 ## Production checklist
 
-1. Migrations are reviewed, rehearsed on a copy and applied before traffic reaches the new code
-   ([install and change schemas](#install-and-change-schemas)).
+1. Migrations are reviewed, rehearsed on a copy and applied in the order they need: additive ones before traffic reaches
+   the new code, tightening ones after it is live ([install and change schemas](#install-and-change-schemas)).
 2. Secrets live in the host's secret store, never in source, chat or logs: the auth secret, the trusted HTTPS
    `PUBLIC_ORIGIN`, `ADMIN_EMAIL` and what the chosen [sign-in method](sign-in-methods.md) needs
    ([authentication](authentication.md)). The admin exists: through the bootstrap rule, or promoted by hand with
@@ -107,9 +107,9 @@ checks do not verify production public-hostname routing.
 
 ## Install and change schemas
 
-The rules are in [schema installation and migrations](../concepts/runtime-and-adapters.md#schema-installation-and-migrations): the runtime runs no DDL, the initial `schema.sql` is only for an empty database, and every later change is a reviewed migration rehearsed on a copy and applied before the new code deploys.
+The rules are in [schema installation and migrations](../concepts/runtime-and-adapters.md#schema-installation-and-migrations): the runtime runs no DDL, the initial `schema.sql` is only for an empty database, and every later change is a reviewed migration rehearsed on a copy and applied before the new code deploys, except a tightening change, which waits until the new code is live ([order with a deploy](../guides/migrations.md#order-with-a-deploy)).
 
-Write each migration from the diff of `generated/schema.sql` ([schema migrations](../guides/migrations.md#write-a-migration) gives what each change needs on D1 and PostgreSQL). For D1, create a migration with `pnpm exec wrangler d1 migrations create <database> <name>`, write the statements in it, then rehearse `pnpm exec wrangler d1 migrations apply <database> --local` against copied data. Apply the reviewed migrations to the target before `wrangler deploy`. Initial DDL may be placed in the first migration for a new database.
+Write each migration from the diff of `generated/schema.sql` ([schema migrations](../guides/migrations.md#write-a-migration) gives what each change needs on D1 and PostgreSQL). For D1, create a migration with `pnpm exec wrangler d1 migrations create <database> <name>`, write the statements in it, then rehearse `pnpm exec wrangler d1 migrations apply <database> --local` against copied data. Apply the reviewed additive migrations to the target before `wrangler deploy`; a tightening migration joins `migrations/` only after the new code is live, usually with the next release ([order with a deploy](../guides/migrations.md#order-with-a-deploy)). Initial DDL may be placed in the first migration for a new database.
 
 For PostgreSQL, use the app's migration tool and deployment credentials. Plan lock waits and long index builds there; request credentials need no DDL privileges. Configure session settings on the role/database as described in [native execution](../guides/native-execution.md#postgresql-settings). Hyperdrive query caching must be disabled for authority and mutation visibility. Client options and per-request clients: [PostgreSQL through Hyperdrive](postgres-hyperdrive.md). A transaction that mixes the application's own SQL with generated Procedures uses transaction-scoped locks and settings under Hyperdrive; see [your own SQL in a Store transaction](../concepts/runtime-and-adapters.md#your-own-sql-in-a-store-transaction).
 

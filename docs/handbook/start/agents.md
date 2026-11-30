@@ -125,7 +125,7 @@ these in the final report. Never cut input validation, authorization, or handlin
 
 | Task | Read |
 | --- | --- |
-| Change the manifests of an app whose database has data | `pnpm generate`, then write the migration yourself from `git diff -- generated/schema.sql` and apply it before deploying: [schema migrations](../guides/migrations.md#write-a-migration) (`mantle help migrations`). Mantle ships no migration tool. |
+| Change the manifests of an app whose database has data | `pnpm generate`, then write the migration yourself from `git diff -- generated/schema.sql` and apply it in the order the change needs: additive changes before deploying, tightening ones (a field made required, a new check or unique index on a table running code writes) after the new code is live ([order with a deploy](../guides/migrations.md#order-with-a-deploy), `mantle help migrations`). Mantle ships no migration tool. |
 | Something seems missing from Mantle | [What Core does, and what it does not](../concepts/core-boundary.md): the pattern to use instead, or what a request to Core must contain |
 | Upgrade Mantle | [Upgrade an application](../releases/index.md#upgrade-an-application) |
 | Deploy, only when the user asks | [Before the first deploy](../cloudflare/deploy-and-operate.md#before-the-first-deploy): sign-in method, Cloudflare account, `wrangler login`, database and secrets, with the user at each step |
