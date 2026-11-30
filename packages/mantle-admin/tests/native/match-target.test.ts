@@ -28,27 +28,76 @@ const optional = new Set([
   "admin:GET /developer-console",
   "admin:GET /collections/:name/statistics",
 ]);
-// The routes that dispatch to a named variant; every other route answers with a null variant.
-const perName = new Set([
-  "admin:GET /views/:name",
-  "admin:GET /views/:name/export",
-  "admin:POST /operations/:name",
-  "admin:POST /webmcp/:tool",
-]);
+const manifest = (kind: string, name: string, spec: object) =>
+  JSON.stringify({ apiVersion: "cms.mantle.aotter.net/v2", kind, metadata: { name }, spec });
+const notes = manifest("Schema", "notes", {
+  title: "Notes",
+  lifecycle: "operational",
+  schema: { type: "object", properties: { title: { type: "string" } } },
+});
+// Media tools on `/webmcp/:tool`: mounted with site media, and a declared admin tool whose name describe's conservative
+// media variants also list while media is not mounted.
+const site = { media: { purposes: [{ name: "cover", required: ["png"], maxBytes: { "image/png": 100 } }] } };
+const extra: [string, { sourceId: string; text: string }[]][] = [
+  [
+    "media",
+    [
+      {
+        sourceId: "media.yaml",
+        text: [
+          notes,
+          manifest("View", "notes", { surface: "admin", sql: "SELECT id, title FROM notes ORDER BY id" }),
+        ].join("\n---\n"),
+      },
+    ],
+  ],
+  [
+    "media-collision",
+    [
+      {
+        sourceId: "collision.yaml",
+        text: [
+          notes,
+          manifest("Procedure", "upload-media", {
+            input: { type: "object" },
+            output: { type: "object" },
+            handler: { ref: "app.upload" },
+          }),
+          manifest("Trigger", "upload-media-mcp", {
+            source: { kind: "mcp", surface: "admin" },
+            target: { procedure: "upload-media" },
+          }),
+        ].join("\n---\n"),
+      },
+    ],
+  ],
+];
 
 test("matchTarget and matchVariant resolve what the Admin router resolves, for every Admin route of the example apps", async () => {
   const { generateFromSources } = await import("../../../mantle/src/infrastructure/generate.js");
   const counts: Record<string, number> = {},
     dispatches: Record<string, number> = {};
-  for (const [name, sources] of await apps()) {
+  for (const [name, sources] of [...(await apps()), ...extra]) {
     const { target, describe } = await describeOf(name, sources);
-    const generated = await generateFromSources({ target, admin: true, sources: { sources } });
+    const generated = await generateFromSources({
+      target,
+      admin: true,
+      sources: { sources },
+      ...(name === "media" ? { site } : {}),
+    });
     if (!generated.ok) throw Error(name + JSON.stringify(generated.diagnostics));
     const dir = await mkdtemp(resolve(import.meta.dir, "../.match-"));
     try {
       await writeAdminFixture(dir, generated.files);
       const bindings = (await import(resolve(dir, "admin-bindings.ts"))).adminBindings({ handlers: {} });
       const tools = generated.files["mcp.ts"] ? (await import(resolve(dir, "mcp.ts"))).tools : [];
+      // A host mounts the media tools on `/webmcp/:tool` by listing them with the generated tools.
+      const media: { name: string }[] = generated.files["mcp-media.ts"]
+        ? (await import(resolve(dir, "mcp-media.ts"))).mediaTools(() => {
+            throw Error("No storage");
+          })
+        : [];
+      const catalogue = { ...bindings.metadata.webmcp, tools: [...bindings.metadata.webmcp.tools, ...media] };
       const events: { target: string; reason?: string }[] = [];
       const options = {
         gateway: { tenant: "example" },
@@ -63,7 +112,7 @@ test("matchTarget and matchVariant resolve what the Admin router resolves, for e
         routes: [
           ...entries(bindings.schemas, bindings.adapter),
           ...siteRoutes({}),
-          ...webmcpRoutes(bindings.metadata.webmcp, tools, {} as never),
+          ...webmcpRoutes(catalogue, [...tools, ...media], {} as never),
         ],
       };
       const user = Object.fromEntries(Object.keys(describe.access).map(field => [field, { all: true }]));
@@ -71,6 +120,14 @@ test("matchTarget and matchVariant resolve what the Admin router resolves, for e
         admin(bindings.metadata, bindings.views, bindings.operations, options as never) as never,
         events,
         mantleProps({ user: { id: "person", role: "admin", ...user }, target: "probe", targetHash: "probe" }),
+      );
+      // The routes that dispatch to a named variant, from describe: an `anyOf` names them, and the optional developer
+      // route lists every View conservatively. Every other route answers with a null variant.
+      const perName = new Set(
+        describe.targets
+          .filter(t => /^admin:[A-Z]+ /.test(t._meta.id) && t.inputSchema.anyOf)
+          .map(t => t._meta.id)
+          .filter(id => id !== "admin:GET /developer/views/:name"),
       );
       const ids = describe.targets.map(t => t._meta.id).filter(id => /^admin:[A-Z]+ /.test(id)),
         literals = literalsOf(describe, "admin:");
@@ -145,10 +202,13 @@ test("matchTarget and matchVariant resolve what the Admin router resolves, for e
           return [field, spec.multiple ? [value] : value];
         }),
       );
+      // Every name an Admin route lists, so a name of another route kind or of developer Views is sent too.
       const named = describe.targets.filter(t => perName.has(t._meta.id)),
-        consts = named.flatMap(t =>
-          (t.inputSchema.anyOf ?? []).flatMap(o => Object.values(o.properties ?? {}).map(p => String(p.const))),
-        ),
+        consts = describe.targets
+          .filter(t => t._meta.id.startsWith("admin:"))
+          .flatMap(t =>
+            (t.inputSchema.anyOf ?? []).flatMap(o => Object.values(o.properties ?? {}).map(p => String(p.const))),
+          ),
         names = [
           ...new Set([
             ...consts,
@@ -160,6 +220,11 @@ test("matchTarget and matchVariant resolve what the Admin router resolves, for e
             "a%20b",
           ]),
         ];
+      // A media tool runs as the Procedure named after it.
+      const asProcedure = (id: string) => (id.startsWith("admin:tool:") ? "procedure:" + id.slice(11) : id);
+      const mediaIds = new Set(
+        describe.targets.filter(t => t._meta.id.startsWith("admin:tool:")).map(t => asProcedure(t._meta.id)),
+      );
       let dispatched = 0;
       const seen = new Set<string>();
       for (const route of named) {
@@ -185,8 +250,8 @@ test("matchTarget and matchVariant resolve what the Admin router resolves, for e
           );
           const sent = { surface: "admin", method, path: new URL(request.url).pathname } as const,
             found = matchVariant(describe, sent);
-          // The optional media tools describe lists on `/webmcp/:tool` are not mounted here.
-          if (response?.status === 404 && found?.variant?.id.startsWith("admin:tool:")) continue;
+          // Describe lists the optional media tools on `/webmcp/:tool`; only the media app mounts them.
+          if (!media.length && response?.status === 404 && mediaIds.has(found?.variant?.id ?? "")) continue;
           const routed = asked.length ? `${asked[0]!.kind}:${asked[0]!.name}` : null;
           expect(found?.target ?? null).toBe(matchTarget(describe, sent));
           expect([route._meta.id, value, found?.variant?.id ?? null]).toEqual([route._meta.id, value, routed]);
@@ -195,9 +260,10 @@ test("matchTarget and matchVariant resolve what the Admin router resolves, for e
             seen.add(route._meta.id + " " + routed);
           }
         }
-        // Each listed variant, media tools aside, is one the router dispatches to.
+        // Each listed variant is one the router dispatches to; media tools only where they are mounted.
         for (const variant of route._meta.variants)
-          if (!variant.id.startsWith("admin:tool:")) expect(seen).toContain(route._meta.id + " " + variant.id);
+          if (media.length || !variant.id.startsWith("admin:tool:"))
+            expect(seen).toContain(route._meta.id + " " + asProcedure(variant.id));
       }
       counts[name] = served;
       dispatches[name] = dispatched;

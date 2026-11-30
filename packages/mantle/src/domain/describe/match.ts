@@ -18,11 +18,10 @@ interface MatchDescription<Meta extends MatchMeta> {
     readonly _meta: Meta;
   }[];
 }
-type Variant<Meta extends MatchMeta> = NonNullable<Meta["variants"]>[number];
 interface Table<Meta extends MatchMeta> {
   rest: { method: string; pattern: RegExp; view: boolean; meta: Meta }[];
-  // A per-name route's variants by the decoded path segment the router dispatches on.
-  admin: { method: string; pattern: RegExp; meta: Meta; variants: Map<unknown, Variant<Meta>> }[];
+  // A per-name route's variants by the path segment the router dispatches on.
+  admin: { method: string; pattern: RegExp; meta: Meta; variants: Map<unknown, { readonly id: string }> }[];
   tools: { name: string; endpoints: string[]; meta: Meta }[];
 }
 
@@ -55,12 +54,19 @@ function compile<Meta extends MatchMeta>(describe: MatchDescription<Meta>): Tabl
     } else if (surface === "admin") {
       const { source, keys } = routeSource(routePath(template!), ADMIN_API_BASE),
         anyOf = (inputSchema as { anyOf?: unknown } | undefined)?.anyOf,
-        variants = new Map<unknown, Variant<Meta>>();
+        variants = new Map<unknown, { readonly id: string }>();
       if (perName.has(meta.id) && Array.isArray(anyOf))
         anyOf.forEach((option, i) => {
           const variant = meta.variants?.[i],
             value = option?.properties?.[keys[0]!]?.const;
-          if (variant && value !== undefined) variants.set(value, variant);
+          // A declared View or Procedure comes first and keeps its name: a media tool of the same name is refused at
+          // generation when media is mounted, and not routed otherwise. A media tool runs as the Procedure named after
+          // it, the target the router asks `authorize`.
+          if (variant && value !== undefined && !variants.has(value))
+            variants.set(
+              value,
+              variant.id.startsWith("admin:tool:") ? { id: "procedure:" + variant.id.slice(11) } : variant,
+            );
         });
       table.admin.push({ method: method!, pattern: new RegExp(source), meta, variants });
     } else if (name !== undefined && meta.surfaces) {
@@ -103,15 +109,16 @@ export function matchTarget<Meta extends MatchMeta>(
 /**
  * `matchTarget`'s target (the same object), and the named variant of it the Admin router dispatches the request to: on
  * `/views/:name`, `/views/:name/export`, `/operations/:name` and `/webmcp/:tool`, the `_meta.variants` entry whose
- * `anyOf` const equals the decoded path segment, so its `id` is the canonical target id (`view:<name>`,
- * `procedure:<name>`), never the const. Other routes, MCP, and a name no variant answers to have a null variant.
+ * `anyOf` const equals the path segment, so its `id` is the canonical target id (`view:<name>`, `procedure:<name>`; a
+ * media tool's `procedure:<tool>`, as the router asks `authorize`), never the const. Other routes, MCP, and a name no
+ * variant answers to have a null variant: the gateway then decides on `target` alone.
  *
  * Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
  */
 export function matchVariant<Meta extends MatchMeta>(
   describe: MatchDescription<Meta>,
   request: TargetRequest,
-): { target: Meta; variant: Variant<Meta> | null } | null {
+): { target: Meta; variant: { readonly id: string } | null } | null {
   // The table holds the original metadata objects from this description.
   let table = tables.get(describe) as Table<Meta> | undefined;
   if (!table) tables.set(describe, (table = compile(describe)));
@@ -132,8 +139,8 @@ export function matchVariant<Meta extends MatchMeta>(
     if (request.path !== ADMIN_API_BASE && !request.path.startsWith(ADMIN_API_BASE + "/")) return null;
     for (const r of table.admin) {
       const captured = r.method === method && r.pattern.exec(path);
-      // The router decodes the segment it dispatches on; the canonical path's escapes are well formed.
-      if (captured) return { target: r.meta, variant: r.variants.get(decodeURIComponent(captured[1] ?? "")) ?? null };
+      // The canonical path has decoded and re-encoded the segment already, and no name needs an escape.
+      if (captured) return { target: r.meta, variant: r.variants.get(captured[1]) ?? null };
     }
     return null;
   }

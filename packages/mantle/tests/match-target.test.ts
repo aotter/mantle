@@ -40,6 +40,17 @@ test("matchTarget accepts trimmed historical descriptions and returns their own 
   expect(variant?.target).toBe(matchTarget(webmcp, admin("POST", "/webmcp/regional_orders"))!);
   for (const path of ["/webmcp/regional-orders", "/webmcp/regional_orders%20", "/webmcp/constructor"])
     expect(matchVariant(webmcp, admin("POST", path))).toEqual({ target: tool, variant: null });
+  // A declared tool keeps a name a media tool also lists; a media tool runs as the Procedure named after it.
+  const media = {
+    id: "admin:POST /webmcp/:tool",
+    variants: [{ id: "procedure:upload-media" }, ...["upload", "find"].map(n => ({ id: `admin:tool:${n}_media` }))],
+  };
+  const consts = ["upload_media", "upload_media", "find_media"].map(tool => ({
+    properties: { tool: { const: tool } },
+  }));
+  const collision = { targets: [{ inputSchema: { anyOf: consts }, _meta: media }] };
+  expect(matchVariant(collision, admin("POST", "/webmcp/upload_media"))?.variant).toBe(media.variants[0]!);
+  expect(matchVariant(collision, admin("POST", "/webmcp/find_media"))?.variant).toEqual({ id: "procedure:find_media" });
 });
 
 test("matchTarget resolves what the generated REST and MCP routers resolve, for every route of the example apps", async () => {
