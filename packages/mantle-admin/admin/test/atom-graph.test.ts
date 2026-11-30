@@ -91,9 +91,9 @@ describe("flattenSchemaFields", () => {
         },
       },
     })).toEqual([
-      { path: "orderStatus", pointer: "/spec/schema/properties/orderStatus", type: "string", required: true, constraints: ["enum: draft | paid"], reference: null },
-      { path: "items", pointer: "/spec/schema/properties/items", type: "array", required: true, constraints: [], reference: null },
-      { path: "items[].productSlug", pointer: "/spec/schema/properties/items/items/properties/productSlug", type: "string", required: true, constraints: [], reference: "products.slug" },
+      { path: "orderStatus", pointer: "/spec/schema/properties/orderStatus", type: "string", required: true, nested: false, nullable: false, inputRules: true, constraints: ["enum: draft | paid"], reference: null },
+      { path: "items", pointer: "/spec/schema/properties/items", type: "array", required: true, nested: false, nullable: false, inputRules: false, constraints: [], reference: null },
+      { path: "items[].productSlug", pointer: "/spec/schema/properties/items/items/properties/productSlug", type: "string", required: true, nested: true, nullable: false, inputRules: false, constraints: [], reference: "products.slug" },
     ]);
   });
 
