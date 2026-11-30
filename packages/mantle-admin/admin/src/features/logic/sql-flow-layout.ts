@@ -1,17 +1,9 @@
 import dagre from "@dagrejs/dagre";
 import type { Edge, Node } from "@xyflow/react";
 import type { SqlLogicNode } from "../../lib/types";
+import { sqlCardText } from "./sql-card-text";
 
-export function sqlCardText(item: SqlLogicNode): string {
-  const children = item.children.map(sqlCardText);
-  if (!children.length) return item.label;
-  if (item.kind === "expression" && children.length === 2) return `(${children[0]} ${item.label} ${children[1]})`;
-  if (item.kind === "predicate" && /^(AND|OR) ·/.test(item.label))
-    return `(${children.join(`\n${item.label.split(" ·")[0]} `)})`;
-  if (item.kind === "output")
-    return item.label === "Output" ? children.join(", ") : `${item.label} = ${children.join(", ")}`;
-  return `${item.label}\n${children.join("\n")}`;
-}
+export { sqlCardText };
 
 /** Fold operands into cards. Keep the complete AST for inspection and explicit expansion. */
 export function sqlFlowLayout(

@@ -212,4 +212,15 @@ export default {
     "Ці параметри зберігаються в цьому браузері. Вони змінюють лише адмін-консоль, а не налаштування сайту.",
   "preferences.page.languageBody": "Виберіть мову системних сторінок та адмін-інтерфейсу.",
   "preferences.page.appearanceBody": "Виберіть світлу, темну тему або тему системи.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "База даних під час кожного запису відхиляє рядок без цього значення.",
+  "model.enforcement.publish": "Під час публікації",
+  "model.enforcement.publishHint": "Чернетка може залишити поле порожнім; публікація його перевіряє.",
+  "model.enforcement.input": "Лише введення",
+  "model.enforcement.inputHint":
+    "Перевіряється лише в запитах REST, MCP і Admin; записи через Store і прямі виклики Procedure це пропускають. Додайте check до Schema, щоб правило діяло під час кожного запису.",
+  "model.checks": "Перевірки бази даних",
+  "model.checksHint": "База даних застосовує їх під час кожного запису.",
+  "developer.erd.requiredToPublish": "Обов’язково для публікації",
+  "developer.erd.requiredInput": "Обов’язково лише у введенні",
 } as const;

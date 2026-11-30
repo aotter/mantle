@@ -199,4 +199,15 @@ export default {
   "preferences.page.body": "ค่ากำหนดเหล่านี้จะอยู่ในเบราว์เซอร์นี้เท่านั้น และมีผลกับ admin console โดยไม่แก้การตั้งค่าเว็บไซต์",
   "preferences.page.languageBody": "เลือกภาษาสำหรับหน้าระบบและส่วนติดต่อผู้ดูแล",
   "preferences.page.appearanceBody": "เลือกสว่าง มืด หรือใช้ตามระบบปฏิบัติการ",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "ฐานข้อมูลปฏิเสธแถวที่ไม่มีค่านี้ทุกครั้งที่เขียน",
+  "model.enforcement.publish": "เมื่อเผยแพร่",
+  "model.enforcement.publishHint": "ฉบับร่างเว้นว่างได้ และจะตรวจสอบเมื่อเผยแพร่",
+  "model.enforcement.input": "อินพุตเท่านั้น",
+  "model.enforcement.inputHint":
+    "ตรวจสอบเฉพาะคำขอ REST, MCP และ Admin การเขียนผ่าน Store และการเรียก Procedure โดยตรงจะข้ามไป เพิ่ม check ใน Schema เพื่อบังคับใช้ทุกครั้งที่เขียน",
+  "model.checks": "การตรวจสอบของฐานข้อมูล",
+  "model.checksHint": "ฐานข้อมูลบังคับใช้กฎเหล่านี้ทุกครั้งที่เขียน",
+  "developer.erd.requiredToPublish": "จำเป็นเมื่อเผยแพร่",
+  "developer.erd.requiredInput": "จำเป็นเฉพาะในอินพุต",
 } as const;

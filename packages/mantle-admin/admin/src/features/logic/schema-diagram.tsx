@@ -49,7 +49,7 @@ import {
 import { cn } from "../../lib/utils";
 import { Badge } from "@aotter/mantle-ui/kit";
 import { Button } from "@aotter/mantle-ui/kit";
-import { flattenSchemaFields } from "./data-model-view";
+import { flattenSchemaFields, requiredEnforcement, type RequiredEnforcement } from "./data-model-view";
 import { GraphControls, graphCanvasClassName, relationLabel } from "./atom-graph";
 
 // An ER diagram of the Schemas (#1890): one row per column with its key markers, edges from the referencing column to
@@ -66,6 +66,8 @@ export interface ErdRow {
   type: string;
   system: boolean;
   required: boolean;
+  /** Where `required` holds; only `database` means the column is NOT NULL. */
+  enforcement: RequiredEnforcement | null;
   primary: boolean;
   reference: { schema: string; field: string } | null;
   unique: string[] | null;
@@ -357,10 +359,17 @@ export function erdRows(model: DeveloperSchemaModel): ErdRow[] {
       : null;
   const property = (path: string): JsonSchema | undefined =>
     path.split(".").reduce<JsonSchema | undefined>((schema, part) => schema?.properties?.[part], model.schema);
-  const row = (name: string, type: string, required: boolean, system: boolean): ErdRow => ({
+  const row = (
+    name: string,
+    type: string,
+    required: boolean,
+    system: boolean,
+    enforcement: RequiredEnforcement | null = required ? "database" : null,
+  ): ErdRow => ({
     name,
     type,
     required,
+    enforcement,
     system,
     primary: name === "id",
     reference: system ? null : mantleRefOf(property(name)),
@@ -371,7 +380,9 @@ export function erdRows(model: DeveloperSchemaModel): ErdRow[] {
   });
   return [
     row("id", "string", true, true),
-    ...flattenSchemaFields(model.schema).map(field => row(field.path, field.type, field.required, false)),
+    ...flattenSchemaFields(model.schema).map(field =>
+      row(field.path, field.type, field.required, false, requiredEnforcement(field, model.lifecycle)),
+    ),
     ...systemRows(model).map(column => row(column.name, column.type, column.required, true)),
   ];
 }
@@ -392,6 +403,7 @@ function visibleRows(rows: ErdRow[], mode: ErdMode, targeted: ReadonlySet<string
             type: "",
             system: true,
             required: true,
+            enforcement: "database",
             primary: false,
             reference: null,
             unique: null,
@@ -505,7 +517,8 @@ export function buildSchemaDiagram(
       // A reference alone in a unique index is one-to-one; otherwise many rows point at one. An optional reference
       // points at zero or one.
       const sourceCardinality: Cardinality = !translation && sourceRow?.unique?.length === 1 ? "one" : "many";
-      const targetCardinality: Cardinality = translation || sourceRow?.required ? "one" : "zeroOrOne";
+      // A publishing draft may leave a required reference empty, so only a NOT NULL column means exactly one.
+      const targetCardinality: Cardinality = translation || sourceRow?.enforcement === "database" ? "one" : "zeroOrOne";
       const pair = [relation.sourceId, relation.targetId].sort().join("|");
       const index = pairs.get(pair) ?? 0;
       pairs.set(pair, index + 1);
@@ -648,11 +661,20 @@ function RowMarkers({ row, language }: { row: ErdRow; language: AdminLanguage })
   );
 }
 
+/** NOT NULL, required to publish, required in input only, and optional. */
+const REQUIRED_MARKER = {
+  database: ["developer.erd.required", "fill-current text-slate-500"],
+  publish: ["developer.erd.requiredToPublish", "fill-current text-sky-500"],
+  input: ["developer.erd.requiredInput", "fill-current text-amber-500"],
+  optional: ["developer.erd.optional", "text-slate-400"],
+} as const;
+
 function RequiredMarker({ row, language }: { row: ErdRow; language: AdminLanguage }): React.ReactElement {
-  const label = t(language, row.required ? "developer.erd.required" : "developer.erd.optional");
+  const [key, tone] = REQUIRED_MARKER[row.enforcement ?? "optional"];
+  const label = t(language, key);
   return (
     <span title={label} role="img" aria-label={label} className="inline-flex">
-      <Diamond className={cn("size-3", row.required ? "fill-current text-slate-500" : "text-slate-400")} aria-hidden />
+      <Diamond className={cn("size-3", tone)} aria-hidden />
     </span>
   );
 }
@@ -694,12 +716,12 @@ function ErdLegend(): React.ReactElement {
             {label}
           </li>
         ))}
-        <li className="flex items-center gap-2">
-          <Diamond className="size-3 fill-current text-slate-500" aria-hidden />
-          {t(language, "developer.erd.required")}
-          <Diamond className="ml-2 size-3 text-slate-400" aria-hidden />
-          {t(language, "developer.erd.optional")}
-        </li>
+        {(["database", "publish", "input", "optional"] as const).map(kind => (
+          <li key={kind} className="flex items-center gap-2">
+            <Diamond className={cn("size-3", REQUIRED_MARKER[kind][1])} aria-hidden />
+            {t(language, REQUIRED_MARKER[kind][0])}
+          </li>
+        ))}
         <li className="flex items-center gap-2">
           {line("many", "one")}
           {t(language, "developer.erd.manyToOne")}

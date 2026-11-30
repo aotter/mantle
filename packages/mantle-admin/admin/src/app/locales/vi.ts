@@ -211,4 +211,15 @@ export default {
     "Các tùy chọn này chỉ lưu trong trình duyệt này. Chúng chỉ thay đổi admin console và không sửa cài đặt trang.",
   "preferences.page.languageBody": "Chọn ngôn ngữ cho trang hệ thống và giao diện quản trị.",
   "preferences.page.appearanceBody": "Chọn sáng, tối hoặc theo hệ điều hành.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "Cơ sở dữ liệu từ chối mọi hàng thiếu giá trị này ở mỗi lần ghi.",
+  "model.enforcement.publish": "Khi xuất bản",
+  "model.enforcement.publishHint": "Bản nháp có thể để trống; khi xuất bản sẽ được kiểm tra.",
+  "model.enforcement.input": "Chỉ đầu vào",
+  "model.enforcement.inputHint":
+    "Chỉ được kiểm tra trên yêu cầu REST, MCP và Admin; ghi qua Store và gọi Procedure trực tiếp sẽ bỏ qua. Thêm check của Schema để áp dụng cho mọi lần ghi.",
+  "model.checks": "Kiểm tra của cơ sở dữ liệu",
+  "model.checksHint": "Cơ sở dữ liệu áp dụng các quy tắc này ở mỗi lần ghi.",
+  "developer.erd.requiredToPublish": "Bắt buộc khi xuất bản",
+  "developer.erd.requiredInput": "Chỉ bắt buộc ở đầu vào",
 } as const;

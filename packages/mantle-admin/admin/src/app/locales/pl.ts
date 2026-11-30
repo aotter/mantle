@@ -211,4 +211,15 @@ export default {
     "Te preferencje są zapisane w tej przeglądarce. Zmieniają tylko konsolę administracyjną, nie ustawienia strony.",
   "preferences.page.languageBody": "Wybierz język stron systemowych i interfejsu admina.",
   "preferences.page.appearanceBody": "Wybierz jasny, ciemny lub zgodny z systemem.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "Baza danych przy każdym zapisie odrzuca wiersz bez tej wartości.",
+  "model.enforcement.publish": "Przy publikacji",
+  "model.enforcement.publishHint": "Wersja robocza może to pozostawić puste; publikacja to sprawdza.",
+  "model.enforcement.input": "Tylko dane wejściowe",
+  "model.enforcement.inputHint":
+    "Sprawdzane tylko w żądaniach REST, MCP i Admin; zapisy przez Store i bezpośrednie wywołania Procedure to pomijają. Dodaj check w Schema, aby obowiązywało przy każdym zapisie.",
+  "model.checks": "Kontrole bazy danych",
+  "model.checksHint": "Baza danych wymusza je przy każdym zapisie.",
+  "developer.erd.requiredToPublish": "Wymagane do publikacji",
+  "developer.erd.requiredInput": "Wymagane tylko na wejściu",
 } as const;

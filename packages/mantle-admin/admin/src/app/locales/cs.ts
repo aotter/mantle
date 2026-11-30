@@ -207,4 +207,15 @@ export default {
     "Tyto předvolby zůstávají v tomto prohlížeči. Mění jen administrační konzoli, ne nastavení webu.",
   "preferences.page.languageBody": "Vyberte jazyk systémových stránek a administračního rozhraní.",
   "preferences.page.appearanceBody": "Vyberte světlý, tmavý nebo systémový režim.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "Databáze při každém zápisu odmítne řádek bez této hodnoty.",
+  "model.enforcement.publish": "Při publikaci",
+  "model.enforcement.publishHint": "Koncept ji může nechat prázdnou; publikace ji kontroluje.",
+  "model.enforcement.input": "Pouze vstup",
+  "model.enforcement.inputHint":
+    "Kontroluje se jen u požadavků REST, MCP a Admin; zápisy přes Store a přímá volání Procedure ji přeskakují. Přidejte check do Schema, aby platila při každém zápisu.",
+  "model.checks": "Kontroly databáze",
+  "model.checksHint": "Databáze je vynucuje při každém zápisu.",
+  "developer.erd.requiredToPublish": "Povinné pro publikaci",
+  "developer.erd.requiredInput": "Povinné jen na vstupu",
 } as const;
