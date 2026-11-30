@@ -10,9 +10,10 @@ export const USER_REFS_V2 = 2 as const;
 export interface AllValues {
   readonly all: true;
 }
-export type UserValue = string | number | readonly (string | number)[] | AllValues;
+export type UserValue = string | number | boolean | readonly (string | number)[] | AllValues;
 export interface UserField {
-  readonly type: "string" | "number";
+  /** `boolean`: read only by a bare `auth.user('field')` restrict term (#2188); single-valued. */
+  readonly type: "string" | "number" | "boolean";
   readonly integer?: true;
   readonly multiple: boolean;
   readonly enum?: readonly (string | number)[];
@@ -73,7 +74,7 @@ export function scopeInsert(
   return out;
 }
 export { modeOf } from "./caller-mode.js";
-export interface UserRecipe extends Extract<Recipe, { k: "user" }> {}
+export type UserRecipe = Extract<Recipe, { k: "user" }>;
 const pgArray = (values: readonly (string | number)[]) =>
   `{${values.map(value => `"${String(value).replace(/[\\"]/g, "\\$&")}"`).join(",")}}`;
 /** A missing or empty value is refused here, before any SQL runs; correctness never relies on NULL semantics. */
@@ -82,12 +83,18 @@ export const userBinds =
   (recipe: UserRecipe, caller: Caller): unknown => {
     const value = valueFor(caller, recipe.field);
     // An all-values scope still binds its parameter; restrict never widens.
-    if (isAllValues(value) && recipe.scope) return sqlite ? "[]" : "{}";
+    if (isAllValues(value) && recipe.type !== "boolean" && recipe.scope) return sqlite ? "[]" : "{}";
     if (isAllValues(value))
       throw new ContractError(
         "AUTH_DENIED",
         `This target restricts rows by '${recipe.field}', which needs explicit values; { all: true } does not lift a restrict.`,
       );
+    // A boolean term of an OR-clause (#2188): 1 only for `true`, and its SQL is `? = 1`. A missing value is false, except
+    // for a host that did not forward the field (412) and an anonymous caller.
+    if (recipe.type === "boolean") {
+      if (caller.kind === "anonymous" || (value === undefined && isHostCaller(caller))) missing(caller, recipe.field);
+      return value === true ? 1 : 0;
+    }
     const values = value === undefined ? [] : Array.isArray(value) ? value : [value];
     // In a restrict OR-clause an empty set is false (not NULL), so the clause's other terms decide. A host that did not
     // forward the field at all is misconfigured, not a caller without values: that stays HOST_CONTRACT (412).

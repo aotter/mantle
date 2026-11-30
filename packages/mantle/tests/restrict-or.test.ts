@@ -533,3 +533,190 @@ test("bind capability: output with an OR-clause needs USER_REFS_V2, and a V1-onl
   );
   expect(code).toBe("USER_REFS_VERSION");
 });
+
+// A boolean user-field term in an OR-clause (ADR-0046 amendment, #2188).
+const EVERY = "org IN auth.user('ownerOrgIds') OR auth.user('allOrgs')";
+
+test("boolean term: a bare auth.user('field') is accepted only inside an OR-clause of two or more terms", () => {
+  expect(parseRestrict(EVERY)).toEqual({
+    terms: [],
+    or: [[{ column: "org", field: "ownerOrgIds" }, { field: "allOrgs" }]],
+  });
+  expect(parseRestrict(`author_id = auth.uid() AND (${EVERY})`)).toEqual({
+    owner: "author_id",
+    terms: [],
+    or: [[{ column: "org", field: "ownerOrgIds" }, { field: "allOrgs" }]],
+  });
+  // (a AND bare) OR b distributes: the bare term stays in a clause of two.
+  expect(parseRestrict("org IN auth.user('x') AND auth.user('allOrgs') OR author_id = auth.uid()")).toEqual({
+    terms: [],
+    or: [
+      [{ owner: "author_id" }, { field: "allOrgs" }],
+      [{ owner: "author_id" }, { column: "org", field: "x" }],
+    ],
+  });
+  const alone = "alone decides no row; use it in an OR-clause with a column term";
+  for (const [text, message] of [
+    ["auth.user('allOrgs')", alone],
+    ["auth.user('allOrgs') AND author_id = auth.uid()", alone],
+    ["(auth.user('allOrgs'))", alone],
+    ["auth.user('allOrgs') OR auth.user('allOrgs')", alone],
+    ["auth.user('x') OR auth.user('y')", alone],
+    ["author_id = auth.uid() AND (auth.user('x') OR auth.user('y'))", alone],
+    ["(auth.user('allOrgs') OR author_id = auth.uid()) AND auth.user('allOrgs')", alone],
+    ["auth.user('allOrgs') AND auth.user('allOrgs') OR author_id = auth.uid()", "field 'allOrgs' appears twice"],
+    ["NOT auth.user('allOrgs') OR author_id = auth.uid()", "unsupported term 'NOT auth.user('allOrgs')'"],
+    ["auth.user('allOrgs') = 1 OR author_id = auth.uid()", "unsupported term '= 1'"],
+    ["author_id = auth.uid() OR auth.user('id')", "invalid or reserved user field 'id'"],
+    [
+      `${Array.from({ length: 7 }, (_, i) => `c${i} IN auth.user('f${i}')`).join(" OR ")} OR auth.user('a') OR auth.user('b')`,
+      "at most 8 terms",
+    ],
+  ])
+    expect(parseRestrict(text)).toContain(message!);
+});
+
+test("boolean term: generation infers a single boolean field, refuses a type conflict and keeps scope AND-only", async () => {
+  const files = await generate(docs(), view(EVERY));
+  if (typeof files === "string") throw Error(files);
+  expect(files["generated.ts"]).toContain("WHERE ((docs.org) IN (SELECT value FROM json_each((?1)))) OR ?2 = 1");
+  expect(files["generated.ts"]).toContain("USER.userRefs(true, 2)");
+  const pg = await generateOrThrow("bun-postgres", [
+    { sourceId: "or.yaml", text: [docs(), view(EVERY)].join("\n---\n") },
+  ]);
+  expect(pg["generated.ts"]).toContain("WHERE ((docs.org) = ANY(CAST(CAST(($1) AS text) AS text[]))) OR $2 = 1");
+  const r = await compilePlan(
+    { sources: [{ sourceId: "d.yaml", text: [docs(), view(EVERY)].join("\n---\n") }] },
+    d1Dialect,
+    "operational",
+  );
+  if (!r.ok) throw Error(JSON.stringify(r.diagnostics));
+  expect(r.plan.access?.userFields.allOrgs).toEqual({ type: "boolean", multiple: false });
+  expect(r.plan.access?.warnings.some(w => w.includes("'allOrgs'"))).toBe(false);
+  // One field cannot be a bare term and a set.
+  for (const restrict of [
+    "org IN auth.user('allOrgs') OR auth.user('allOrgs')",
+    "(org IN auth.user('o') OR auth.user('allOrgs')) AND title IN auth.user('allOrgs')",
+  ])
+    expect(await generate(docs(), view(restrict))).toContain("'allOrgs' is bound by Schema scopes with conflicting");
+  expect(await generate(docs([["org", "id"]], "org IN auth.user('allOrgs')"), view(EVERY))).toContain(
+    "'allOrgs' is bound by Schema scopes with conflicting",
+  );
+  expect(await generate(docs([["org", "id"]], EVERY))).toContain("Schema.spec.scope");
+  expect(await generate(docs([["org", "id"]], "auth.user('allOrgs')"))).toContain("Schema.spec.scope");
+  // The term names no column: nothing more is never-SET, and a caller INSERT stays trusted-only through the IN term.
+  const procedure = (sql: string) =>
+    M("Procedure", "write", {
+      title: "Write",
+      input: { type: "object", additionalProperties: false, properties: { id: { type: "string" } } },
+      output: { type: "object" },
+      restrict: { docs: EVERY },
+      handler: { sql },
+    });
+  expect(
+    typeof (await generate(docs(), procedure("UPDATE docs SET title = 'x' WHERE id = input.id RETURNING id"))),
+  ).toBe("object");
+  expect(await generate(docs(), procedure("UPDATE docs SET org = 'o9' WHERE id = input.id RETURNING id"))).toContain(
+    "never writable through SET",
+  );
+  expect(
+    await generate(docs(), procedure("INSERT INTO docs (org, title, member) VALUES ('o1', 't', 'm') RETURNING id")),
+  ).toContain("requires trusted mode");
+});
+
+test("boolean term: binds 1 only for true; app callers missing it bind 0; hosts that did not forward it are 412", () => {
+  const recipe = {
+    k: "user" as const,
+    field: "allOrgs",
+    type: "boolean" as const,
+    multiple: false as const,
+    any: true as const,
+  };
+  const fields = { allOrgs: { type: "boolean" as const, multiple: false } };
+  const app = (allOrgs?: unknown) => userCaller({ id: "u", ...(allOrgs === undefined ? {} : { allOrgs }) }, { fields });
+  const host = (user: Record<string, unknown>) =>
+    hostCaller(mantleProps({ layer: "member", user: { id: "c1", ...user } as never }), { tenant: "example", fields });
+  const failure = (run: () => unknown) => {
+    try {
+      run();
+    } catch (e: any) {
+      return [e?.code, e?.status, e?.fields];
+    }
+  };
+  for (const sqlite of [true, false]) {
+    const bind = userBinds(sqlite);
+    expect([bind(recipe, app(true)), bind(recipe, app(false)), bind(recipe, app())]).toEqual([1, 0, 0]);
+    expect([bind(recipe, host({ allOrgs: true })), bind(recipe, host({ allOrgs: false }))]).toEqual([1, 0]);
+    expect(failure(() => bind(recipe, host({})))).toEqual(["HOST_CONTRACT", 412, { field: "allOrgs" }]);
+    expect(() => bind(recipe, app({ all: true }))).toThrow("does not lift a restrict");
+    expect(failure(() => bind(recipe, { kind: "anonymous" }))?.[0]).toBe("UNAUTHENTICATED");
+  }
+  // Only true or false: a string or an array is refused when the identity is built (a host's is HOST_CONTRACT).
+  for (const value of ["true", 1, [true]])
+    expect(failure(() => app(value))).toEqual(["USER_FIELD_INVALID", 400, undefined]);
+  expect(failure(() => host({ allOrgs: "true" }))?.[0]).toBe("HOST_CONTRACT");
+  // A runtime that reads the recipe as a set binds JSON text, which `? = 1` never matches (PostgreSQL refuses the text).
+  const older = userBinds(true)({ ...recipe, type: "string", multiple: true } as never, app(true));
+  expect(older).toBe("[true]");
+  const db = new Database(":memory:");
+  try {
+    expect(db.query("SELECT 1 AS hit WHERE ?1 = 1").all(older as string)).toEqual([]);
+    expect(db.query("SELECT 1 AS hit WHERE ?1 = 1").all(1)).toEqual([{ hit: 1 }]);
+  } finally {
+    db.close();
+  }
+});
+
+test("boolean term: generated View for host callers (stores / allStores)", async () => {
+  const files = await generateOrThrow("bun-sqlite", await loadFixtureSources("user-fields.yaml", "every-store.yaml"));
+  await writeGenerated(resolve(directory, "every-store"), files);
+  const app = await import(resolve(directory, "every-store", "generated.ts")),
+    db = new Database(":memory:");
+  expect(app.userFields.allStores).toEqual({ type: "boolean", multiple: false });
+  const fields = app.userFields;
+  const host = (user: Record<string, unknown>) =>
+    hostCaller(mantleProps({ layer: "member", user: { id: "h", ...user } as never }), { tenant: "example", fields });
+  const titles = (caller: unknown) =>
+    (app.views["store-quotes"](db, caller, {}) as Promise<{ title: string }[]>).then(
+      rows => rows.map(r => r.title).sort(),
+      (e: any) => [e?.code, e?.status, e?.fields],
+    );
+  try {
+    db.exec(files["schema.sql"]!);
+    const quotes = app.store(db, { kind: "system", reason: "seed" }).collection("quotations");
+    await quotes.insert({ store: "s1", title: "q1" });
+    await quotes.insert({ store: "s2", title: "q2" });
+    expect(await titles(host({ stores: ["s1"], allStores: false }))).toEqual(["q1"]);
+    expect(await titles(host({ stores: [], allStores: false }))).toEqual([]);
+    expect(await titles(host({ stores: [], allStores: true }))).toEqual(["q1", "q2"]);
+    expect(await titles(host({ stores: ["s1"] }))).toEqual(["HOST_CONTRACT", 412, { field: "allStores" }]);
+    expect(await titles(host({ allStores: true }))).toEqual(["HOST_CONTRACT", 412, { field: "stores" }]);
+    expect((await titles(host({ stores: { all: true }, allStores: true })))[0]).toBe("AUTH_DENIED");
+    expect((await titles(host({ stores: ["s1"], allStores: { all: true } })))[0]).toBe("AUTH_DENIED");
+  } finally {
+    db.close();
+  }
+});
+
+test("boolean term: describe lists it in its clause and its field under access; adding it to a clause widens", async () => {
+  const described = async (restrict: string) => {
+    const text = [docs(), view(restrict, "SELECT id, title FROM docs", "internal")].join("\n---\n");
+    const r = await compilePlan({ sources: [{ sourceId: "d.yaml", text }] }, d1Dialect, "operational");
+    if (!r.ok) throw Error(JSON.stringify(r.diagnostics));
+    return describeApp(r.plan);
+  };
+  const before = await described("org IN auth.user('ownerOrgIds')"),
+    after = await described(EVERY);
+  const meta = (d: typeof before) => d.targets.find(t => t._meta.id === "view:visible")!._meta;
+  expect(meta(after).restrict).toEqual({
+    docs: { terms: [], or: [[{ column: "org", field: "ownerOrgIds", type: "string" }, { field: "allOrgs" }]] },
+  });
+  expect(after.access.allOrgs).toEqual({ type: "boolean", multiple: false });
+  expect(meta(before).targetHash).not.toBe(meta(after).targetHash);
+  const direction = (x: typeof before, y: typeof before) =>
+    diffApp(x, y).find(c => c.id === "view:visible" && c.field === "restrict")?.direction;
+  expect(direction(before, after)).toBe("widened");
+  // Removing it: fewer rows, and no user-field term disappears for the IN field's callers; the bare field's go from
+  // refused (unforwarded, { all: true }) to admitted, so no direction holds.
+  expect(direction(after, before)).toBe("changed");
+});

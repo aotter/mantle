@@ -48,8 +48,8 @@ export interface PlanSchema {
   readonly indexes?: readonly (readonly string[])[];
 }
 
-/** A term of a restrict clause: `owner = auth.uid()` or `column IN auth.user(field)`. */
-export type RestrictTerm = { readonly owner: string } | UserScope;
+/** A term of a restrict clause: `owner = auth.uid()`, `column IN auth.user(field)` or, in an OR-clause, a boolean `auth.user(field)` (#2188). */
+export type RestrictTerm = { readonly owner: string } | UserScope | { readonly field: string };
 /**
  * A target's extra row terms per Schema (`restrict`): AND-ed onto that Schema's scope, never dropped by `{ all: true }`.
  * `owner` and `terms` are the single-term clauses; each `or` entry is a clause of two or more terms of which one must hold

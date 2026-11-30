@@ -1,0 +1,34 @@
+# Extends user-fields.yaml (a separate file keeps that fixture's pinned output and saved describe report unchanged).
+# A boolean user field in an OR-clause (ADR-0046, #2188): a quotation is visible to a member of its store, or to a
+# caller allowed every store. `quotations` and `store-quotes` are the handbook's example
+# (reference/authorization.md#every-store).
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: {name: quotations}
+spec:
+  title: Quotations
+  lifecycle: operational
+  indexes: [[title, id]]
+  schema:
+    type: object
+    required: [store, title]
+    properties: {store: {type: string}, title: {type: string}}
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: {name: store-quotes}
+spec:
+  title: Quotations of my stores, or of every store
+  surface: public
+  restrict: {quotations: "store IN auth.user('stores') OR auth.user('allStores')"}
+  sql: SELECT id, title, store FROM quotations ORDER BY title, id
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: {name: rename-quote}
+spec:
+  title: Rename a quotation
+  input: {type: object, required: [id, title], properties: {id: {type: string}, title: {type: string, minLength: 1}}, additionalProperties: false}
+  output: {type: object}
+  restrict: {quotations: "store IN auth.user('stores') OR auth.user('allStores')"}
+  handler: {sql: "UPDATE quotations SET title = input.title WHERE id = input.id RETURNING id, title"}

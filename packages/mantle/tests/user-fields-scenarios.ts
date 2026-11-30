@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import type { Caller } from "../src/kernel/contracts.js";
 
 const system: Caller = { kind: "system", reason: "attrs-seed" };
-type Fields = Readonly<Record<string, string | number | readonly (string | number)[] | { readonly all: true }>>;
+type Fields = Readonly<
+  Record<string, string | number | boolean | readonly (string | number)[] | { readonly all: true }>
+>;
 type MakeCaller = typeof import("../src/kernel/user-caller.js").userCaller;
 
 const titles = (rows: { title: string }[]) => rows.map(r => r.title).sort();
@@ -378,6 +380,7 @@ export async function verifyUserFields(
     "even { all: true } cannot SET the partition",
   );
   await verifyRestrictOr(app, db, makeCaller, is, pages);
+  await verifyEveryStore(app, db, makeCaller, is);
   return checks;
 }
 
@@ -465,4 +468,59 @@ async function verifyRestrictOr(
   is(await remove(as("o", { ownerOrgIds: ["o1"] }), "d3"), "ok", "delete: owner only");
   is(await remove(as("c1", { ownerOrgIds: [] }), "d2"), "ok", "delete: creator only");
   is(titles((await docs(system).find({})).rows), ["d1", "d4"], "refused writes changed nothing");
+}
+
+/** A boolean user field in an OR-clause (ADR-0046, #2188): a quotation is visible in its store, or to every-store callers. */
+async function verifyEveryStore(
+  app: any,
+  db: any,
+  makeCaller: MakeCaller,
+  is: (actual: unknown, expected: unknown, label: string) => void,
+): Promise<void> {
+  const fields = {
+    stores: { type: "string", multiple: true },
+    allStores: { type: "boolean", multiple: false },
+  } as const;
+  const as = (id: string, values: Fields = {}): Caller => makeCaller({ id, ...values }, { fields });
+  const quotes = app.store(db, system).collection("quotations");
+  for (const [store, title] of [
+    ["s1", "q1"],
+    ["s2", "q2"],
+    ["s3", "q3"],
+  ] as const)
+    await quotes.insert({ store, title });
+  const ids = Object.fromEntries(
+    ((await quotes.find({})).rows as { id: string; title: string }[]).map(r => [r.title, r.id]),
+  );
+  const list = (caller: Caller) => app.views["store-quotes"](db, caller, {}) as Promise<{ title: string }[]>;
+  for (const [who, caller, expected] of [
+    ["every store", as("owner", { stores: ["s1"], allStores: true }), ["q1", "q2", "q3"]],
+    ["every store, no stores", as("owner", { stores: [], allStores: true }), ["q1", "q2", "q3"]],
+    ["every store, stores missing", as("owner", { allStores: true }), ["q1", "q2", "q3"]],
+    ["own stores", as("clerk", { stores: ["s1", "s2"], allStores: false }), ["q1", "q2"]],
+    ["own stores, flag missing", as("clerk", { stores: ["s2"] }), ["q2"]],
+    ["nothing", as("clerk", { stores: [], allStores: false }), []],
+  ] as const)
+    is(titles(await list(caller)), expected, `boolean OR term: ${who}`);
+  is(
+    await code(() => list(as("staff", { stores: { all: true }, allStores: true }))),
+    "AUTH_DENIED",
+    "boolean OR term: { all: true } on the IN field is refused",
+  );
+  is(
+    await code(() => list(as("staff", { stores: ["s1"], allStores: { all: true } }))),
+    "AUTH_DENIED",
+    "boolean OR term: { all: true } on the boolean field is refused",
+  );
+  is(await code(() => list({ kind: "anonymous" })), "UNAUTHENTICATED", "boolean OR term: anonymous is refused");
+  const rename = (caller: Caller, title: string, to: string) =>
+    code(() => app.procedures["rename-quote"](db, caller, { id: ids[title], title: to }));
+  is(
+    await rename(as("clerk", { stores: ["s1"], allStores: false }), "q3", "stolen"),
+    "CONFLICT",
+    "update: other store",
+  );
+  is(await rename(as("clerk", { stores: ["s1"] }), "q1", "q1"), "ok", "update: own store");
+  is(await rename(as("owner", { stores: [], allStores: true }), "q3", "q3"), "ok", "update: every store");
+  is(titles((await quotes.find({})).rows), ["q1", "q2", "q3"], "refused update changed nothing");
 }

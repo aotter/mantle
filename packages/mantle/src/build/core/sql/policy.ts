@@ -14,6 +14,7 @@ import {
   type RowMode as Mode,
   type LockTerm,
   type RowTerm,
+  type RestrictRowTerm,
   type RowWrite,
 } from "../../spec/domain/index.js";
 import { S, num, op, ref as col, target as res } from "./ast.js";
@@ -31,7 +32,7 @@ export type BindSpec =
   | { k: "const"; value: unknown }
   | { k: "input"; name: string; type: string }
   | { k: "scoped"; column: string; field: string; type: "string" | "number"; name?: string; value?: string | number }
-  | { k: "user"; field: string; type: "string" | "number"; multiple: boolean; scope?: true; any?: true }
+  | { k: "user"; field: string; type: "string" | "number" | "boolean"; multiple: boolean; scope?: true; any?: true }
   | DialectBind
   | { k: "version" }
   | { k: "cursor"; i: number };
@@ -152,7 +153,11 @@ function param$(c: C, spec: BindSpec): N {
 }
 
 /** A term of `rowPolicy` as a predicate on alias `a`. A constant inside a term is part of the rule, so it prints inline. */
-function term(c: C, a: string, t: RowTerm): N {
+function term(c: C, a: string, t: RestrictRowTerm): N {
+  // A boolean user field (#2188) binds 1 or 0 and is compared with a constant, like `admin`. A runtime that reads its
+  // recipe as a set binds JSON text (SQLite: '[true]' = 1 is false) or array text (PostgreSQL: '{"true"}' is no integer,
+  // an error), so it never reads the term as true.
+  if (t[1] === "true") return op("=", param$(c, t[2]), num(1));
   if (t[1] === "in") {
     const value = t[2];
     if (value.k !== "user") throw new Refused("SQL_UNSUPPORTED", "User scope needs native set lowering.");

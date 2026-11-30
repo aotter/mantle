@@ -29,6 +29,20 @@ export type RowTerm =
   | readonly [column: string, op: "admin", value: RowValue, published: string]
   | readonly [column: string, op: "parent", value: RowValue, parent: RowParent]
   | readonly [column: string, op: "in", value: Extract<RowValue, { k: "user" }>];
+/** A restrict term adds a boolean user field of an OR-clause (#2188), which names no column. */
+export type RestrictRowTerm =
+  | RowTerm
+  | readonly [
+      column: "",
+      op: "true",
+      value: {
+        readonly k: "user";
+        readonly field: string;
+        readonly type: "boolean";
+        readonly multiple: false;
+        readonly any: true;
+      },
+    ];
 /** A Schema lock (#1822), named: the write's WHERE gets `NOT (when)`, so a NULL `when` refuses it too (fails closed). */
 export type LockTerm = readonly [lock: string, op: "lock", when: SqlNode];
 /** One correlated parent row must satisfy every visibility term; admin previews may omit this requirement. */
@@ -48,7 +62,7 @@ export function protectedColumns(s: RowSchema, restrict?: PlanRestrict[string]):
     ...(s.userScopes ?? []).map(u => u.column),
     ...(restrict?.owner ? [restrict.owner] : []),
     ...(restrict?.terms ?? []).map(u => u.column),
-    ...(restrict?.or ?? []).flat().map(t => ("owner" in t ? t.owner : t.column)),
+    ...(restrict?.or ?? []).flat().flatMap(t => ("owner" in t ? [t.owner] : "column" in t ? [t.column] : [])),
   ];
 }
 /** `swappable`: a Schema scope term, which `{ all: true }` drops at run time; a target's restrict term is never swappable. */
@@ -71,11 +85,17 @@ export function userScopeTerm(
   ];
 }
 /** A target's restrict on one Schema as row terms: its single terms, then one list per OR-clause (#2105). */
-export function restrictTerms(r: PlanRestrict[string]): { all: RowTerm[]; any: RowTerm[][] } {
+export function restrictTerms(r: PlanRestrict[string]): { all: RowTerm[]; any: RestrictRowTerm[][] } {
   return {
     all: [...(r.owner ? [[r.owner, "eq", { k: "uid" }] as const] : []), ...r.terms.map(u => userScopeTerm(u))],
     any: (r.or ?? []).map(clause =>
-      clause.map(t => ("owner" in t ? ([t.owner, "eq", { k: "uid" }] as const) : userScopeTerm(t, false, true))),
+      clause.map(t =>
+        "owner" in t
+          ? ([t.owner, "eq", { k: "uid" }] as const)
+          : "column" in t
+            ? userScopeTerm(t, false, true)
+            : (["", "true", { k: "user", field: t.field, type: "boolean", multiple: false, any: true }] as const),
+      ),
     ),
   };
 }

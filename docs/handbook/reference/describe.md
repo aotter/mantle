@@ -57,7 +57,9 @@ Each target’s `_meta` contains:
 - `scope` and `restrict`: per-Schema owner and user-field terms. Owner terms
   use `owner`; user-field terms name their `column`, `field` and `type`. A
   restrict's OR-clauses are listed under `or`, each a list of such terms of
-  which one must hold; the single terms stay in `owner` and `terms`.
+  which one must hold; the single terms stay in `owner` and `terms`. A bare
+  boolean term (`auth.user('allStores')`) appears in its clause as `{ field }`,
+  and its field under `access` with type `boolean`.
 - `readOnly`: true only when all reachable statements are reads. Ref handlers
   and routes without known dependencies are false.
 - `trustedOnly`, `opaque`, `unscopedReads`: trusted-only execution, ref-handler
@@ -190,7 +192,8 @@ to the single terms, is compared as the same rule. Each Schema's direction is de
    another whose disjuncts are a subset of its own), rows may be added: `widened`, whatever else
    changed. Adding a disjunct, removing a clause and swapping a term are widenings. Otherwise, if a
    new clause follows from no old one, rows are removed; otherwise the rows are the same.
-2. Callers refused before SQL. A user-field term (`IN auth.user(...)`) refuses a caller holding
+2. Callers refused before SQL. A user-field term (`IN auth.user(...)`, or a bare boolean
+   `auth.user(...)`) refuses a caller holding
    `{ all: true }` for its field (`AUTH_DENIED`) and, under gateway mode, a host that did not
    forward the field (`HOST_CONTRACT`), also inside an OR-clause (where an application caller's
    missing or empty field only makes the term false). When rows are removed, the direction is
@@ -199,7 +202,8 @@ to the single terms, is compared as the same rule. Each Schema's direction is de
    disappears makes it `widened`, one that appears `narrowed`, both or neither `changed`.
 
 So dropping the `= auth.uid()` disjunct of `author_id = auth.uid() OR org IN auth.user('ownerOrgIds')`
-narrows, and dropping the `org` one is `changed`. A target's restrict, scope or variants are
+narrows, and dropping the `org` one is `changed`. Adding `OR auth.user('allStores')` to a clause adds a
+disjunct, so it widens. A target's restrict, scope or variants are
 `narrowed` only when every Schema's direction is, and `widened` when any is. `changed` does not mean
 "no effect": it means neither direction can be stated, and some callers may now reach rows they could
 not; review it as you would a widening.

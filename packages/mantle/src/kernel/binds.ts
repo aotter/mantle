@@ -14,6 +14,14 @@ export type Recipe =
       readonly scope?: true;
       readonly any?: true;
     }
+  /** A bare `auth.user('field')` of a restrict OR-clause (#2188): binds 1 for `true`, else 0. */
+  | {
+      readonly k: "user";
+      readonly field: string;
+      readonly type: "boolean";
+      readonly multiple: false;
+      readonly any: true;
+    }
   | { readonly k: "uid" | "admin" | "now" | "version" }
   | { readonly k: "cutoff"; readonly seconds: number }
   | { readonly k: "const"; readonly value: unknown }

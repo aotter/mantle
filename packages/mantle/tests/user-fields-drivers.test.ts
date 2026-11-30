@@ -11,7 +11,7 @@ import { verifyUserFields } from "./user-fields-scenarios.js";
 const directory = resolve(import.meta.dir, "apps/.generated", `user-drivers-${crypto.randomUUID()}`);
 afterAll(() => rm(directory, { recursive: true, force: true }));
 async function generated(target: "bun-sqlite" | "cloudflare-d1" | "bun-postgres") {
-  const files = await generateOrThrow(target, await loadFixtureSources("user-fields.yaml"));
+  const files = await generateOrThrow(target, await loadFixtureSources("user-fields.yaml", "every-store.yaml"));
   await writeGenerated(resolve(directory, target), files);
   return {
     app: await import(resolve(directory, target, "generated.ts")),

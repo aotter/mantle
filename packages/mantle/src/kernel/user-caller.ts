@@ -17,6 +17,8 @@ const invalid = (message: string): never => {
 };
 function valueOf(value: unknown, spec: UserField, field: string): UserValue {
   if (isAllValues(value)) return Object.freeze({ all: true });
+  if (spec.type === "boolean")
+    return typeof value === "boolean" ? value : invalid(`User field '${field}' must be true or false.`);
   const scalar = (value: unknown): string | number => {
     if (typeof value !== spec.type) return invalid(`User field '${field}' must contain ${spec.type} values.`);
     if (typeof value === "number") {
