@@ -19,5 +19,6 @@
   "tool-call-signal-progress",
   "client-assets",
   "admin-brand-placement",
-  "consent-page-brand"
+  "consent-page-brand",
+  "mcp-server-hook"
 ]

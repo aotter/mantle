@@ -69,6 +69,22 @@ export interface Options<Env, Database> extends GatewayOptions {
   onObservation?: (event: McpObservation) => void | Promise<void>;
   /** Tools per `tools/list` page: the result carries `nextCursor` while more remain. Unset, one page lists every tool. */
   toolsPageSize?: number;
+  // Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
+  /**
+   * An escape hatch to the official SDK: called on each MCP request with that request's `McpServer`, after Core
+   * registered its tools and App resources, to register what Core does not serve (prompts, for example). `tools/list` and
+   * `tools/call` stay Core's (`registerTool` and their handlers throw), the server is stateless, and every capability is
+   * advertised with `listChanged: false`. It runs once the caller is admitted, on both protocol eras.
+   */
+  server?(
+    server: import("@modelcontextprotocol/server").McpServer,
+    context: {
+      readonly request: Request;
+      readonly env: Env;
+      readonly caller: Caller;
+      readonly surface: "public" | "admin";
+    },
+  ): void | Promise<void>;
 }
 export type McpObservation =
   | {

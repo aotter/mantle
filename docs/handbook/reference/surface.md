@@ -338,7 +338,7 @@ as an explicit option.
 ### MCP catalogue and callbacks
 
 `mcp({ db, caller, handlers?, locale?, instructions?, serverInfo?, requiredScopes?,
-resourceMetadata?, allowedOrigins?, onObservation? })` keeps the SDK behind its first
+resourceMetadata?, allowedOrigins?, onObservation?, server? })` keeps the SDK behind its first
 request. Locale defaults to `en`; localized titles/descriptions fall back to
 English, then their first entry. Tools carry the [tool hints](procedure.md#mcp-tool-hints). `instructions` is returned by
 the connect step (`initialize` or `server/discover`).
@@ -348,7 +348,10 @@ the connect step (`initialize` or `server/discover`).
 `version` to the catalogue version. The connect step advertises
 `tools: { listChanged: false }`, and `resources: { listChanged: false }` when the
 endpoint registers App resources for the request: a stateless server sends no
-list-change notifications.
+list-change notifications. `server(server, { request, env, caller, surface })` is an escape hatch to the official SDK:
+it gets each request's `McpServer` after Core registered its tools, to register what Core does not serve (prompts, for
+example); `tools/list` and `tools/call` stay Core's and every capability keeps `listChanged: false`
+([the `server` hook](../guides/mcp-apps.md#prompts-and-other-sdk-features-the-server-hook)).
 The scope floor defaults to `["mcp"]` for every credential except cookie sessions;
 `requiredScopes: []` disables that floor. An anonymous closed surface challenges
 from the connect step of either era, and every call in a batch is checked before any call runs.
@@ -449,7 +452,7 @@ generated MCP tool sends the blocks and `_meta`, while Store callers
 revalidate native database rows. Business failures carry diagnostics in text;
 with an output schema they omit `structuredContent` to avoid validating an error
 against a success schema. Without one they also expose diagnostic structured
-content. MCP adds no prompts or non-UI resources.
+content. Core adds no prompts or non-UI resources; the application can, through `server`.
 
 ### Standard MCP fields and who sets them
 
@@ -475,12 +478,12 @@ The official SDK does all wire handling (ADR-0029). "App" is the application;
 | Resource `size` | Not exposed: the HTML is produced on read |
 | Resource list `_meta` | Core: `ui` from `csp`, `permissions`, `domain`, `prefersBorder` |
 | Resource read `_meta` | App: `McpAppResource.meta`, merged under the typed fields |
-| Resource templates, non-UI resources | Not exposed yet |
+| Resource templates, non-UI resources | App: through `server`, with the SDK's own API |
 | `resources/subscribe`, `listChanged` | Core: `listChanged: false`; no subscriptions on a stateless server |
 | `instructions` | App: `instructions` option |
 | `serverInfo` | App: `serverInfo` (`name`, `title`, `version`, `description`, `websiteUrl`, `icons`) |
-| Server capabilities | Core: decided by what the endpoint serves |
-| Prompts, completions | Not exposed yet; completions need prompts or templates |
+| Server capabilities | Core: decided by what the endpoint serves and what `server` registers, each with `listChanged: false` |
+| Prompts, completions | App: through `server` (`server.registerPrompt(...)`); Core ships none |
 | Progress | App: `ToolCall.progress(progress, total?, message?)`, present when the request carries a `progressToken`; the call's result then streams as SSE |
 | Cancellation | Core: `ToolCall.signal` aborts while the tool runs if the client closes the request (how a 2026-07-28 client cancels) or the connection drops: on Bun.serve, and on Workers from compatibility date 2026-11-17 or with `enable_request_signal` (before that, only while the result streams as SSE). A 2025-era `notifications/cancelled` arrives as its own request, which a stateless server cannot relate to the call. Observed as `code: "REQUEST_CANCELLED"`. Hand-written tools only: a ref handler gets neither. See [Progress and cancellation](../guides/mcp-apps.md#progress-and-cancellation) |
 | Logging, sampling, roots | Not exposed: deprecated in the 2026-07-28 revision (SEP-2577) |

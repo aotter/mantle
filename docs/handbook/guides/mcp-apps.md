@@ -299,6 +299,42 @@ ext-apps 2.0.4) gets an "Invalid result for tools/call" error for a non-object
 2025 protocol revisions did: give a tool an App calls an object output. A host's
 tool-result notification reaches the App with any value.
 
+### Prompts and other SDK features: the `server` hook
+
+Core registers tools and App resources and nothing else. For what it does not serve, such as prompts a person picks
+from a client's prompt menu, `mcp(...)` takes `server`, an escape hatch to the official SDK: it receives each request's
+`McpServer` from `@modelcontextprotocol/server`, after Core registered its tools, and calls the SDK's own API. Core
+adds no prompt types or registry and ships no prompts.
+
+```ts
+import { mcp } from './generated/mcp.js';
+
+declare const db: (env: Env) => D1Database; // as in service composition
+
+export const serveMcp = mcp({
+  db,
+  server(server, { caller, surface }) {
+    if (surface !== 'admin' || caller.kind !== 'user') return;
+    server.registerPrompt('weekly_review', { title: 'Weekly review', description: 'Review this week\'s orders.' }, () => ({
+      messages: [{ role: 'user', content: { type: 'text', text: 'List this week\'s orders and flag the late ones.' } }],
+    }));
+  },
+});
+```
+
+- **Called per request** on both protocol eras, once the caller is admitted, with `{ request, env, caller, surface }`;
+  it may be async. Choose prompts per caller or endpoint here; listing a prompt grants nothing, and a tool a prompt
+  names is still authorized when called.
+- **Core owns `tools/list` and `tools/call`**, with per-caller filtering, paging and the unknown-tool message: inside the
+  hook `server.registerTool(...)` and setting a `tools/*` request handler throw.
+- **Stateless.** The server lives for one request and sends no list-change notifications: after the hook every
+  advertised capability has `listChanged: false`, also where the SDK would say `true` (it does for prompts). Anything
+  that needs a session or a server-to-client request does not work.
+- **Errors.** A hook that throws fails the request with HTTP 500, logged as a failed MCP request.
+- Without `server` nothing changes: no `prompts` capability is advertised and `tools/list` is byte-identical.
+
+Decision: [ADR-lite #2189](../../adr/adr-lite-2189-mcp-server-hook.md).
+
 ### Open an App from a host's entry point
 
 Claude can list an App on its Artifacts page, so people open it without asking

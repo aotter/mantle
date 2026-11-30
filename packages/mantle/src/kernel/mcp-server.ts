@@ -93,7 +93,7 @@ export async function serveTools<Env, Database, Handlers>(
 ): Promise<Response> {
   const pending: unknown[] = [];
   let settled = false;
-  const handler = sdk.createMcpHandler(({ era }) => buildServer(sdk, serving, era === "legacy"), {
+  const handler = sdk.createMcpHandler(async ({ era }) => buildServer(sdk, serving, era === "legacy"), {
     legacy: "stateless",
     maxRequestBodySize: 1024 * 1024,
     onerror: error => (settled ? log(error) : void pending.push(error)),
@@ -130,11 +130,11 @@ const cancelled = (cause?: unknown) =>
   new ContractError("REQUEST_CANCELLED", "The client cancelled the request.", "mcp", { status: 499, cause });
 
 /** `legacy`: the SDK serves this request on a 2025 revision (its own classification, handed to the factory). */
-function buildServer<Env, Database, Handlers>(
+async function buildServer<Env, Database, Handlers>(
   sdk: Sdk,
   serving: Serving<Env, Database, Handlers>,
   legacy: boolean,
-): McpServer {
+): Promise<McpServer> {
   const { options, pipeline, message, links, version } = serving;
   const serverInfo = {
     name: "aotter.mantle",
@@ -250,6 +250,22 @@ function buildServer<Env, Database, Handlers>(
   if (registered.size === 0) {
     server.server.setRequestHandler("tools/list", () => ({ tools: [] }));
     server.server.setRequestHandler("tools/call", () => ({ content: [] }));
+  }
+  if (options.server) {
+    // The application's hook adds what Core does not serve. The catalogue stays Core's, and a stateless server never
+    // sends list changes, whatever the SDK advertises for what the hook registers.
+    const set = server.server.setRequestHandler.bind(server.server);
+    const owned = () => {
+      throw new TypeError("mcp server: tools/list and tools/call are Core's; the hook adds other capabilities.");
+    };
+    server.registerTool = owned;
+    server.server.setRequestHandler = ((method: string, handler: never) =>
+      method.startsWith("tools/") ? owned() : set(method as never, handler)) as typeof set;
+    const { request, env, caller, surface } = serving;
+    await options.server(server, { request, env, caller, surface });
+    const capabilities = server.server.getCapabilities();
+    for (const key of ["tools", "resources", "prompts"] as const)
+      if (capabilities[key]?.listChanged) server.server.registerCapabilities({ [key]: { listChanged: false } });
   }
   return server;
 }
