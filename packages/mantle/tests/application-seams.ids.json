@@ -20,5 +20,6 @@
   "client-assets",
   "admin-brand-placement",
   "consent-page-brand",
-  "describe-match-variant"
+  "describe-match-variant",
+  "mcp-server-hook"
 ]

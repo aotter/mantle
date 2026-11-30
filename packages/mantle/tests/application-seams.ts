@@ -131,6 +131,17 @@ export const SEAMS: readonly Seam[] = [
     run: false, // executed in tests/mcp.test.ts
   },
   {
+    id: "mcp-server-hook",
+    package: "@aotter/mantle",
+    subpath: "./mcp",
+    exports: ["mcp"],
+    entry: "mcp(tools, { server(server: McpServer, { request, env, caller, surface }) })",
+    stacks: [],
+    decided: "docs/adr/adr-lite-2189-mcp-server-hook.md",
+    check: "packages/mantle/tests/seams/mcp-server.ts",
+    run: false, // executed in tests/mcp-server-hook.test.ts
+  },
+  {
     id: "app-resource-meta",
     package: "@aotter/mantle",
     subpath: "./mcp",
