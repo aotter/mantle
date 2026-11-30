@@ -6,7 +6,6 @@ import { databaseImport, q, viewImports } from "../domain/entry.js";
 import { authLines, conversions, requiredScopes } from "../domain/input.js";
 import { boundaryPage, outputConversions } from "../domain/columns.js";
 import { pathTemplate as template, routeOrder, routeSource } from "../kernel/route-pattern.js";
-import { restBinding } from "../domain/binding.js";
 export function emitRest(
   plan: RuntimePlan,
   lowered: PlanLowered,
@@ -74,13 +73,10 @@ export function emitRest(
   for (const trigger of triggers) {
     if (trigger.source.kind !== "http") continue;
     const { method, path } = trigger.source,
-      id = `rest:${method} ${template(path)}`,
-      binding = restBinding(plan, trigger);
+      id = `rest:${method} ${template(path)}`;
     if ("view" in trigger) {
-      // The View's own reader and page; a strict route reads its path parameters as query parameters.
-      triggered.push(
-        `{ ${route(method, path)}, id: ${q(id)}, ${viewRoutes.get(trigger.view)!}${binding.strict ? ", strict: true" : ""} }`,
-      );
+      // The View's own reader and page, strict: its path parameters are read as query parameters (ADR-0047 §4).
+      triggered.push(`{ ${route(method, path)}, id: ${q(id)}, ${viewRoutes.get(trigger.view)!}, strict: true }`);
       continue;
     }
     const name = trigger.procedure,
@@ -90,7 +86,16 @@ export function emitRest(
     imports.push(
       `import { validate as validate${index} } from "./validation/procedures/${encodeURIComponent(name)}.js";`,
     );
-    const params = Object.fromEntries(Object.entries(binding.path).filter(([, type]) => type !== "string"));
+    const params = Object.fromEntries(
+      [...path.matchAll(/\{([^}]+)\}/g)].flatMap(([, key]) => {
+        const type = [procedure.input?.properties?.[key!]?.type].flat().find(t => t && t !== "null");
+        return type === "integer" || type === "number"
+          ? [[key, "number"]]
+          : type === "boolean"
+            ? [[key, "boolean"]]
+            : [];
+      }),
+    );
     triggered.push(
       `{ ${route(method, path)}, id: ${q(id)}, target: ${q({ kind: "procedure", name })}${description.targets.find(t => t._meta.id === `procedure:${name}`)?._meta.readOnly ? ", readOnly: true" : ""}${guard(
         procedure.requires,
