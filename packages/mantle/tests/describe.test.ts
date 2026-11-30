@@ -491,11 +491,11 @@ test("a Procedure Trigger does not expose a View with the same name", async () =
   expect(report.targets.some(t => t._meta.id === "rest:GET /api/views/rename-order")).toBe(false);
 });
 
-test("@aotter/mantle/describe exports only matchTarget and statically loads no compiler, parser or YAML", async () => {
+test("@aotter/mantle/describe exports only matchTarget and matchVariant and statically loads no compiler, parser or YAML", async () => {
   const { readFileSync } = await import("node:fs"),
     { dirname, join } = await import("node:path");
   const entry = join(import.meta.dir, "../dist/domain/describe/public.js");
-  expect(Object.keys(await import(entry))).toEqual(["matchTarget"]);
+  expect(Object.keys(await import(entry))).toEqual(["matchTarget", "matchVariant"]);
   const seen = new Set<string>(),
     visit = (file: string): string =>
       seen.has(file)
