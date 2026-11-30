@@ -1009,8 +1009,9 @@ export async function compileLinkedPlan(
     ]),
   );
   const warnings: string[] = [];
+  // A boolean field's values are true and false.
   for (const [field, spec] of Object.entries(userFields))
-    if (!spec.enum)
+    if (!spec.enum && spec.type !== "boolean")
       warnings.push(
         `USER_FIELD_VALUES_UNENUMERATED: '${field}' has no enum; no generated list of all values is available.`,
       );

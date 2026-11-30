@@ -166,7 +166,7 @@ spec:
   sql: SELECT id, title, store FROM quotations ORDER BY title, id
 ```
 
-- `allStores` is typed `boolean` in `access.userFields`; the application sets it, like `stores`, from its own records (for example `true` for an organization owner). A string `"true"` or an array is refused when the identity is built (`USER_FIELD_INVALID`, 400).
+- `allStores` is typed `boolean` in `access.userFields`; the application sets it, like `stores`, from its own records (for example `true` for an organization owner): a Better Auth `additionalFields` entry `{ type: "boolean", input: false }`, or a value `customSession` derives. A string `"true"` or an array is refused when the identity is built (`USER_FIELD_INVALID`, 400).
 - A caller with `allStores: true` sees every quotation, even with no `stores`; with `false`, or without the field, it sees its stores' quotations. Under [gateway mode](#gateway-mode) the host forwards both fields: `allStores: false` for callers without it, and `stores: []` for callers with no store. A field the host does not forward is `HOST_CONTRACT` (412).
 - `{ all: true }` for either field is refused with `AUTH_DENIED`.
 - Put the same `restrict` on the update and delete Procedures. `store` can never be `SET` through them, and an `INSERT` Procedure follows the [rule above](#creator-or-organization-owner).

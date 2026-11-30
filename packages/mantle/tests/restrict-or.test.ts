@@ -589,6 +589,7 @@ test("boolean term: generation infers a single boolean field, refuses a type con
   );
   if (!r.ok) throw Error(JSON.stringify(r.diagnostics));
   expect(r.plan.access?.userFields.allOrgs).toEqual({ type: "boolean", multiple: false });
+  expect(r.plan.access?.warnings.some(w => w.includes("'allOrgs'"))).toBe(false);
   // One field cannot be a bare term and a set.
   for (const restrict of [
     "org IN auth.user('allOrgs') OR auth.user('allOrgs')",
