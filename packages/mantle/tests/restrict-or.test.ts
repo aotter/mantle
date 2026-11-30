@@ -555,13 +555,16 @@ test("boolean term: a bare auth.user('field') is accepted only inside an OR-clau
       [{ owner: "author_id" }, { column: "org", field: "x" }],
     ],
   });
-  const alone = "alone decides no row; use it in an OR-clause with another term";
+  const alone = "alone decides no row; use it in an OR-clause with a column term";
   for (const [text, message] of [
     ["auth.user('allOrgs')", alone],
     ["auth.user('allOrgs') AND author_id = auth.uid()", alone],
     ["(auth.user('allOrgs'))", alone],
     ["auth.user('allOrgs') OR auth.user('allOrgs')", alone],
+    ["auth.user('x') OR auth.user('y')", alone],
+    ["author_id = auth.uid() AND (auth.user('x') OR auth.user('y'))", alone],
     ["(auth.user('allOrgs') OR author_id = auth.uid()) AND auth.user('allOrgs')", alone],
+    ["auth.user('allOrgs') AND auth.user('allOrgs') OR author_id = auth.uid()", "field 'allOrgs' appears twice"],
     ["NOT auth.user('allOrgs') OR author_id = auth.uid()", "unsupported term 'NOT auth.user('allOrgs')'"],
     ["auth.user('allOrgs') = 1 OR author_id = auth.uid()", "unsupported term '= 1'"],
     ["author_id = auth.uid() OR auth.user('id')", "invalid or reserved user field 'id'"],

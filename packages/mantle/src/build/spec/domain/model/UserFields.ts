@@ -102,7 +102,8 @@ export function parseRestrict(text: unknown): RestrictTemplate | string {
   };
   const conjunction = (): Cnf | string => {
     const out: Cnf = [],
-      chain: string[] = [];
+      chain: string[] = [],
+      bares = new Set<string>();
     let bare: RegExpExecArray | null;
     do {
       const t = tokens[i++];
@@ -116,6 +117,8 @@ export function parseRestrict(text: unknown): RestrictTemplate | string {
       else if (++count > MAX_RESTRICT_TERMS) return `at most ${MAX_RESTRICT_TERMS} terms`;
       else if ((bare = BARE.exec(t))) {
         if (!validUserFieldName(bare[1]!)) return `invalid or reserved user field '${bare[1]}'`;
+        if (bares.has(bare[1]!)) return `field '${bare[1]}' appears twice`;
+        bares.add(bare[1]!);
         out.push([{ field: bare[1]! }]);
       } else chain.push(t);
     } while (tokens[i] === "AND" && ++i);
@@ -140,10 +143,11 @@ export function parseRestrict(text: unknown): RestrictTemplate | string {
   const single = clauses.filter(c => c.length === 1).map(c => c[0]!),
     owners = single.flatMap(t => ("owner" in t ? [t.owner] : [])),
     terms = single.filter((t): t is { column: string; field: string } => "column" in t),
-    alone = single.find((t): t is { field: string } => !("owner" in t) && !("column" in t));
-  // A boolean field alone would decide whether the caller may use the target at all: that is authorize's job (#2188).
+    alone = clauses.find(c => c.every(t => !("owner" in t) && !("column" in t)))?.[0] as { field: string } | undefined;
+  // A clause of boolean fields only decides whether the caller may use the target at all, not which rows: that is
+  // authorize's job, and a clause without a column would also escape the Procedure INSERT rule (#2188).
   if (alone)
-    return `auth.user('${alone.field}') alone decides no row; use it in an OR-clause with another term (e.g. store IN auth.user('stores') OR auth.user('${alone.field}')), and decide whether a caller may use the target in authorize(target, caller)`;
+    return `auth.user('${alone.field}') alone decides no row; use it in an OR-clause with a column term (e.g. store IN auth.user('stores') OR auth.user('${alone.field}')), and decide whether a caller may use the target in authorize(target, caller)`;
   if (owners.length > 1) return "at most one `= auth.uid()` term";
   const twice = terms.find((t, n) =>
     terms.some((u, m) => m < n && (u.column.toLowerCase() === t.column.toLowerCase() || u.field === t.field)),
