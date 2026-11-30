@@ -6,9 +6,6 @@ import type { Recipe } from "./binds.js";
 export const USER_REFS_V1 = 1 as const;
 /** V2 adds `any` on a user recipe (a restrict OR-clause term, #2105); output without OR still links as V1. */
 export const USER_REFS_V2 = 2 as const;
-/** V3 adds `lift` on a restrict term's recipe and prints the term twice, marked `r`: output generated with the gateway's
- *  `allValues: "lift-restrict"` (#2188). Output without it keeps V1 or V2. */
-export const USER_REFS_V3 = 3 as const;
 /** The typed "every value" state of one field: a structural value, never a magic string. */
 export interface AllValues {
   readonly all: true;
@@ -21,20 +18,14 @@ export interface UserField {
   readonly enum?: readonly (string | number)[];
 }
 export type UserFields = Readonly<Record<string, UserField>>;
-import { valueFor, isHostCaller, liftsRestrict } from "./caller-identity.js";
+import { valueFor, isHostCaller } from "./caller-identity.js";
 import { isAllValues } from "./user-caller.js";
 /** Whether the caller holds `{ all: true }` for a field: its row-template term is dropped. */
 export const isAll = (caller: Caller, field: string): boolean => isAllValues(valueFor(caller, field));
-const SCOPE_TERM = /\/\*([sr]):(\w+)\*\/([^]*?)\/\*\|\*\/([^]*?)\/\*;\*\//g;
-/**
- * Generated SQL prints each Schema scope term (`s`) and each restrict `IN auth.user` term (`r`) twice. `{ all: true }`
- * keeps the always-true form of a scope term, and of a restrict term only for a host caller whose gateway opted in
- * (`allValues: "lift-restrict"`, #2188); every other caller keeps the filter.
- */
+const SCOPE_TERM = /\/\*s:(\w+)\*\/([^]*?)\/\*\|\*\/([^]*?)\/\*;\*\//g;
+/** Generated SQL prints each Schema scope term twice; `{ all: true }` keeps the always-true form, every other caller the filter. */
 export const scoped = (sql: string, caller: Caller): string =>
-  sql.replace(SCOPE_TERM, (_, kind: string, field: string, kept: string, all: string) =>
-    isAll(caller, field) && (kind === "s" || liftsRestrict(caller)) ? all : kept,
-  );
+  sql.replace(SCOPE_TERM, (_, field: string, kept: string, all: string) => (isAll(caller, field) ? all : kept));
 export const scopedAll = <T>(value: T, caller: Caller): T =>
   JSON.parse(JSON.stringify(value), (_key, v) => (typeof v === "string" ? scoped(v, caller) : v));
 const missing = (caller: Caller, field: string): never => {
@@ -90,9 +81,8 @@ export const userBinds =
   (sqlite: boolean) =>
   (recipe: UserRecipe, caller: Caller): unknown => {
     const value = valueFor(caller, recipe.field);
-    // An all-values scope still binds its parameter. Restrict never widens, unless the caller is a host whose gateway
-    // opted in (#2188): `scoped` then keeps the term's always-true form, which reads the same parameter.
-    if (isAllValues(value) && (recipe.scope || (recipe.lift && liftsRestrict(caller)))) return sqlite ? "[]" : "{}";
+    // An all-values scope still binds its parameter; restrict never widens.
+    if (isAllValues(value) && recipe.scope) return sqlite ? "[]" : "{}";
     if (isAllValues(value))
       throw new ContractError(
         "AUTH_DENIED",
@@ -106,7 +96,7 @@ export const userBinds =
     return sqlite ? JSON.stringify(values) : pgArray(values);
   };
 export const userRefs = (sqlite: boolean, version: number) => {
-  if (version !== USER_REFS_V1 && version !== USER_REFS_V2 && version !== USER_REFS_V3)
+  if (version !== USER_REFS_V1 && version !== USER_REFS_V2)
     throw new ContractError("USER_REFS_VERSION", "User-reference bind version differs.");
   const user = userBinds(sqlite);
   return (recipe: Recipe, caller: Caller, input?: Readonly<Record<string, unknown>>): unknown => {

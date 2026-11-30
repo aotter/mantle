@@ -148,21 +148,6 @@ test("CLI JSON equals describeApp and --diff writes nothing into the project", a
       }).trim(),
     ).toBe("[]");
     expect(await readdir(dir)).toEqual(["old.json"]);
-    // The gateway's lift (#2188): the same flag as generate; the diff names every target it widens, by target id.
-    const lifted = execFileSync(
-      "node",
-      [cli, "describe", "bun-sqlite", manifest, "--gateway-all-values", "lift-restrict", "--diff", "old.json"],
-      { cwd: dir, encoding: "utf8" },
-    );
-    const changes = JSON.parse(lifted) as { id: string; field: string; direction: string }[];
-    expect(changes.map(c => c.id)).toContain("view:my-docs");
-    expect(changes.every(c => c.id.includes(":") && c.direction === "widened")).toBe(true);
-    expect(() =>
-      execFileSync("node", [cli, "describe", "bun-sqlite", manifest, "--gateway-all-values", "all"], {
-        cwd: dir,
-        stdio: "pipe",
-      }),
-    ).toThrow("--gateway-all-values lift-restrict");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

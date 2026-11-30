@@ -37,7 +37,7 @@ const hostContract = (message: string, field?: string): never => {
 /** Validate the forwarding contract and reuse the ordinary user validation and brand. */
 export function hostCaller(
   props: unknown,
-  options: { readonly tenant: string; readonly fields?: UserFields; readonly allValues?: Gateway["allValues"] },
+  options: { readonly tenant: string; readonly fields?: UserFields },
 ): HostCaller {
   const record = (v: unknown): v is Record<string, unknown> =>
     !!v &&
@@ -96,15 +96,7 @@ export function hostCaller(
     target: props.target as string | undefined,
     targetHash: props.targetHash as string | undefined,
   });
-  identities.set(
-    caller,
-    Object.freeze({
-      ...identities.get(base)!,
-      admin: caller.admin,
-      host: true as const,
-      ...(options.allValues === "lift-restrict" ? { lift: true as const } : {}),
-    }),
-  );
+  identities.set(caller, Object.freeze({ ...identities.get(base)!, admin: caller.admin, host: true }));
   return caller;
 }
 
@@ -117,11 +109,7 @@ export function gatewayCaller(
   const present = forwarded(ctx);
   if (!gateway) throw new ContractError("HOST_CONTRACT", "Host props require gateway mode.", "", { status: 412 });
   if (!present) return { kind: "anonymous" };
-  return hostCaller((ctx!.props as { mantle: unknown }).mantle, {
-    tenant: gateway.tenant,
-    fields,
-    allValues: gateway.allValues,
-  });
+  return hostCaller((ctx!.props as { mantle: unknown }).mantle, { tenant: gateway.tenant, fields });
 }
 /** Host errors are machine-readable and never challenge for application credentials. */
 export function hostFailure(error: unknown, caller?: Caller, where?: string, challenge?: string): Response {

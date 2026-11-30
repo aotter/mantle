@@ -2,7 +2,6 @@ import { describeApp } from "../domain/describe/index.js";
 /** Build-time assembly only. None of these imports enter generated applications. */
 import {
   compilePlan,
-  liftRestrict,
   lockCondition,
   viewOutputs,
   d1Dialect,
@@ -229,9 +228,6 @@ export interface GenerateRequest {
   readonly admin?: boolean;
   readonly sources: ManifestSourceSet /** Select the optional generated site/media capability and deployment tables. */;
   readonly site?: import("../build/compiler.js").SiteDefaults;
-  /** The application's gateway configuration, as its surfaces receive it: `allValues: "lift-restrict"` generates
-   *  restrict field terms that a host caller's `{ all: true }` may lift, and reports them (ADR-0046 amendment, #2188). */
-  readonly gateway?: { readonly allValues?: "lift-restrict" };
 }
 
 export async function generateFromSources(
@@ -240,9 +236,7 @@ export async function generateFromSources(
 ): Promise<GenerateResult> {
   const postgres = request.target.endsWith("postgres");
   const dialect = postgres ? postgresDialect() : d1Dialect;
-  const compiled = await compilePlan(request.sources, dialect, "operational").then(r =>
-    r.ok && request.gateway?.allValues === "lift-restrict" ? { ...r, plan: liftRestrict(r.plan) } : r,
-  );
+  const compiled = await compilePlan(request.sources, dialect, "operational");
   if (!compiled.ok)
     return { ok: false, diagnostics: compiled.diagnostics.map(({ code, path, message }) => ({ code, path, message })) };
   const wire = postgres ? postgresDialect_ : sqliteDialect;

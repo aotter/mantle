@@ -51,8 +51,7 @@ export interface PlanSchema {
 /** A term of a restrict clause: `owner = auth.uid()` or `column IN auth.user(field)`. */
 export type RestrictTerm = { readonly owner: string } | UserScope;
 /**
- * A target's extra row terms per Schema (`restrict`): AND-ed onto that Schema's scope, never dropped by `{ all: true }`
- * unless a gateway opts in for its host callers' `IN auth.user` terms (#2188).
+ * A target's extra row terms per Schema (`restrict`): AND-ed onto that Schema's scope, never dropped by `{ all: true }`.
  * `owner` and `terms` are the single-term clauses; each `or` entry is a clause of two or more terms of which one must hold
  * (ADR-0046, #2105). Every reader of the conjunction reads `or` too.
  */
@@ -167,8 +166,6 @@ export interface RuntimePlan {
     readonly userFields: Readonly<Record<string, UserFieldSpec>>;
     readonly warnings: readonly string[];
   };
-  /** Generated with `gateway.allValues: "lift-restrict"` (#2188): its restrict `IN auth.user` terms carry `lift`. */
-  readonly gateway?: { readonly allValues: "lift-restrict" };
   /** The dialect the SQL was compiled for (ADR-0035 decision 5); boot refuses a storage of another. */
   readonly dialect: { readonly name: string; readonly version: string };
   readonly schemas: Readonly<Record<string, PlanSchema>>;
