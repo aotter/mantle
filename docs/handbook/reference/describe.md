@@ -46,9 +46,9 @@ Each target’s `_meta` contains:
   on a View adds a `rest:GET <path>` target, such as `rest:GET /api/orders/:id`,
   whose one variant is `view:<name>`.
 - `targetHash`: a hash of behavior, inputs, requirements, restrictions,
-  related Schema definitions, surfaces and Triggers. A GET Trigger is part of
-  its View's hash and of its own `rest:GET` target's, so adding one changes
-  `view:<name>`'s pin, as an http Trigger changes its Procedure's.
+  related Schema definitions, surfaces and Triggers. Adding, removing or moving
+  a GET Trigger changes the pin of every target that lists it in `triggers`:
+  `view:<name>`, the built-in `rest:GET /api/views/<name>`, Admin's `admin:GET /developer/views/:name` and its own `rest:GET` target, as an http Trigger changes its Procedure's and Admin's operation pins.
   Optional lowering caches do not affect it. Ref registration keys are
   included; application-owned handler implementations are not.
 - `scope` and `restrict`: per-Schema owner and user-field terms. Owner terms

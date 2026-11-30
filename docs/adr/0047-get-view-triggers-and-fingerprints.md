@@ -1,6 +1,6 @@
 # ADR-0047: GET View Triggers (fingerprints withdrawn before release)
 
-**Status:** Accepted (issue #2174), merged in #2176 and shipped in 0.2.3-alpha.1; amended 2026-11-30: the behavior and
+**Status:** Accepted (issue #2174), merged in #2176 and shipped in 0.2.3-alpha.1; amended 2026-11-30 (#2185): the behavior and
 exposure fingerprints, `targetHash` formula 2, `targetHashV1`, the `diffApp` additions and the presentation split are
 withdrawn before any stable release. What stands is the GET View Trigger.
 
@@ -13,7 +13,7 @@ new diagnostic codes).
 **Non-goal:** application-owned SSR or PDF formatting of a View's rows (#2175). This record only adds the route and the
 registry facts that such work would read.
 
-> **Amended 2026-11-30: fingerprints withdrawn before release.** Of this record, the GET View Trigger stands: §1 to
+> **Amended 2026-11-30 (#2185): fingerprints withdrawn before release.** Of this record, the GET View Trigger stands: §1 to
 > §5, the first bullet of §7 (a View lists its GET Triggers in `triggers`, and each gets a `rest:GET <template>` entry
 > whose variant is the View) and §9. Withdrawn before any stable release, having shipped only in 0.2.3-alpha.1:
 >
@@ -34,14 +34,16 @@ registry facts that such work would read.
 > (#2176).
 >
 > Consequences now: for an application without a GET View Trigger, describe output and the generated
-> `access-targets.ts` are byte-identical to 0.2.2's. Adding a GET View Trigger changes its View's `targetHash`, as an
-> http Trigger changes its Procedure's, and its `rest:GET` entry is pinned by the same formula, so a changed path
+> `access-targets.ts` are byte-identical to 0.2.2's. Adding a GET View Trigger changes the `targetHash` of every target
+> that lists it in `triggers` (`view:<name>`, the built-in `rest:GET /api/views/<name>`, Admin's `admin:GET /developer/views/:name` and its own `rest:GET` target), as an http Trigger changes its Procedure's, and its `rest:GET` entry is pinned
+> by the same formula, so a changed path
 > template, path-parameter binding, View SQL, `requires` or `restrict` moves that pin (fail-closed). A path-only move
 > of an http Trigger again changes every pin that lists it, and `diffApp` reports one removed and one added `rest:`
 > target and `triggers` `widened`. Sections marked withdrawn below are decision history, as are the second problem
 > under Context, the Consequences "Breaking, once", the `diffApp` refinement and the exception for `access-targets.ts`
 > values, the Alternatives "Keep one `targetHash`" and "Drop
-> SQL text from behavior", and How to apply's second and third bullets.
+> SQL text from behavior", the `targetHashVersion` clause of "Bump `schemaVersion`", and How to apply's second and
+> third bullets.
 
 ## Context
 
@@ -77,7 +79,7 @@ spec:
   which is a follow-up.
 - The generated `GET /api/views/<name>` route stays; each Trigger adds one exposure.
 - The plan lowers the Trigger to `{ source, view }`. Existing Triggers keep their exact lowered shape, so existing plan
-  fingerprints do not change. The plan stores no binding: one function derives it (§6).
+  fingerprints do not change. The plan stores no binding: the REST generator derives it.
 
 ### 2. Path templates for GET Triggers
 
@@ -269,6 +271,5 @@ Trigger (its headroom is small); the REST-only Worker size test carries one and 
 
 ## Implementation status
 
-In progress on the #2174 branch, in slices: compatibility baselines; grammar, parse, link and plan; graph diagnostics;
-strict dispatch and HEAD; generator, describe entry and matcher; fingerprints and `targetHash` v2; `diffApp`; handbook.
-The record is updated when the branch merges.
+Implemented in #2176 (0.2.3-alpha.1). The fingerprints, `targetHash` formula 2, the shared binding derivation and the
+`diffApp` additions were withdrawn in #2185 (0.2.3-alpha.2).

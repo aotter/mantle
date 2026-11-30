@@ -52,8 +52,8 @@ command: every generated `access-targets.ts` value recorded on alpha.1 changes a
   alpha.1, and every value in alpha.1's `access-targets.ts`, changes again: a host re-reads describe after upgrading,
   and one still holding an alpha.1 pin gets 412 `TARGET_HASH_MISMATCH` before any data. For an application without a
   GET View Trigger, describe output and `access-targets.ts` equal 0.2.2's, so pins recorded on 0.2.2 are valid again.
-  A GET View Trigger is part of its View's `targetHash`, as an http Trigger is of its Procedure's, and its `rest:GET`
-  target has a pin of its own.
+  Adding, removing or moving a GET View Trigger changes the pin of every target that lists it in `triggers`:
+  `view:<name>`, the built-in `rest:GET /api/views/<name>`, Admin's `admin:GET /developer/views/:name` and its own `rest:GET` target, as an http Trigger's change moves its Procedure's pins.
 - **Breaking: describe fingerprints are removed (#2185).** `_meta.behaviorHash`, `_meta.exposureHash`, `_meta.exposure`,
   `_meta.targetHashV1` and the report's `targetHashVersion` → absent; no replacement. Compare `targetHash` to see
   whether a target changed.

@@ -56,7 +56,7 @@ const renamedParam = withGet
     "WHERE id = input.doc ORDER BY id\n---\n" + H + "kind: View\nmetadata: {name: member-docs}",
   );
 
-test("a GET View Trigger's rest:GET pin moves with its template, binding, View SQL, requires and restrict", async () => {
+test("a GET View Trigger's rest:GET pin moves with its template, path parameter, View SQL, requires and restrict", async () => {
   const plan = await compile(withGet),
     get = "rest:GET /api/docs/:id",
     pin = meta(await describeApp(plan), get).targetHash;
@@ -87,8 +87,11 @@ test("a GET View Trigger's rest:GET pin moves with its template, binding, View S
     ["restrict", edited(p => (p.views["my-doc"].restrict.documents.or = undefined)), get],
   ];
   for (const [name, after, id] of rows) {
-    const moved = meta(await describeApp(after), id)?.targetHash;
+    const described = await describeApp(after),
+      moved = meta(described, id)?.targetHash;
     expect([name, typeof moved, moved === pin]).toEqual([name, "string", false]);
+    // A new template is a new target id, so its pin differs by construction; what matters is that the old one is gone.
+    if (id !== get) expect([name, meta(described, get)]).toEqual([name, undefined]);
   }
 });
 
