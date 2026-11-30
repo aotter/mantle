@@ -215,4 +215,15 @@ export default {
     "Diese Präferenzen bleiben in diesem Browser. Sie ändern nur die Admin-Konsole und keine Website-Einstellungen.",
   "preferences.page.languageBody": "Wähle die Sprache für Systemseiten und Admin-Chrome.",
   "preferences.page.appearanceBody": "Wähle hell, dunkel oder dein Betriebssystem.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "Die Datenbank lehnt bei jedem Schreibvorgang eine Zeile ohne diesen Wert ab.",
+  "model.enforcement.publish": "Beim Veröffentlichen",
+  "model.enforcement.publishHint": "Entwürfe dürfen es leer lassen; beim Veröffentlichen wird es geprüft.",
+  "model.enforcement.input": "Nur Eingabe",
+  "model.enforcement.inputHint":
+    "Nur bei REST-, MCP- und Admin-Anfragen geprüft; Store-Schreibvorgänge und direkte Procedure-Aufrufe überspringen es. Ein Schema-Check erzwingt es bei jedem Schreibvorgang.",
+  "model.checks": "Datenbankprüfungen",
+  "model.checksHint": "Die Datenbank erzwingt diese bei jedem Schreibvorgang.",
+  "developer.erd.requiredToPublish": "Zum Veröffentlichen erforderlich",
+  "developer.erd.requiredInput": "Nur in der Eingabe erforderlich",
 } as const;

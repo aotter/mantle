@@ -212,4 +212,15 @@ export default {
     "Эти предпочтения хранятся в этом браузере. Они меняют только админ-консоль и не изменяют настройки сайта.",
   "preferences.page.languageBody": "Выберите язык системных страниц и интерфейса админки.",
   "preferences.page.appearanceBody": "Выберите светлую, темную тему или тему системы.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "База данных при каждой записи отклоняет строку без этого значения.",
+  "model.enforcement.publish": "При публикации",
+  "model.enforcement.publishHint": "Черновик может оставить поле пустым; публикация его проверяет.",
+  "model.enforcement.input": "Только ввод",
+  "model.enforcement.inputHint":
+    "Проверяется только в запросах REST, MCP и Admin; записи через Store и прямые вызовы Procedure это пропускают. Добавьте check в Schema, чтобы правило действовало при каждой записи.",
+  "model.checks": "Проверки базы данных",
+  "model.checksHint": "База данных применяет их при каждой записи.",
+  "developer.erd.requiredToPublish": "Обязательно для публикации",
+  "developer.erd.requiredInput": "Обязательно только во вводе",
 } as const;
