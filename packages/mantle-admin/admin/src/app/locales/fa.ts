@@ -208,4 +208,15 @@ export default {
     "این ترجیحات در همین مرورگر ذخیره می‌شود. فقط کنسول مدیریت را تغییر می‌دهد و تنظیمات سایت را تغییر نمی‌دهد.",
   "preferences.page.languageBody": "زبان صفحات سیستمی و رابط مدیریت را انتخاب کنید.",
   "preferences.page.appearanceBody": "روشن، تیره یا پیروی از سیستم‌عامل را انتخاب کنید.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "پایگاه داده در هر نوشتن، سطر بدون این مقدار را رد می‌کند.",
+  "model.enforcement.publish": "هنگام انتشار",
+  "model.enforcement.publishHint": "پیش‌نویس می‌تواند آن را خالی بگذارد؛ انتشار آن را بررسی می‌کند.",
+  "model.enforcement.input": "فقط ورودی",
+  "model.enforcement.inputHint":
+    "فقط در درخواست‌های REST، MCP و Admin بررسی می‌شود؛ نوشتن از طریق Store و فراخوانی مستقیم Procedure آن را رد می‌کنند. برای اعمال در هر نوشتن، یک check در Schema اضافه کنید.",
+  "model.checks": "بررسی‌های پایگاه داده",
+  "model.checksHint": "پایگاه داده این‌ها را در هر نوشتن اعمال می‌کند.",
+  "developer.erd.requiredToPublish": "برای انتشار الزامی",
+  "developer.erd.requiredInput": "فقط در ورودی الزامی",
 } as const;

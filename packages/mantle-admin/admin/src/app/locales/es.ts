@@ -213,4 +213,15 @@ export default {
     "Estas preferencias se guardan en este navegador. Solo cambian la consola de administración y no modifican la configuración del sitio.",
   "preferences.page.languageBody": "Elige el idioma de las páginas del sistema y la interfaz de administración.",
   "preferences.page.appearanceBody": "Elige claro, oscuro o seguir el sistema operativo.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "La base de datos rechaza en cada escritura una fila sin este valor.",
+  "model.enforcement.publish": "Al publicar",
+  "model.enforcement.publishHint": "Los borradores pueden dejarlo vacío; se comprueba al publicar.",
+  "model.enforcement.input": "Solo entrada",
+  "model.enforcement.inputHint":
+    "Solo se comprueba en solicitudes REST, MCP y Admin; las escrituras del Store y las llamadas directas a Procedures lo omiten. Añade un check de Schema para aplicarlo en cada escritura.",
+  "model.checks": "Comprobaciones de la base de datos",
+  "model.checksHint": "La base de datos las aplica en cada escritura.",
+  "developer.erd.requiredToPublish": "Obligatorio para publicar",
+  "developer.erd.requiredInput": "Obligatorio solo en la entrada",
 } as const;

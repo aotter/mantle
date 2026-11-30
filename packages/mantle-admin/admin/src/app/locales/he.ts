@@ -202,4 +202,15 @@ export default {
   "preferences.page.body": "העדפות אלה נשמרות בדפדפן הזה. הן משנות רק את מסוף הניהול ולא את הגדרות האתר.",
   "preferences.page.languageBody": "בחר את שפת דפי המערכת וממשק הניהול.",
   "preferences.page.appearanceBody": "בחר בהיר, כהה או לפי מערכת ההפעלה.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "מסד הנתונים דוחה בכל כתיבה שורה ללא ערך זה.",
+  "model.enforcement.publish": "בפרסום",
+  "model.enforcement.publishHint": "טיוטה יכולה להשאיר אותו ריק; הפרסום בודק אותו.",
+  "model.enforcement.input": "קלט בלבד",
+  "model.enforcement.inputHint":
+    "נבדק רק בבקשות REST, ‏MCP ו-Admin; כתיבות דרך Store וקריאות ישירות ל-Procedure מדלגות עליו. הוסיפו check ב-Schema כדי לאכוף אותו בכל כתיבה.",
+  "model.checks": "בדיקות מסד הנתונים",
+  "model.checksHint": "מסד הנתונים אוכף אותן בכל כתיבה.",
+  "developer.erd.requiredToPublish": "חובה לפרסום",
+  "developer.erd.requiredInput": "חובה בקלט בלבד",
 } as const;

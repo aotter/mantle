@@ -203,4 +203,15 @@ export default {
   "preferences.page.body": "تبقى هذه التفضيلات في هذا المتصفح. إنها تغيّر وحدة الإدارة فقط ولا تعدّل إعدادات الموقع.",
   "preferences.page.languageBody": "اختر لغة صفحات النظام وواجهة الإدارة.",
   "preferences.page.appearanceBody": "اختر الوضع الفاتح أو الداكن أو اتبع نظام التشغيل.",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "ترفض قاعدة البيانات في كل كتابة أي صف بدون هذه القيمة.",
+  "model.enforcement.publish": "عند النشر",
+  "model.enforcement.publishHint": "يمكن ترك المسودات فارغة؛ ويُتحقق منها عند النشر.",
+  "model.enforcement.input": "الإدخال فقط",
+  "model.enforcement.inputHint":
+    "يُتحقق منه فقط في طلبات REST وMCP وAdmin؛ وتتخطاه كتابات Store والاستدعاءات المباشرة لـ Procedure. أضف check في Schema لفرضه في كل كتابة.",
+  "model.checks": "فحوص قاعدة البيانات",
+  "model.checksHint": "تفرض قاعدة البيانات هذه القواعد في كل كتابة.",
+  "developer.erd.requiredToPublish": "مطلوب للنشر",
+  "developer.erd.requiredInput": "مطلوب في الإدخال فقط",
 } as const;

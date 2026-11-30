@@ -604,4 +604,15 @@ export default {
   "developer.logic.ast.dialogHint": "依编译后 AST 呈现。拖拽平移、缩放，点击卡片查看或展开条件。",
   "developer.logic.ast.expandChildren": "展开子节点",
   "developer.logic.ast.collapseChildren": "收起子节点",
+  "model.enforcement.database": "NOT NULL",
+  "model.enforcement.databaseHint": "数据库在每次写入时都会拒绝缺少该值的行。",
+  "model.enforcement.publish": "发布时",
+  "model.enforcement.publishHint": "草稿可以留空，发布时才会检查。",
+  "model.enforcement.input": "仅限输入",
+  "model.enforcement.inputHint":
+    "仅在 REST、MCP 和 Admin 请求中检查；Store 写入和直接调用 Procedure 会跳过。要在每次写入时都生效，请添加 Schema check。",
+  "model.checks": "数据库检查",
+  "model.checksHint": "数据库在每次写入时都会强制执行这些规则。",
+  "developer.erd.requiredToPublish": "发布时必填",
+  "developer.erd.requiredInput": "仅输入时必填",
 } as const;

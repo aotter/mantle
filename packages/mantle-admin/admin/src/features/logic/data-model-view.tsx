@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@aotter/mantle-ui/kit";
 import { DeveloperExplorer } from "./developer-explorer";
 import { developerSelectionHref } from "./developer-route";
 import { SchemaDataPreview, ViewDataPreview } from "./live-data-preview";
+import { sqlCardText } from "./sql-card-text";
 
 type ModelItem =
   | { kind: "Schema"; id: string; model: DeveloperSchemaModel }
@@ -34,9 +35,46 @@ export interface SchemaFieldRow {
   pointer: string;
   type: string;
   required: boolean;
+  /** A property inside an object or array field: stored in its JSON column, so no column constraint covers it. */
+  nested: boolean;
+  /** The field's type allows null, so `required` never makes its column NOT NULL. */
+  nullable: boolean;
+  /** Carries value rules (enum, pattern, bounds) that only the generated input validation checks. */
+  inputRules: boolean;
   constraints: string[];
   reference: string | null;
 }
+
+/**
+ * Where a `required` field holds (reference/schema "Fields and storage"): the database keeps an operational top-level
+ * field NOT NULL on every write; publishing checks a publishing Schema's; anything else, a nested property or a type
+ * that allows null, only the generated input validation checks, which Store writes and direct Procedure calls skip.
+ */
+export type RequiredEnforcement = "database" | "publish" | "input";
+
+export function requiredEnforcement(
+  field: Pick<SchemaFieldRow, "required" | "nested" | "nullable">,
+  lifecycle: DeveloperSchemaModel["lifecycle"],
+): RequiredEnforcement | null {
+  if (!field.required) return null;
+  if (field.nested || field.nullable) return "input";
+  return lifecycle === "publishing" ? "publish" : "database";
+}
+
+const INPUT_RULES = [
+  "enum",
+  "const",
+  "pattern",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minLength",
+  "maxLength",
+  "minItems",
+  "maxItems",
+] as const;
 
 export type SchemaFieldMarker =
   | { kind: "reference"; target: string; sourceId: string; pointer: string }
@@ -56,6 +94,12 @@ export function flattenSchemaFields(schema: JsonSchema): SchemaFieldRow[] {
         pointer: fieldPointer,
         type: schemaType(property),
         required: required.has(name),
+        nested: prefix !== "",
+        nullable:
+          property.nullable === true ||
+          property.type === "null" ||
+          (Array.isArray(property.type) && property.type.includes("null")),
+        inputRules: INPUT_RULES.some(key => property[key] !== undefined),
         constraints: schemaConstraints(property),
         reference: mantleRefOf(property)?.schema ?? null,
       });
@@ -348,8 +392,11 @@ function SchemaDefinition({
                     {field.type}
                   </Badge>
                 </TableCell>
-                <TableCell>{field.required ? t(language, "common.yes") : "—"}</TableCell>
+                <TableCell>
+                  <EnforcementBadge enforcement={requiredEnforcement(field, model.lifecycle)} />
+                </TableCell>
                 <TableCell className="max-w-md whitespace-normal text-xs text-muted-foreground">
+                  {field.inputRules ? <EnforcementBadge enforcement="input" /> : null}{" "}
                   {field.constraints.length ? field.constraints.join(" · ") : "—"}
                 </TableCell>
               </TableRow>
@@ -357,8 +404,56 @@ function SchemaDefinition({
           </TableBody>
         </Table>
         {!fields.length ? <p className="p-5 text-sm text-muted-foreground">{t(language, "model.noFields")}</p> : null}
+        {model.checks?.length ? (
+          <section className="border-t px-5 py-4" aria-label={t(language, "model.checks")}>
+            <h2 className="text-xs font-semibold">{t(language, "model.checks")}</h2>
+            <p className="mt-1 text-xs text-muted-foreground">{t(language, "model.checksHint")}</p>
+            <ul className="mt-2 grid gap-1">
+              {model.checks.map((check, index) => (
+                <li key={index} className="whitespace-pre-wrap font-mono text-xs">
+                  {sqlCardText(check)}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </DefinitionTabs>
     </>
+  );
+}
+
+const ENFORCEMENT = {
+  database: [
+    "model.enforcement.database",
+    "model.enforcement.databaseHint",
+    "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+  ],
+  publish: [
+    "model.enforcement.publish",
+    "model.enforcement.publishHint",
+    "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  ],
+  input: [
+    "model.enforcement.input",
+    "model.enforcement.inputHint",
+    "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  ],
+} as const;
+
+/** Which layer holds a rule: the database on every write, publishing, or only the generated input validation. */
+function EnforcementBadge({ enforcement }: { enforcement: RequiredEnforcement | null }): React.ReactElement {
+  const { language } = usePreferences();
+  if (!enforcement) return <>—</>;
+  const [label, hint, tone] = ENFORCEMENT[enforcement];
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className={cn("inline-flex h-5 items-center rounded border px-1 text-[10px]", tone)} tabIndex={0}>
+          {t(language, label)}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{t(language, hint)}</TooltipContent>
+    </Tooltip>
   );
 }
 
