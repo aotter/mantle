@@ -85,10 +85,27 @@ D1 supports batch, not an interactive transaction or consuming an earlier batch
 result. See the [Store write guide](typed-queries.md#prefer-store-backed-ref-procedures-for-simple-writes).
 
 Then implement the minimum contract and run generated/type, authorization,
-atomicity and other relevant regressions. Follow the independent acceptance
+atomicity, [data-rule](#check-data-rules-where-they-hold) and other relevant regressions. Follow the independent acceptance
 rounds below before claiming the user-facing work is done. Keep the author's
 capability map and worked call sequence out of the fresh agent's prompt: an MCP
 evaluator must discover the workflow from public tool descriptions and results.
+
+## Check data rules where they hold
+
+For each data rule a goal depends on always holding (a required field, a minimum, an allowed set of values, a unique
+key), name where it is enforced. Generated input validation guards REST, MCP and Admin requests only; Store writes,
+direct Procedure calls and the application's own SQL skip it ([validation](../reference/schema.md#fields-and-storage)).
+Only `required` (in an operational Schema), `checks` and `uniqueIndexes` hold on every write, because the database
+enforces them.
+
+- **Test the rule where validation is skipped.** With a disposable fixture, write a value that breaks it through the
+  Store or a direct Procedure call. Expect a refusal: a `CONFLICT` of kind `check` or `unique`
+  ([diagnostics](../reference/diagnostics.md)), or the database's NOT NULL error. A write that succeeds means only the
+  request boundary guards the rule: declare it in `checks` or `required`, or record the gap.
+- **Run it on a database that reached the schema through migrations,** such as staging or a rehearsal copy of real
+  data, not one built from the current `schema.sql`. A fresh database has every constraint by construction, so a
+  migration that left one out passes there. On the migrated database, also compare its catalog with a fresh one
+  ([write a migration](migrations.md#write-a-migration), step 5).
 
 ## Plan the run
 
