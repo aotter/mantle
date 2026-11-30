@@ -238,13 +238,26 @@ remains. So a migration's changes go in two groups:
 
 | Applied | Changes | Why |
 | --- | --- | --- |
-| **Before** the new code deploys (expand) | A new Schema; a new optional field, or one with a constant DDL default; a new non-unique index; a field made optional; a dropped check | The old code does not see them, and the new code needs them from its first request. |
-| **After** the new code is live everywhere (contract) | `NOT NULL` on a table deployed code writes (a field made required, or a new required field); a new check or unique index over a field deployed code writes; a dropped or renamed field or Schema | The old code still writes rows without the new value, or reads what is gone. Applied first, its writes fail. |
+| **Before** the new code deploys (expand) | A new Schema; a new optional field (`status` when publishing turns on, the one constant DDL default, counts too; a declared `default` is not a DDL default); a new non-unique index; a field made optional; a dropped check | The old code's writes still succeed, and the new code needs them from its first request. Two caveats: on PostgreSQL, `ADD COLUMN` changes prepared `RETURNING *` writes ([PostgreSQL notes](#postgresql-notes)); and a field made optional can hand the old code, or a rollback, a NULL it never expected to read. |
+| **After** the new code is live everywhere (contract) | `NOT NULL` on a table deployed code writes (a field made required, or a new required field); a new check or unique index on a table deployed code writes | The old code still writes rows without the new value or that break the new rule. Applied first, its writes fail. |
+
+A dropped field or Schema waits longer: drop it in a later release, once no deployed code reads it. A rename belongs to
+neither group, since the old code fails after it and the new code before it: add the new field and copy the data before
+the deploy, and drop the old one in a later release ([changes that are not additive](#changes-that-are-not-additive)).
+
+A new unique index the new code upserts on (`ON CONFLICT` names it) cannot wait: PostgreSQL and SQLite refuse an
+`ON CONFLICT` target without one. Remove duplicates and create it before the deploy when the old code cannot write a
+duplicate meanwhile; otherwise ship the index in one release and the upsert in the next.
 
 A change in the second group goes before the deploy only when no deployed code writes that table: no Procedure inserting
-into or updating it, no Store write to it and no Admin edit of it. A Procedure that no Trigger exposes still writes when
-application code calls it. Once a contract migration has run, rolling back to the old code brings its failing writes
-back, so treat it as the point of no return for that release.
+into or updating it, no Store write to it, no Admin edit of it and none of the application's own SQL (such as a
+statement in a Store transaction). A Procedure that no Trigger exposes still writes when application code calls it.
+Check the revision that is deployed, not the working tree. When unsure, split. A host with a single writer and no
+overlap (one process restarted in place, one Durable Object per database) may apply both groups at once, at the cost of
+the rollback below.
+
+Once a contract migration has run, rolling back to the old code brings its failing writes back, so treat it as the
+point of no return for that release.
 
 A new required field is the common case. Add it optional and fill it before the deploy; after the new code is live,
 fill it again for the rows the old code wrote meanwhile, then enforce it:
@@ -259,8 +272,16 @@ UPDATE "notes" SET "body" = '' WHERE "body" IS NULL;
 ALTER TABLE "notes" ALTER COLUMN "body" SET NOT NULL;
 ```
 
-These are two migrations, each with its own id, applied at those two points. On SQLite the second one is the table
-rebuild, or, with the field enforced by a check instead, the check's two triggers.
+These are two migrations, each with its own id, applied at those two points. Until the second runs, the new code can
+read a NULL in a row the old code wrote, although its generated row type says the field is set: keep the window short,
+or handle NULL where the new code reads the field. On SQLite the second migration is the
+[table rebuild](#rebuild-a-sqlite-table), as in [publishing turned on](#publishing-turned-on), or, with the field
+enforced by a check instead, the check's two triggers ([a new required field](#a-new-required-field)).
+
+Every apply pattern below runs whatever pending migrations it is given at once: Wrangler applies every pending file, and
+`migrate()` every migration in its list. So a contract migration joins `migrations/` (or the list passed to `migrate()`)
+only after the new code is live everywhere, usually in the next release. Committed beside its expand migration, it would
+run before the deploy too.
 
 ## Changes that are not additive
 
@@ -270,7 +291,7 @@ works with both the old and the new shape when old and new code overlap during a
 | Change | What to do |
 | --- | --- |
 | Dropped Schema or field | Drop the table or column after no deployed code reads it, in a later release. Keep the data until then. |
-| Renamed Schema or field | The diff shows a drop plus an add; only you know it is a rename. `ALTER TABLE … RENAME TO` or `RENAME COLUMN` keeps the data (both dialects), then recreate every index, trigger, check or search table whose definition names it, from the new `schema.sql`, and compare with a fresh database. |
+| Renamed Schema or field | The diff shows a drop plus an add; only you know it is a rename. `ALTER TABLE … RENAME TO` or `RENAME COLUMN` keeps the data (both dialects), then recreate every index, trigger, check or search table whose definition names it, from the new `schema.sql`, and compare with a fresh database. That breaks the code on one side of the deploy; when old and new code overlap, add the new name and copy the data before the deploy, and drop the old name in a later release ([order with a deploy](#order-with-a-deploy)). |
 | Changed type | A new column, a backfill that converts each value, code switched to the new column, the old one dropped later. On SQLite, or to keep the name, rebuild the table with the conversion in its `INSERT … SELECT`. |
 | Optional made required | Backfill, then PostgreSQL `ALTER COLUMN … SET NOT NULL`; SQLite rebuild. After the new code is live ([order with a deploy](#order-with-a-deploy)). |
 | Required made optional | PostgreSQL `ALTER COLUMN … DROP NOT NULL`; SQLite rebuild. |
@@ -369,9 +390,10 @@ export async function migrate(db: Postgres, migrations: readonly Migration[]): P
 ```
 
 `tx.unsafe(m.sql, [])` sends a migration of several statements in one round trip (the simple protocol, which postgres.js
-and Bun.SQL use when there are no values). Run it from the release pipeline before the new code deploys, and run a
-contract migration ([order with a deploy](#order-with-a-deploy)) in a second step after it is live; for databases
-the application creates lazily, when it opens a database, before its first query. A `CREATE INDEX CONCURRENTLY` cannot
+and Bun.SQL use when there are no values). Run it from the release pipeline before the new code deploys, or, for databases
+the application creates lazily, when it opens a database, before its first query. Either way it applies every migration
+in its list, so a contract migration joins the list only after the new code is live everywhere
+([order with a deploy](#order-with-a-deploy)). A `CREATE INDEX CONCURRENTLY` cannot
 go through it: run that on its own.
 
 ### D1
@@ -382,7 +404,7 @@ D1 has neither advisory locks nor interactive transactions. Use Wrangler's own m
 ```sh
 pnpm exec wrangler d1 migrations create DB notes_body   # creates migrations/0002_notes_body.sql: write the statements in it
 pnpm exec wrangler d1 migrations apply DB --local        # rehearse on a copy of the data
-pnpm exec wrangler d1 migrations apply DB --remote       # before wrangler deploy
+pnpm exec wrangler d1 migrations apply DB --remote       # before wrangler deploy: expand only; a contract file ships next release
 ```
 
 Wrangler applies each pending file once per database and records its name, not its text: keep applied files unchanged

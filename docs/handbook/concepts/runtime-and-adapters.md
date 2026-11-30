@@ -11,7 +11,7 @@ The runtime never creates, alters or checks tables. Boot and requests run no DDL
 
 For the first install, apply generated `schema.sql`, including selected auth/site DDL, to an empty database. Apply selected seed SQL explicitly.
 
-For every later schema change, the application's coding agent diffs `schema.sql` (`git diff -- generated/schema.sql` after regenerating) and writes the migration from that diff, applies it with the host's native tool (`wrangler d1 migrations` or the app's PostgreSQL migration tool), rehearsed on a copy, before deploying the new code. Core ships no migration tooling; `schema.sql` is deterministic, so the diff shows exactly what changed. [Schema migrations](../guides/migrations.md) gives what each change needs per dialect and reference apply patterns.
+For every later schema change, the application's coding agent diffs `schema.sql` (`git diff -- generated/schema.sql` after regenerating) and writes the migration from that diff, applies it with the host's native tool (`wrangler d1 migrations` or the app's PostgreSQL migration tool), rehearsed on a copy, before deploying the new code, or after it when the change tightens what running code writes ([order with a deploy](../guides/migrations.md#order-with-a-deploy)). Core ships no migration tooling; `schema.sql` is deterministic, so the diff shows exactly what changed. [Schema migrations](../guides/migrations.md) gives what each change needs per dialect and reference apply patterns.
 
 Destructive changes and type changes need explicit data migration. Mantle drops nothing. Initial `schema.sql` is not an upgrade script.
 
