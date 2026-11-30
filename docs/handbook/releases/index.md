@@ -34,6 +34,20 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.3
+
+Pin the three Mantle packages to `0.2.3-alpha.3` and regenerate. Nothing changes for an existing manifest: generated
+output, describe and every `targetHash` equal alpha.2's.
+
+- **A boolean user-field term in `restrict` (#2188; ADR-0046, amended 2026-11-30).** A `restrict` OR-clause may hold a
+  bare `auth.user('<field>')`, true only when the caller's value is boolean `true`, so a caller allowed every row can be
+  written in the manifest: `restrict: { quotations: "store IN auth.user('stores') OR auth.user('allStores')" }`
+  ([View restrict](../reference/view.md#restrict), [every store](../reference/authorization.md#every-store)). The field
+  is typed `boolean`; each clause holding it also needs a column term. An application caller's missing or `false` value
+  makes it false; a gateway must forward the field (`false` for callers without it), or the request is 412
+  `HOST_CONTRACT`. `{ all: true }` still never lifts a restrict term. Adding the term to a target is `widened` in
+  `diffApp`.
+
 ### Upgrading to 0.2.3-alpha.2
 
 Pin the three Mantle packages to `0.2.3-alpha.2`, move Better Auth with them, and regenerate with your application's
