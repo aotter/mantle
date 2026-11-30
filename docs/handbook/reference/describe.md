@@ -23,13 +23,13 @@ The schemaVersion 1 report contains:
 
 - `access`: `plan.access.userFields`, mapping declared user fields to their
   type, multiplicity and optional enum.
-- `gateway`: present only when the report is made with
-  `--gateway-all-values lift-restrict` (`describeApp(plan, { gateway: { allValues: "lift-restrict" } })`), for an
-  application whose gateway configuration lets a host caller's `{ all: true }` satisfy `restrict` field terms
-  ([gateway mode](authorization.md#lifting-restrict-for-all-values)): `{ allValues: "lift-restrict" }`. Manifests do
-  not carry this option, so pass the flag whenever the application's surfaces do. `--diff` reports turning it on as
-  `{ id: "app", field: "gateway.allValues", direction: "widened" }` and off as `narrowed`; `app` is the only id that
-  is not a target's.
+- `gateway`: `{ allValues: "lift-restrict" }`, present only when the report is made with
+  `--gateway-all-values lift-restrict`, the flag `mantle generate` takes for an application whose gateway lets a host
+  caller's `{ all: true }` satisfy `restrict` field terms
+  ([gateway mode](authorization.md#lifting-restrict-for-all-values)). Each such term then carries `lift: true` in its
+  target's `restrict` (and its variants'), so the target's `targetHash` changes with it: a gateway that pins with a
+  report made without the flag gets `TARGET_HASH_MISMATCH` from output generated with it. Pass `describe` the flag
+  exactly when `generate` gets it.
 - `targets`: MCP Tool-shaped objects with `name`, `title`, `description`,
   `inputSchema`, `annotations` and `_meta`. View and Procedure names follow
   MCP naming. Route inputs are plain objects with a name selector for known
@@ -150,10 +150,13 @@ to the single terms, is compared as the same rule. Each Schema's direction is de
 2. Callers refused before SQL. A user-field term (`IN auth.user(...)`) refuses a caller holding
    `{ all: true }` for its field (`AUTH_DENIED`) and, under gateway mode, a host that did not
    forward the field (`HOST_CONTRACT`), also inside an OR-clause (where an application caller's
-   missing or empty field only makes the term false). When rows are removed, the direction is
+   missing or empty field only makes the term false); for output generated with the gateway's lift, a host's
+   `{ all: true }` is not refused by a term that carries `lift`. When rows are removed, the direction is
    `narrowed`, unless a user-field term of the old policy appears nowhere in the new one: those
    callers are now admitted, so it is `changed`. When the rows are the same, a user-field term that
-   disappears makes it `widened`, one that appears `narrowed`, both or neither `changed`.
+   disappears makes it `widened`, one that appears `narrowed`, both or neither `changed`. A term that is kept
+   but gains `lift` admits those host callers to its rows: `widened`, whatever else changed. One that loses it
+   turns `changed` into `narrowed`.
 
 So dropping the `= auth.uid()` disjunct of `author_id = auth.uid() OR org IN auth.user('ownerOrgIds')`
 narrows, and dropping the `org` one is `changed`. A target's restrict, scope or variants are

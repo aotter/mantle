@@ -6,7 +6,8 @@ import type { Recipe } from "./binds.js";
 export const USER_REFS_V1 = 1 as const;
 /** V2 adds `any` on a user recipe (a restrict OR-clause term, #2105); output without OR still links as V1. */
 export const USER_REFS_V2 = 2 as const;
-/** V3 adds `lift` on a restrict term's recipe and prints the term twice, marked `r` (#2188). */
+/** V3 adds `lift` on a restrict term's recipe and prints the term twice, marked `r`: output generated with the gateway's
+ *  `allValues: "lift-restrict"` (#2188). Output without it keeps V1 or V2. */
 export const USER_REFS_V3 = 3 as const;
 /** The typed "every value" state of one field: a structural value, never a magic string. */
 export interface AllValues {

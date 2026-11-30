@@ -4,7 +4,7 @@
  */
 import type { SqlNode, SqlSchemaDef } from "../model/SqlIr.js";
 import type { UserScope } from "../model/UserFields.js";
-import type { PlanRestrict } from "../model/RuntimePlan.js";
+import type { PlanRestrict, RuntimePlan } from "../model/RuntimePlan.js";
 import { resolveMantleRef } from "../model/ManifestGrammar.js";
 
 /** `caller` and `admin` hide publishing drafts from non-admin callers. */
@@ -54,8 +54,8 @@ export function protectedColumns(s: RowSchema, restrict?: PlanRestrict[string]):
     ...(restrict?.or ?? []).flat().map(t => ("owner" in t ? t.owner : t.column)),
   ];
 }
-/** `swappable`: a Schema scope term, which `{ all: true }` drops at run time; otherwise a target's restrict term, which
- *  only a gateway's opt-in lets a host caller's `{ all: true }` lift (#2188). */
+/** `swappable`: a Schema scope term, which `{ all: true }` drops at run time. A target's restrict term is never swappable;
+ *  one that carries `lift` (#2188) only a host caller's `{ all: true }` behind a gateway that opted in lifts. */
 export function userScopeTerm(
   scope: UserScope,
   swappable = false,
@@ -69,10 +69,38 @@ export function userScopeTerm(
       field: scope.field,
       type: scope.type,
       multiple: true,
-      ...(swappable ? { scope: true as const } : { lift: true as const }),
+      ...(swappable ? { scope: true as const } : scope.lift ? { lift: true as const } : {}),
       ...(any ? { any: true as const } : {}),
     },
   ];
+}
+/**
+ * The generation-time half of `gateway.allValues: "lift-restrict"` (ADR-0046 amendment, #2188): every restrict
+ * `IN auth.user` term of every View and Procedure carries `lift`, so its generated SQL can drop it and describe reports
+ * it. Without this, the runtime option has nothing to lift.
+ */
+export function liftRestrict(plan: RuntimePlan): RuntimePlan {
+  const lift = (r: PlanRestrict): PlanRestrict =>
+    Object.fromEntries(
+      Object.entries(r).map(([schema, p]) => [
+        schema,
+        {
+          ...p,
+          terms: p.terms.map(t => ({ ...t, lift: true as const })),
+          ...(p.or ? { or: p.or.map(c => c.map(t => ("owner" in t ? t : { ...t, lift: true as const }))) } : {}),
+        },
+      ]),
+    );
+  const each = <T extends { readonly restrict?: PlanRestrict }>(all: Readonly<Record<string, T>>) =>
+    Object.fromEntries(
+      Object.entries(all).map(([name, t]) => [name, t.restrict ? { ...t, restrict: lift(t.restrict) } : t]),
+    );
+  return {
+    ...plan,
+    gateway: { allValues: "lift-restrict" },
+    views: each(plan.views),
+    procedures: each(plan.procedures),
+  };
 }
 /** A target's restrict on one Schema as row terms: its single terms, then one list per OR-clause (#2105). */
 export function restrictTerms(r: PlanRestrict[string]): { all: RowTerm[]; any: RowTerm[][] } {

@@ -46,7 +46,7 @@ async function load(path: string) {
 }
 const targets: readonly Target[] = ["bun-sqlite", "bun-postgres", "cloudflare-d1", "cloudflare-postgres"];
 const usage =
-  "Usage: mantle help [topic]   (start here: the installed docs, one topic at a time)\n       mantle init [directory] [--dry-run]\n       mantle generate <target> <output-directory> <manifest>... [--check] [--admin] [--site <module>] [--auth <module>]... (one per Better Auth instance) [--wrangler <path>] [--entry <worker entry>] [--outdir <bundle directory>] [--assets <static assets directory>]\n       mantle bundle <entry> <outdir> [--assets <static assets directory>]\n       mantle describe <target> <manifest>... [--diff <old.json>] [--gateway-all-values lift-restrict]";
+  "Usage: mantle help [topic]   (start here: the installed docs, one topic at a time)\n       mantle init [directory] [--dry-run]\n       mantle generate <target> <output-directory> <manifest>... [--check] [--admin] [--site <module>] [--auth <module>]... (one per Better Auth instance) [--wrangler <path>] [--entry <worker entry>] [--outdir <bundle directory>] [--assets <static assets directory>] [--gateway-all-values lift-restrict]\n       mantle bundle <entry> <outdir> [--assets <static assets directory>]\n       mantle describe <target> <manifest>... [--diff <old.json>] [--gateway-all-values lift-restrict]";
 try {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -68,6 +68,10 @@ try {
   const named = ["bundle", "generate", "describe", "help", "init"].includes(positionals[0]!)
     ? positionals.shift()!
     : undefined;
+  // The gateway's opt-in (#2188): generate and describe read it as the surfaces do, so both see the same plan.
+  const allValues = values["gateway-all-values"];
+  if (allValues !== undefined && allValues !== "lift-restrict") throw new Error(usage);
+  const gateway = allValues ? { allValues: "lift-restrict" as const } : undefined;
   // `-h` prints usage and never runs a command; bare `mantle` starts at help, but options with no positionals stay a usage error.
   const command = values.help ? "usage" : (named ?? (process.argv.length > 2 ? "generate" : "help"));
   if (command === "usage") console.log(`${usage}\n\nStart with mantle help: the installed docs, one topic at a time.`);
@@ -80,15 +84,8 @@ try {
     console.log((await import("./init.js")).init(positionals[0] ?? ".", values["dry-run"]));
   } else if (command === "describe") {
     const target = positionals.shift();
-    const allValues = values["gateway-all-values"];
-    if (
-      !target ||
-      !targets.includes(target as Target) ||
-      !positionals.length ||
-      (allValues !== undefined && allValues !== "lift-restrict")
-    )
-      throw new Error(usage);
-    const { compilePlan, d1Dialect, postgresDialect } = await import("../build/compiler.js");
+    if (!target || !targets.includes(target as Target) || !positionals.length) throw new Error(usage);
+    const { compilePlan, d1Dialect, postgresDialect, liftRestrict } = await import("../build/compiler.js");
     const { describeApp, diffApp } = await import("../domain/describe/index.js");
     const sources = await Promise.all(
       positionals.map(async path => ({ sourceId: path, text: await readFile(path, "utf8") })),
@@ -99,7 +96,7 @@ try {
       "operational",
     );
     if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics, null, 2));
-    const report = await describeApp(compiled.plan, allValues ? { gateway: { allValues } } : undefined);
+    const report = await describeApp(gateway ? liftRestrict(compiled.plan) : compiled.plan);
     if (values.diff) {
       const changes = diffApp(JSON.parse(await readFile(values.diff, "utf8")), report);
       console.log(JSON.stringify(changes, null, 2));
@@ -114,7 +111,8 @@ try {
       values.site ||
       values.auth ||
       values.wrangler ||
-      values.check
+      values.check ||
+      gateway
     )
       throw new Error(usage);
     // Wrangler names the command running a custom build; under `wrangler dev` it reruns on every watched change.
@@ -153,6 +151,7 @@ try {
       admin: values.admin,
       auth,
       site,
+      gateway,
     });
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics, null, 2));
     for (const warning of result.warnings ?? []) console.warn(`warning: ${warning}`);

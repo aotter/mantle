@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseRestrict } from "../src/build/spec/domain/model/UserFields.js";
-import { compilePlan, d1Dialect } from "../src/build/compiler.js";
+import { compilePlan, d1Dialect, liftRestrict } from "../src/build/compiler.js";
 import { describeApp, diffApp } from "../src/domain/describe/index.js";
 import { scoped, userBinds, userRefs } from "../src/kernel/user-fields.js";
 import { userCaller } from "../src/kernel/user-caller.js";
@@ -493,17 +493,26 @@ test("host callers: a field the host did not forward is 412 inside a clause too;
   }
 });
 
-test("bind capability: output with a restrict field term needs USER_REFS_V3, and a V1/V2 runtime refuses it instead of leaving its marks in SQL", async () => {
-  // A field scope and an owner restrict bind user values but no restrict field term.
-  const v1 = await generate(
+const LIFT = { allValues: "lift-restrict" } as const;
+const generateLifted = (...documents: string[]) =>
+  generateOrThrow("bun-sqlite", [{ sourceId: "or.yaml", text: documents.join("\n---\n") }], LIFT);
+
+test("bind capability: an OR-clause needs USER_REFS_V2; output generated with the gateway's lift needs USER_REFS_V3, and an older runtime refuses it instead of leaving its marks in SQL", async () => {
+  const v1 = await generate(docs(), view("author_id = auth.uid() AND org IN auth.user('ownerOrgIds')"));
+  const v2 = await generate(docs(), view(OR));
+  if (typeof v1 === "string" || typeof v2 === "string") throw Error(String(v1) + String(v2));
+  // Without the declaration nothing is marked: output keeps V1 or V2, byte for byte.
+  expect(v1["generated.ts"]).toContain("USER.userRefs(true, 1)");
+  expect(v2["generated.ts"]).toContain("USER.userRefs(true, 2)");
+  for (const output of [v1, v2]) expect(Object.values(output).some(code => code.includes("/*r:"))).toBe(false);
+  // With it, every restrict field term is marked; a field scope and an owner restrict alone are not.
+  const unmarked = await generateLifted(
     docs([["member", "id"]], "member IN auth.user('teams')"),
     view("author_id = auth.uid()", "SELECT id, title FROM docs", "internal"),
   );
-  const single = await generate(docs(), view("author_id = auth.uid() AND org IN auth.user('ownerOrgIds')"));
-  const or = await generate(docs(), view(OR));
-  if (typeof v1 === "string" || typeof single === "string" || typeof or === "string")
-    throw Error(String(v1) + String(single) + String(or));
-  expect(v1["generated.ts"]).toContain("USER.userRefs(true, 1)");
+  const single = await generateLifted(docs(), view("author_id = auth.uid() AND org IN auth.user('ownerOrgIds')"));
+  const or = await generateLifted(docs(), view(OR));
+  expect(unmarked["generated.ts"]).toContain("USER.userRefs(true, 1)");
   for (const output of [single, or]) {
     expect(output["generated.ts"]).toContain("USER.userRefs(true, 3)");
     expect(output["generated.ts"]).toContain("/*r:ownerOrgIds*/");
@@ -601,7 +610,7 @@ test("gateway lift (#2188): only a host caller of an opted-in gateway lifts a re
   expect(scoped(sql, userCaller({ id: "u", handlers: { all: true } }, { fields }))).toBe("A OR U AND T");
 });
 
-test("gateway lift (#2188): describe reports the option, and diffApp reports turning it on as widened", async () => {
+test("gateway lift (#2188): describe reports the declaration per term and in its hash, and diffApp reports turning it on as widened per target", async () => {
   const r = await compilePlan(
     { sources: [{ sourceId: "d.yaml", text: [docs(), view(OR)].join("\n---\n") }] },
     d1Dialect,
@@ -609,15 +618,106 @@ test("gateway lift (#2188): describe reports the option, and diffApp reports tur
   );
   if (!r.ok) throw Error(JSON.stringify(r.diagnostics));
   const off = await describeApp(r.plan),
-    on = await describeApp(r.plan, { gateway: { allValues: "lift-restrict" } });
+    on = await describeApp(liftRestrict(r.plan));
   expect("gateway" in off).toBe(false);
   expect(on.gateway).toEqual({ allValues: "lift-restrict" });
-  expect(on.targets).toEqual(off.targets);
-  expect(diffApp(off, on)).toEqual([
-    { id: "app", field: "gateway.allValues", direction: "widened", after: "lift-restrict" },
-  ]);
-  expect(diffApp(on, off)).toEqual([
-    { id: "app", field: "gateway.allValues", direction: "narrowed", before: "lift-restrict" },
-  ]);
+  const [before, after] = [off, on].map(d => d.targets.find(t => t._meta.id === "view:visible")!._meta);
+  expect(after!.restrict.docs!.or!.flat()).toEqual(
+    expect.arrayContaining([
+      { owner: "author_id" },
+      { column: "org", field: "ownerOrgIds", type: "string", lift: true },
+    ]),
+  );
+  // A gateway that pins with a report made without the declaration gets TARGET_HASH_MISMATCH.
+  expect(after!.targetHash).not.toBe(before!.targetHash);
+  expect(diffApp(off, on)).toContainEqual(
+    expect.objectContaining({ id: "view:visible", field: "restrict", direction: "widened" }),
+  );
+  expect(diffApp(off, on).every(c => c.direction === "widened")).toBe(true);
+  expect(diffApp(on, off)).toContainEqual(
+    expect.objectContaining({ id: "view:visible", field: "restrict", direction: "narrowed" }),
+  );
   expect(diffApp(on, on)).toEqual([]);
+});
+
+test("gateway lift (#2188): a mixed OR-clause on generated SQL, handlers lifted, units forwarded or not", async () => {
+  const tickets = M("Schema", "tickets", {
+    title: "Tickets",
+    indexes: [["title", "id"]],
+    schema: {
+      type: "object",
+      required: ["handler_subject", "unit", "title"],
+      properties: { handler_subject: { type: "string" }, unit: { type: "string" }, title: { type: "string" } },
+    },
+  });
+  const queue = M("View", "queue", {
+    surface: "public",
+    restrict: { tickets: "handler_subject IN auth.user('handlers') OR unit IN auth.user('units')" },
+    sql: "SELECT id, title FROM tickets ORDER BY title, id",
+  });
+  const sources = [{ sourceId: "q.yaml", text: [tickets, queue].join("\n---\n") }];
+  const fields = {
+    handlers: { type: "string" as const, multiple: true },
+    units: { type: "string" as const, multiple: true },
+  };
+  const host = (user: Record<string, unknown>, allValues?: "lift-restrict") =>
+    hostCaller(mantleProps({ layer: "member", user: { id: "c1", ...user } as never }), {
+      tenant: "example",
+      fields,
+      ...(allValues ? { allValues } : {}),
+    });
+  const run = async (files: Readonly<Record<string, string>>, name: string, callers: unknown[]) => {
+    await writeGenerated(resolve(directory, name), files);
+    const app = await import(resolve(directory, name, "generated.ts")),
+      db = new Database(":memory:");
+    try {
+      db.exec(files["schema.sql"]!);
+      for (const [handler_subject, unit, title] of [
+        ["h1", "u1", "a"],
+        ["h2", "u2", "b"],
+        ["h3", "u3", "c"],
+      ])
+        await app
+          .store(db, { kind: "system", reason: "seed" })
+          .collection("tickets")
+          .insert({ handler_subject, unit, title });
+      const out: unknown[] = [];
+      for (const caller of callers)
+        out.push(
+          await app.views.queue(db, caller, {}).then(
+            (rows: { title: string }[]) => rows.map(r => r.title),
+            (e: any) => [e?.code, e?.status],
+          ),
+        );
+      return out;
+    } finally {
+      db.close();
+    }
+  };
+  const lifted = await generateOrThrow("bun-sqlite", sources, LIFT);
+  expect(
+    await run(lifted, "queue-lifted", [
+      host({ handlers: { all: true }, units: [] }, "lift-restrict"),
+      host({ handlers: { all: true }, units: ["u2"] }, "lift-restrict"),
+      host({ handlers: ["h1"], units: ["u2"] }, "lift-restrict"),
+      host({ handlers: { all: true } }, "lift-restrict"),
+      host({}, "lift-restrict"),
+      host({ handlers: { all: true }, units: [] }),
+      userCaller({ id: "u", handlers: { all: true }, units: [] }, { fields }),
+    ]),
+  ).toEqual([
+    ["a", "b", "c"],
+    ["a", "b", "c"],
+    ["a", "b"],
+    ["HOST_CONTRACT", 412],
+    ["HOST_CONTRACT", 412],
+    ["AUTH_DENIED", undefined],
+    ["AUTH_DENIED", undefined],
+  ]);
+  // Output generated without the declaration has nothing to lift: the gateway's option alone is refused.
+  expect(
+    await run(await generateOrThrow("bun-sqlite", sources), "queue-plain", [
+      host({ handlers: { all: true }, units: [] }, "lift-restrict"),
+    ]),
+  ).toEqual([["AUTH_DENIED", undefined]]);
 });

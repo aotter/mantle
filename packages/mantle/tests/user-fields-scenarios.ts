@@ -6,6 +6,13 @@ const system: Caller = { kind: "system", reason: "attrs-seed" };
 type Fields = Readonly<Record<string, string | number | readonly (string | number)[] | { readonly all: true }>>;
 type MakeCaller = typeof import("../src/kernel/user-caller.js").userCaller;
 type MakeHost = typeof import("../src/kernel/host-caller.js").hostCaller;
+/** The same fixture generated with `gateway: { allValues: "lift-restrict" }` (#2188), and the same module instance's
+ *  `hostCaller`. `app` may be the harness's only app when that one was generated so. */
+export interface Lifted {
+  readonly app: any;
+  readonly pages?: Readonly<Record<string, Function>>;
+  readonly makeHost: MakeHost;
+}
 
 const titles = (rows: { title: string }[]) => rows.map(r => r.title).sort();
 const code = async (run: () => Promise<unknown>) =>
@@ -20,8 +27,7 @@ export async function verifyUserFields(
   makeCaller: MakeCaller,
   /** Paged View functions by name (`paged/views/<name>.ts`), when the harness loads them. */
   pages?: Readonly<Record<string, Function>>,
-  /** The same module instance's `hostCaller`, for the gateway's restrict lift (#2188). */
-  makeHost?: MakeHost,
+  lifted?: Lifted,
 ): Promise<number> {
   const sales = (id: string, values: Fields = {}, extra: Record<string, unknown> = {}): Caller =>
     makeCaller(
@@ -380,7 +386,7 @@ export async function verifyUserFields(
     "INPUT_VALIDATION_FAILED",
     "even { all: true } cannot SET the partition",
   );
-  await verifyRestrictOr(app, db, makeCaller, is, pages, makeHost);
+  await verifyRestrictOr(app, db, makeCaller, is, pages, lifted);
   return checks;
 }
 
@@ -391,7 +397,7 @@ async function verifyRestrictOr(
   makeCaller: MakeCaller,
   is: (actual: unknown, expected: unknown, label: string) => void,
   pages?: Readonly<Record<string, Function>>,
-  makeHost?: MakeHost,
+  lifted?: Lifted,
 ): Promise<void> {
   const fields = {
     ownerOrgIds: { type: "string", multiple: true },
@@ -452,7 +458,7 @@ async function verifyRestrictOr(
   );
   const allOwners = as("staff", { ownerOrgIds: { all: true } });
   is(await code(() => view("my-docs", allOwners)), "AUTH_DENIED", "{ all: true } in an OR-clause is refused");
-  if (makeHost) await verifyLiftRestrict(app, db, makeHost, is, ids, pages);
+  if (lifted) await verifyLiftRestrict(app, db, lifted, makeCaller, is, ids);
   is(await code(() => view("my-docs", { kind: "anonymous" })), "UNAUTHENTICATED", "an anonymous caller is refused");
   // Writes carry the same clause: a caller neither creator nor owner changes nothing.
   const rename = (caller: Caller, title: string, to: string) =>
@@ -473,44 +479,51 @@ async function verifyRestrictOr(
 }
 
 /**
- * A gateway's `allValues: "lift-restrict"` (ADR-0046 amendment, #2188): a host caller's `{ all: true }` satisfies a
- * restrict's `IN auth.user` terms on that field, on reads, paged reads (as Admin's export reads) and Procedure writes.
- * Without the option the same host is refused; other fields of a clause keep their rules.
+ * A gateway's `allValues: "lift-restrict"` (ADR-0046 amendment, #2188): on output generated with it, a host caller's
+ * `{ all: true }` satisfies a restrict's `IN auth.user` terms on that field, on reads, paged reads (as Admin's export
+ * reads) and Procedure writes. Without the runtime option, for any caller but a host, or on output generated without the
+ * declaration, `{ all: true }` is refused as before; other fields of a clause keep their rules.
  */
 async function verifyLiftRestrict(
-  app: any,
+  plain: any,
   db: any,
-  makeHost: MakeHost,
+  { app, pages, makeHost }: Lifted,
+  makeCaller: MakeCaller,
   is: (actual: unknown, expected: unknown, label: string) => void,
   ids: Readonly<Record<string, string>>,
-  pages?: Readonly<Record<string, Function>>,
 ): Promise<void> {
   const fields = {
     tier: { type: "string", multiple: false },
     ownerOrgIds: { type: "string", multiple: true },
     orgIds: { type: "string", multiple: true },
   } as const;
-  const host = (user: Fields, lift = true): Caller =>
+  const host = (user: Fields, lift = true, layer: "member" | "admin" = "member"): Caller =>
     makeHost(
       {
         v: 1,
         tenant: "example",
-        layer: "member",
+        layer,
         user: { id: "staff", ...user },
         authenticatedAs: "fresh",
         credential: "session",
         requestId: "lift",
+        ...(layer === "admin" ? { target: "view:my-docs", targetHash: "pinned" } : {}),
       },
       { tenant: "example", fields, ...(lift ? { allValues: "lift-restrict" as const } : {}) },
     );
-  const view = (name: string, caller: Caller, input: object = {}) =>
-    app.views[name](db, caller, input) as Promise<{ title: string }[]>;
+  const view = (name: string, caller: Caller, input: object = {}, from = app) =>
+    from.views[name](db, caller, input) as Promise<{ title: string }[]>;
   const all = ["d1", "d2", "d3", "d4"];
   const every = host({ ownerOrgIds: { all: true } });
   is(titles(await view("my-docs", every)), all, "lift: an OR-clause term reads every row");
   is(titles(await view("my-doc", every, { id: ids.d3 })), ["d3"], "lift: a single read of another author's row");
+  is(
+    titles(await view("my-docs", host({ ownerOrgIds: { all: true } }, true, "admin"))),
+    all,
+    "lift: an admin-layer host, the caller Admin's routes resolve",
+  );
   if (pages?.["my-docs"]) {
-    const page = await pages["my-docs"](db, every, {}, { limit: 10 });
+    const page = await pages["my-docs"](db, host({ ownerOrgIds: { all: true } }, true, "admin"), {}, { limit: 10 });
     is(titles(page.rows), all, "lift: a paged read, as Admin's export reads");
   }
   is(
@@ -518,6 +531,24 @@ async function verifyLiftRestrict(
     "AUTH_DENIED",
     "lift: off by default, the same host is refused",
   );
+  is(
+    await code(() => view("my-docs", makeCaller({ id: "staff", ownerOrgIds: { all: true } }, { fields }))),
+    "AUTH_DENIED",
+    "lift: an application caller is refused on lifted output",
+  );
+  is(
+    await code(() =>
+      view("my-docs", makeCaller({ id: "staff", ownerOrgIds: { all: true } }, { fields, credential: "oauth" })),
+    ),
+    "AUTH_DENIED",
+    "lift: an app credential is refused on lifted output",
+  );
+  if (plain !== app)
+    is(
+      await code(() => view("my-docs", every, {}, plain)),
+      "AUTH_DENIED",
+      "lift: output generated without the declaration has nothing to lift",
+    );
   // Field by field. `member-docs` is (orgIds OR ownerOrgIds) AND (uid OR ownerOrgIds): a lifted term makes its clause
   // true; a forwarded field keeps its values; an `= auth.uid()` term is never lifted; an unforwarded field is 412.
   is(
@@ -554,4 +585,21 @@ async function verifyLiftRestrict(
     "AUTH_DENIED",
     "lift: a Procedure write without the option is refused",
   );
+  // DELETE: another author's row in an organization the host forwarded no value for.
+  await app
+    .store(db, makeCaller({ id: "x" }, { fields }))
+    .collection("documents")
+    .insert({ org: "o9", title: "d5" });
+  const d5 = (
+    (await app.store(db, system).collection("documents").find({})).rows as { id: string; title: string }[]
+  ).find(r => r.title === "d5")!.id;
+  const remove = (caller: Caller) => code(() => app.procedures["delete-doc"](db, caller, { id: d5 }));
+  is(await remove(host({ ownerOrgIds: { all: true } }, false)), "AUTH_DENIED", "lift: DELETE without the option");
+  is(
+    await remove(makeCaller({ id: "staff", ownerOrgIds: { all: true } }, { fields })),
+    "AUTH_DENIED",
+    "lift: DELETE by an application caller",
+  );
+  is(await remove(every), "ok", "lift: a Procedure DELETE reaches another author's row");
+  is(titles(await view("my-docs", every)), all, "lift: the lifted DELETE removed that row only");
 }

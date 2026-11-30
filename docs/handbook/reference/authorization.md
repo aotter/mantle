@@ -168,12 +168,26 @@ Admin-layer callers have kind `host`, subject `host:<id>` and the admin layer. M
 
 Snapshots may read only: SQL writes, Store/Admin mutations, publishing transitions and ref handlers fail before execution with `STALE_CALLER` (403). Boundary read classification comes from describe’s generated `_meta.readOnly`; generated SQL and Store writes retain their own freshness checks. Session writes keep origin checks. Both layers receive `{ error: { code, field?, target? } }`: 412 for invalid contracts, tenant mismatches or missing/empty required fields (naming the field; inside a restrict OR-clause only a field the host did not forward, since a forwarded `[]` there matches no row), 403 for denials, and 400 for malformed bodies; never 401. MCP tool failures use the SDK error result with the same error fields.
 
+Pins use [describe](describe.md)'s `_meta.id`: `rest:<METHOD> <path>`, `admin:<METHOD> <path template>`, or the View/Procedure target for MCP and web. The route checks `target` and the generated target hash before execution: mismatches return 412 `TARGET_MISMATCH` or `TARGET_HASH_MISMATCH`. The generated `access-targets.ts` map loads only for gateway requests. Manually composed boundaries can supply an `accessTargets` loader returning the same metadata.
+
+A gateway computes the pin from the request with [`matchTarget(describe, request)`](describe.md#matching-a-request-to-its-target), which applies the routers' own path normalisation, `HEAD` handling, Admin mount and precedence to the saved `mantle describe` JSON. Upgrade it together with Core: an older matcher maps `HEAD` on a GET Trigger's path to that target, which Core answers 405. It returns the target's `_meta`, including `targetHash` and the `readOnly` flag that the freshness rule reads, or `null` when the application serves no such route or tool.
+
+MCP host callers forward one message per request, in either protocol era: the connect step pinned to a mounted tool (`initialize` in the 2025 form, `server/discover` on 2026-07-28) or `tools/call` of their pinned tool. Batches stay refused, and `tools/list`, `resources/*` and notifications return 403 because the host provides its catalogue. See [Forwarding MCP requests](#forwarding-mcp-requests).
+
 ### Lifting restrict for all values
 
 By default a host caller's `{ all: true }` lifts `scope` terms on that field but no `restrict` term: a target whose
 `restrict` reads the field refuses it with `AUTH_DENIED`. An application whose host has directory-level administrators
-who must see and act on every row of such targets opts in on every boundary that accepts `gateway`:
-`gateway: { tenant: "example", allValues: "lift-restrict" }` (ADR-0046 amendment, #2188). Then, for host callers only:
+who must see and act on every row of such targets opts in twice, with the same value (ADR-0046 amendment, #2188):
+
+- At generation: `mantle generate <target> <dir> <manifest>... --gateway-all-values lift-restrict`, and the same flag
+  for `mantle describe`. Generated output then prints each restrict `IN auth.user('<field>')` term so it can be lifted,
+  and the report marks each such term `lift: true`, which changes its target's `targetHash`.
+- At run time, on every boundary that accepts `gateway`: `gateway: { tenant: "example", allValues: "lift-restrict" }`.
+
+Either one alone lifts nothing: output generated without the flag has no liftable term, so the option alone still gets
+`AUTH_DENIED`, and output generated with it filters as before for every caller until the option is set. With both, for
+host callers only:
 
 - A `<column> IN auth.user('<field>')` restrict term on a field the host forwarded as `{ all: true }` is true, so an
   OR-clause that contains it is true. This holds for View reads, paged reads (Admin's export) and Procedure `UPDATE`
@@ -187,16 +201,9 @@ who must see and act on every row of such targets opts in on every boundary that
   `AUTH_DENIED` for `{ all: true }` on a restrict field. The option adds no key to the host props; tests and manually
   composed boundaries pass it as `hostCaller(props, { tenant, fields, allValues: "lift-restrict" })`.
 
-The option is application configuration, so pass it to [describe](describe.md) too:
-`mantle describe <target> <manifest>... --gateway-all-values lift-restrict` adds `gateway: { allValues: "lift-restrict" }`
-to the report, and `--diff` against a report without it lists `{ id: "app", field: "gateway.allValues", direction:
-"widened" }`. Generated output with a restrict field term needs a runtime with bind capability `USER_REFS_V3`.
-
-Pins use [describe](describe.md)'s `_meta.id`: `rest:<METHOD> <path>`, `admin:<METHOD> <path template>`, or the View/Procedure target for MCP and web. The route checks `target` and the generated target hash before execution: mismatches return 412 `TARGET_MISMATCH` or `TARGET_HASH_MISMATCH`. The generated `access-targets.ts` map loads only for gateway requests. Manually composed boundaries can supply an `accessTargets` loader returning the same metadata.
-
-A gateway computes the pin from the request with [`matchTarget(describe, request)`](describe.md#matching-a-request-to-its-target), which applies the routers' own path normalisation, `HEAD` handling, Admin mount and precedence to the saved `mantle describe` JSON. Upgrade it together with Core: an older matcher maps `HEAD` on a GET Trigger's path to that target, which Core answers 405. It returns the target's `_meta`, including `targetHash` and the `readOnly` flag that the freshness rule reads, or `null` when the application serves no such route or tool.
-
-MCP host callers forward one message per request, in either protocol era: the connect step pinned to a mounted tool (`initialize` in the 2025 form, `server/discover` on 2026-07-28) or `tools/call` of their pinned tool. Batches stay refused, and `tools/list`, `resources/*` and notifications return 403 because the host provides its catalogue. See [Forwarding MCP requests](#forwarding-mcp-requests).
+`mantle describe --diff` against a report made without the flag lists a `restrict` change with direction `widened`
+for every target with such a term ([describe](describe.md)). Output generated with the flag and a restrict field term
+needs a runtime with bind capability `USER_REFS_V3`.
 
 ### Forwarding MCP requests
 

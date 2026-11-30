@@ -4,7 +4,7 @@
  */
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { generateFromSources } from "../../src/infrastructure/generate.js";
+import { generateFromSources, type GenerateRequest } from "../../src/infrastructure/generate.js";
 import type { Target } from "../../src/domain/model.js";
 
 type Sources = { sourceId: string; text: string }[];
@@ -21,8 +21,12 @@ export const loadFixtureSources = (...names: string[]): Promise<Sources> =>
       text: await readFile(resolve(import.meta.dir, name), "utf8"),
     })),
   );
-export async function generateOrThrow(target: Target, sources: Sources): Promise<Readonly<Record<string, string>>> {
-  const generated = await generateFromSources({ target, sources: { sources } });
+export async function generateOrThrow(
+  target: Target,
+  sources: Sources,
+  gateway?: GenerateRequest["gateway"],
+): Promise<Readonly<Record<string, string>>> {
+  const generated = await generateFromSources({ target, sources: { sources }, ...(gateway ? { gateway } : {}) });
   if (!generated.ok) throw Error(JSON.stringify(generated.diagnostics));
   return generated.files;
 }

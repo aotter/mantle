@@ -9,7 +9,8 @@ export type { AllValues, UserField, UserFields, UserValue } from "./user-fields.
 export interface Gateway {
   readonly tenant: string;
   /** Off by default. `"lift-restrict"`: a host caller's forwarded `{ all: true }` also satisfies a restrict's
-   *  `IN auth.user('<field>')` terms on that field, never an `= auth.uid()` term (ADR-0046 amendment, #2188). */
+   *  `IN auth.user('<field>')` terms on that field, never an `= auth.uid()` term, in output generated with the same
+   *  value (`--gateway-all-values lift-restrict`); other output has nothing to lift (ADR-0046 amendment, #2188). */
   readonly allValues?: "lift-restrict";
 }
 export interface RequestContext {

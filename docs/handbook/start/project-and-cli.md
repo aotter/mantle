@@ -50,6 +50,7 @@ tested on each one they apply to. Other handles may adapt to the same
 | `--admin` | Emit native Admin bindings and `admin/*` modules; install the separate Admin package. |
 | `--auth <module>` | Read plain `authOptions(env)` (or an exported auth instance's options) and append selected Better Auth DDL. Repeat it once per Better Auth instance. Prefer plain options without initialization side effects. |
 | `--site <module>` | Read `siteDefaults`; emit site/media bindings and deployment SQL. |
+| `--gateway-all-values lift-restrict` | For an application whose gateway passes `allValues: "lift-restrict"`: emit `restrict` field terms a host caller's `{ all: true }` can lift ([gateway mode](../reference/authorization.md#lifting-restrict-for-all-values)). Give `mantle describe` the same flag. |
 | `--wrangler <path>` | Existing JSONC/JSON/TOML config; default finds one or creates `wrangler.jsonc`. TOML receives manual-edit instructions. |
 | `--entry <path>` | Worker source entry; default `src/worker.ts`. The scripts `init` writes pass `src/index.ts`. |
 | `--outdir <path>` | Bundle output; default `dist`. The Worker goes to `<outdir>/worker`. Keep separate from source/generated files. |

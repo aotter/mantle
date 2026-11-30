@@ -167,6 +167,8 @@ export interface RuntimePlan {
     readonly userFields: Readonly<Record<string, UserFieldSpec>>;
     readonly warnings: readonly string[];
   };
+  /** Generated with `gateway.allValues: "lift-restrict"` (#2188): its restrict `IN auth.user` terms carry `lift`. */
+  readonly gateway?: { readonly allValues: "lift-restrict" };
   /** The dialect the SQL was compiled for (ADR-0035 decision 5); boot refuses a storage of another. */
   readonly dialect: { readonly name: string; readonly version: string };
   readonly schemas: Readonly<Record<string, PlanSchema>>;
