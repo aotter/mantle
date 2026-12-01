@@ -297,6 +297,17 @@ The canonical public change history is GitHub Releases, generated from PR
 metadata through `.github/release.yml`. Do not add version entries to
 `CHANGELOG.md`.
 
+## Good first issues
+
+A [`good first issue`](docs/labels.md) is a task a new contributor can finish
+from this repository's documentation alone: the checked-out source, this file,
+and the handbook. It needs no private context and no change outside this
+repository. Remove the label when the scope grows or the task needs hidden
+context.
+
+Open the pull request against `develop`. Human-authored pull requests merge
+with a merge commit. The label's meaning is in [`docs/labels.md`](docs/labels.md).
+
 ## Release and security
 
 Release mechanics are governed by [`docs/release-process.md`](docs/release-process.md)

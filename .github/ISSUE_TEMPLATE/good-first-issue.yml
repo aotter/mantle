@@ -1,0 +1,32 @@
+name: Good first issue
+description: Propose a small task a new contributor can finish from the repository docs alone.
+title: "[Good first issue] "
+labels: ["good first issue", "documentation", "area:docs"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A good first issue can be finished from this repository's docs, with a pull request against `develop` merged by a merge commit. See [CONTRIBUTING.md](https://github.com/aotter/mantle/blob/develop/CONTRIBUTING.md) and [docs/labels.md](https://github.com/aotter/mantle/blob/develop/docs/labels.md).
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+      description: What should change, and which files?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: How can someone tell it is done using only this repository?
+    validations:
+      required: true
+  - type: checkboxes
+    id: fit
+    attributes:
+      label: Fit
+      options:
+        - label: This can be finished from the repository docs alone, with no private context.
+          required: true
+        - label: The pull request targets develop and merges with a merge commit.
+          required: true
