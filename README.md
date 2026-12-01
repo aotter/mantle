@@ -1,7 +1,7 @@
 <h1 align="center">Mantle</h1>
 
 <p align="center">
-  <strong>Build custom applications from models and business operations.</strong>
+  <strong>Your agent writes YAML. Mantle compiles it into SQL, Admin, and MCP.</strong>
 </p>
 
 <p align="center">
@@ -24,9 +24,15 @@
 
 <p align="center">
   <img src="packages/mantle-admin/admin/public/favicon.svg" width="128" height="128" alt="Mantle shell logo">
-  <br>
-  <em>Be the dungeon master. Don’t code every corridor.</em>
 </p>
+
+<!--
+Demo GIF slot. Uncomment when docs/assets/readme/demo.gif is in the tree.
+
+<p align="center">
+  <img src="docs/assets/readme/demo.gif" alt="Mantle compiling a YAML manifest into SQL, Admin, and MCP">
+</p>
+-->
 
 Mantle is an SDK for building data-driven applications. Declare **Schemas,
 Views, Procedures, and Triggers** in YAML; compile them into native SQL and
@@ -69,11 +75,13 @@ See [agent setup](docs/handbook/guides/agent-setup.md) for supported editors and
 Use Node.js **22.22+** and pnpm **9+**, and pin the SDK version:
 
 ```sh
-npx @aotter/mantle@0.2.1 init my-app
+npx @aotter/mantle@0.2.2 init my-app
 cd my-app
 pnpm install
 pnpm exec mantle help
 ```
+
+If Mantle is useful, please star the repo — it helps others find it: https://github.com/aotter/mantle
 
 The shell includes an Admin console at `/admin`, REST, MCP at `/mcp`,
 Admin MCP at `/mcp/admin`, email-code sign-in, `admin` and `user` roles,
