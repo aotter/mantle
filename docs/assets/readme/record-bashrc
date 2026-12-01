@@ -1,6 +1,5 @@
 # Sourced at the start of each tape (hidden). Prompt and command wrappers.
 # Nothing in this file is typed on screen.
-DEMO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 export NPM_CONFIG_UPDATE_NOTIFIER=false
 export CI=true
@@ -13,14 +12,17 @@ else
 fi
 
 npx() {
-  command npx --yes "$@" >"$HOME/.mantle-quickstart-init.log" 2>&1
-  local status=$?
-  if [[ $status -eq 0 && $1 == @aotter/mantle@0.2.2 && $2 == init ]]; then
-    grep -m1 'Wrote the Mantle' "$HOME/.mantle-quickstart-init.log"
-  else
-    cat "$HOME/.mantle-quickstart-init.log"
+  if [[ $1 == @aotter/mantle@0.2.2 && $2 == init ]]; then
+    command npx --yes "$@" >"$HOME/.mantle-quickstart-init.log" 2>&1
+    local status=$?
+    if [[ $status -eq 0 ]]; then
+      grep -m1 'Wrote the Mantle' "$HOME/.mantle-quickstart-init.log"
+    else
+      cat "$HOME/.mantle-quickstart-init.log"
+    fi
+    return "$status"
   fi
-  return "$status"
+  command npx "$@"
 }
 
 pnpm() {
@@ -88,11 +90,4 @@ show_otp_line() {
   line=$(grep 'one-time code is' dev.log | tail -1)
   clear
   printf '%s\n' "$line"
-}
-
-# `curl <url> tools/list` or `curl <url> tools/call <tool> <subject>`.
-# The JSON-RPC body, cookie, and protocol headers are added here.
-curl() {
-  local url=$1 method=$2 name=${3:-} subject=${4:-}
-  node "$DEMO_DIR/record-mcp.mjs" "$url" "$method" "$name" "$subject"
 }

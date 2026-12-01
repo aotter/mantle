@@ -16,7 +16,7 @@ export CHROME=${CHROME:-/usr/bin/google-chrome}
 WIDTH=1040
 HEIGHT=640
 
-for cmd in vhs ttyd ffmpeg node pnpm npx python3 curl; do
+for cmd in vhs ttyd ffmpeg node pnpm npx python3 curl jq; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "missing $cmd" >&2; exit 1; }
 done
 [[ -x "$CHROME" ]] || { echo "missing Chrome at $CHROME" >&2; exit 1; }
@@ -85,6 +85,14 @@ echo "recording browser"
 node "$HERE/record-browser.mjs"
 [[ -s "$APP/.demo-cookie" ]]
 
+INSPECTOR_VERSION=2.17.0
+grep -q "@modelcontextprotocol/inspector@${INSPECTOR_VERSION}" "$HERE/quickstart-mcp.tape"
+echo "warming inspector ${INSPECTOR_VERSION}"
+npx --yes "@modelcontextprotocol/inspector@${INSPECTOR_VERSION}" --version
+# Session cookies from the Admin sign-in. No spaces, so the typed Cookie header stays one word.
+export MANTLE_COOKIE
+MANTLE_COOKIE=$(tr -d '\n ' < "$APP/.demo-cookie")
+[[ -n "$MANTLE_COOKIE" ]]
 echo "recording mcp"
 run_vhs "$HERE/quickstart-mcp.tape"
 
