@@ -68,26 +68,33 @@ Once an application has a deployed database, it can opt in to a check that each 
 migration. Pass `--migrations <directory>` to the `generate` command, in both the `generate` and the `--check` scripts,
 for example `mantle generate cloudflare-d1 generated manifests/*.yaml --migrations migrations`.
 
-- **The directory** is flat and holds only migration `.sql` files, apart from the `generate` output directory. Each
-  distinct `schema.sql` needs its own: a PostgreSQL target and a SQLite target write different files, so each gets a
-  directory. SQLite targets whose `schema.sql` is the same may share one.
-- **The convention:** the leading `--` comment of the newest `<directory>/*.sql`, sorted by file name, holds the line
+- **The directory** holds only migration `.sql` files; subdirectories are ignored, and it is not the `generate` output
+  directory. Nested layouts (`<name>/migration.sql`) are not supported. Each distinct `schema.sql` needs its own
+  directory: a PostgreSQL target and a SQLite target write different files. SQLite targets whose `schema.sql` is the
+  same may share one.
+- **The convention:** the leading `--` comment of the newest `<directory>/*.sql` holds the line
   `-- schema.sql sha256: <hex>`, where `<hex>` is the SHA-256 of the `schema.sql` that the migration brings the database
-  to. Copy the line from the `generate` warning, or hash the file right after `generate` (`shasum -a 256
-  generated/schema.sql` or `sha256sum generated/schema.sql`). Zero-pad numbered names (`0001_…`, `0002_…`) so they sort
-  in apply order. `wrangler d1 migrations create` writes its own first comment line: add the hash line below it, in the
-  same leading comment.
+  to. Newest is by file name, numbers compared as numbers (`V10__…` after `V9__…`); zero-padded names (`0001_…`,
+  `0002_…`) sort the same way as plain text, as the apply patterns below sort them. Copy the line from the `generate`
+  warning, or hash the file right after `generate` (`shasum -a 256 generated/schema.sql` or
+  `sha256sum generated/schema.sql`). `wrangler d1 migrations create` writes its own first comment line: add the hash
+  line below it, in the same leading comment.
 - **`generate --check --migrations <directory>`** fails when that line is missing or holds another hash. The message
   names the newest migration, the current hash and the exact line to add.
 - **`generate --migrations <directory>`** prints the same message as a warning instead of the warning about a changed
   `schema.sql`, on every run until the migration exists.
+- **Stacked changes:** write the migration from the `schema.sql` the newest migration records, not from the last commit
+  alone. When several commits changed it since that migration, diff from the commit that added it, for example
+  `git diff $(git log -1 --format=%H -- migrations) -- generated/schema.sql`. The check compares only the newest hash, so
+  it cannot see a change skipped between two migrations.
 - **A migration that holds only the hash line** fits only when `git diff -- generated/schema.sql` changes no statement,
-  such as a reformat after an upgrade.
+  such as a reformat after an upgrade. An apply step must accept a migration with no statement
+  ([applying migrations](#applying-migrations)).
 - **Expand and contract** ([order with a deploy](#order-with-a-deploy)): the expand migration records the new hash; the
   contract migration that joins later repeats the same line. The check cannot see a contract migration that is still
   due.
-- **To adopt it**, add a first migration that holds only the hash line of the current `schema.sql`, the one the
-  deployed databases match.
+- **To adopt it**, add a migration named to sort after the existing ones that holds only the hash line of the current
+  `schema.sql`, the one the deployed databases match.
 
 It compares one hash and nothing else: it does not read the migration's SQL, git or a database, so it catches a
 forgotten migration, not a wrong one, and editing the newest migration's hash line bypasses it. The rest of this guide
@@ -375,7 +382,9 @@ starting point to copy and adapt; Mantle does not ship them. They share four rul
 
 On bun:sqlite, pass `db.exec()` the migration text trimmed (`db.exec(sql.trim())`). On Bun 1.3.14 (not on 1.4.4),
 `exec()` drops the error of the last statement when whitespace follows its semicolon, as a file's final newline
-does, so a failed last statement (a unique index over duplicate rows) reports nothing.
+does, so a failed last statement (a unique index over duplicate rows) reports nothing. `exec()` also throws on a text with no
+statement, so skip the `exec()` of a migration that holds only comments (such as one holding only the hash line of
+[`--migrations`](#fail-ci-on-a-forgotten-migration)) and record it in the ledger all the same.
 
 ### PostgreSQL
 

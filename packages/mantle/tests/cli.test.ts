@@ -138,18 +138,20 @@ test("generate --migrations fails --check until the newest migration records the
     const written = run("--migrations", "migrations");
     expect(written.status).toBe(0);
     const header = `-- schema.sql sha256: ${await sha()}`;
-    expect(written.stderr).toContain(`warning: generated/schema.sql has sha256 ${await sha()}`);
+    expect(written.stderr).toContain(`warning: the generated generated/schema.sql has sha256 ${await sha()}`);
     expect(written.stderr).toContain(
       "named to sort after migrations/0001_baseline.sql (e.g. migrations/0002_<name>.sql)",
     );
     expect(written.stderr).toContain(`\n${header}\n`);
     expect(written.stderr).not.toContain(hint); // one warning, not both
+    expect(run("--migrations", "migrations").stderr).toContain(`\n${header}\n`); // every run until it is written
+    expect(run("--migrations=").stderr).toContain("Usage: mantle");
     const missing = run("--check", "--migrations", "migrations");
     expect([missing.status, missing.stderr.includes(`\n${header}\n`)]).toEqual([1, true]);
     expect(missing.stderr).not.toContain("Generated output is stale");
     await writeFile(join(dir, "migrations/0002_body.sql"), "ALTER TABLE notes ADD COLUMN body TEXT;\n");
     expect(run("--check", "--migrations", "migrations").stderr).toContain(
-      `records no hash. If it brings the database to generated/schema.sql, add this line to the leading comment of migrations/0002_body.sql:\n${header}\n`,
+      `records no hash. If migrations/0002_body.sql is not applied yet and brings the database to generated/schema.sql, add this line to its leading comment; otherwise write a migration named to sort after it that does, with this line in its leading comment:\n${header}\n`,
     );
     // The header may follow another comment line, as `wrangler d1 migrations create` writes one; not after SQL.
     await writeFile(
@@ -159,16 +161,20 @@ test("generate --migrations fails --check until the newest migration records the
     expect(run("--check", "--migrations", "migrations").status).toBe(1);
     await writeFile(
       join(dir, "migrations/0002_body.sql"),
-      `-- Migration number: 0002\n${header}\nALTER TABLE notes ADD COLUMN body TEXT;\n`,
+      `-- Migration number: 0002\n\n  --  schema.sql sha256: ${(await sha()).toUpperCase()}  \nALTER TABLE notes ADD COLUMN body TEXT;\n`,
     );
+    expect(run("--check", "--migrations", "migrations").status).toBe(0); // a blank line and loose spacing are fine
+    await writeFile(join(dir, "migrations/0002_body.sql"), `\n${header}\nALTER TABLE notes ADD COLUMN body TEXT;\n`);
     const passed = run("--check", "--migrations", "migrations");
     expect([passed.status, passed.stderr]).toEqual([0, ""]);
     expect(run("--migrations", "migrations").stderr).toBe("");
-    // An increment that would widen the number suggests no name: 10_ sorts before 9_.
+    // Names compare numbers as numbers: 9_ sorts after 0002_, and 10_ after 9_.
     await writeFile(join(dir, "migrations/9_x.sql"), "-- schema.sql sha256: " + "0".repeat(64) + "\n");
-    const widened = run("--check", "--migrations", "migrations");
-    expect(widened.stderr).toContain("named to sort after migrations/9_x.sql, that brings");
-    expect(widened.stderr).not.toContain("10_");
+    expect(run("--check", "--migrations", "migrations").stderr).toContain(
+      "named to sort after migrations/9_x.sql (e.g. migrations/10_<name>.sql)",
+    );
+    await writeFile(join(dir, "migrations/10_x.sql"), `${header}\n`);
+    expect(run("--check", "--migrations", "migrations").status).toBe(0);
     // Without the option nothing changes: --check judges staleness only.
     await notes({ label: { type: "string" } });
     expect(run().stderr).toContain(hint);
