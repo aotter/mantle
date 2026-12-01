@@ -23,10 +23,10 @@ the fixed `site.yaml` file contract is superseded by ADR-0019.
 > since 0.2.0, so no generated application changes. Statements below that list
 > `lifecycle` as a source kind are decision history.
 
-> **2026-12-01 amendment ([ADR-0046](0046-roles-and-user-fields.md), "declared user fields"):** a fifth manifest
-> kind, `UserField`, declares one caller field (type, arity, optional enum, description) that no `scope` or `restrict`
-> names. It declares no relation and generates no query, so the four atoms stay the request/event model; manifests
-> without it are unchanged.
+> **2026-12-01 amendment ([ADR-0046](0046-roles-and-user-fields.md), "declared user fields"):** the manifest kind
+> `UserField` declares one caller field (type, arity, optional enum, description). It is a declaration alongside the
+> four atoms, not a fifth atom: it declares no relation and generates no query. It may name a field no `scope` or
+> `restrict` uses, or one they also use when the two agree. Manifests without it are unchanged.
 
 > **2026-11-27 amendment (#2174, [ADR-0047](0047-get-view-triggers-and-fingerprints.md)):** a Trigger's `target` declares
 > exactly one of `procedure` or `view`. A `view` target binds an http `GET`

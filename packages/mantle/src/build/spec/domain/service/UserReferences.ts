@@ -3,10 +3,11 @@ import type { SqlNode as N } from "../model/SqlIr.js";
 import type { UserFieldSpec } from "../model/UserFields.js";
 import { SqlRefusal } from "./SqlRefusal.js";
 const functionName = (n: N | undefined) => n?.FuncCall?.funcname?.map((v: N) => v.String.sval).join(".");
+// A typed key per value in code-unit order, so 1 and "1", or two normalizations of one text, never compare equal.
+const enumKey = (values?: readonly (string | number)[]) =>
+  values ? JSON.stringify(values.map(v => JSON.stringify(v)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) : null;
 export function registerUserField(fields: Record<string, UserFieldSpec>, field: string, spec: UserFieldSpec): void {
   const old = fields[field];
-  const enumKey = (values?: readonly (string | number)[]) =>
-    values ? JSON.stringify([...values].sort((a, b) => String(a).localeCompare(String(b)))) : null;
   // Two scopes binding one field must agree on its type, and on its enum when both declare one.
   if (old && (old.type !== spec.type || (old.enum && spec.enum && enumKey(old.enum) !== enumKey(spec.enum))))
     throw new SqlRefusal(
@@ -19,20 +20,26 @@ export function registerUserField(fields: Record<string, UserFieldSpec>, field: 
 }
 const shape = (s: UserFieldSpec) =>
   `${s.integer ? "integer" : s.type}${s.multiple ? " multiple" : ""}${s.enum ? ` enum ${JSON.stringify(s.enum)}` : ""}`;
-/** A `UserField` declaration, merged after inference: it must state the type and arity its uses infer, and equal their
- *  enum when both have one. An integer column narrows a declared `number`, as it narrows any field. */
+/** A `UserField` declaration, merged after inference: it states the type and arity its uses infer, and equals their enum
+ *  when both have one. The inferred definition is kept, so a matching declaration changes no pin; it may add an enum, and
+ *  an integer column narrows a declared `number`. */
 export function declareUserField(fields: Record<string, UserFieldSpec>, field: string, spec: UserFieldSpec): void {
   const old = fields[field];
-  try {
-    if (old && old.multiple !== spec.multiple) throw new SqlRefusal("USER_FIELD_CONFLICT", "");
-    registerUserField(fields, field, spec);
-  } catch (error) {
-    if (!(error instanceof SqlRefusal)) throw error;
-    throw new SqlRefusal(
-      "USER_FIELD_CONFLICT",
-      `UserField '${field}' declares ${shape(spec)}, but a scope or restrict uses it as ${shape(old!)}.`,
-    );
-  }
+  const conflict = (message: string): never => {
+    throw new SqlRefusal("USER_FIELD_CONFLICT", message);
+  };
+  if (
+    old &&
+    (old.type !== spec.type ||
+      old.multiple !== spec.multiple ||
+      (spec.integer && !old.integer) ||
+      (old.enum && spec.enum && enumKey(old.enum) !== enumKey(spec.enum)))
+  )
+    conflict(`UserField '${field}' declares ${shape(spec)}, but a scope or restrict uses it as ${shape(old)}.`);
+  const merged = old ? (old.enum || !spec.enum ? old : { ...old, enum: spec.enum }) : spec;
+  if (merged.integer && merged.enum?.some(v => !Number.isInteger(v)))
+    conflict(`UserField '${field}' lists a non-integer value, but an integer column narrows it to integers.`);
+  fields[field] = Object.freeze(merged);
 }
 export const USER_REF_SCOPE_ONLY =
   "auth.user() belongs in a Schema scope or this target's restrict: { <schema>: \"<column> IN auth.user('<field>')\" }, never in SQL.";

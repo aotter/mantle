@@ -99,7 +99,7 @@ Values come from the verified Better Auth user record. Declare stored fields wit
 
 SQL cannot reference caller values: `auth.user()` fails with `USER_REF_SCOPE_ONLY`, and `auth.hasRole()` / `auth.role()` with `AUTH_ROLE_REMOVED`. Put the term in a `scope` or `restrict` instead; memberships and roles reach them as user fields, never as reads of an auth plugin's tables ([organization members](#organization-members-and-invitations)). Names are literals; Better Auth core fields and names beginning `mantle` are reserved.
 
-Values come from the original frozen Caller, which holds identity in a private WeakMap. Anonymous and copied/unbranded callers have no roles or user fields. Values are validated and frozen: finite numbers, integers when the field scopes an `integer` column; `true` or `false` for a field a bare restrict term reads; strings of 1–256 UTF-8 bytes without NUL or lone surrogates; arrays of at most 64 items with duplicates removed, only for multi-valued fields. `{ all: true }` is the typed "every value" state of one field; storing it requires a Better Auth additional field of type `json`. Unknown user fields are discarded. A missing or empty value is refused before SQL runs (`UNAUTHENTICATED` for anonymous callers, otherwise `AUTH_DENIED`); it never matches every row. Inside a restrict OR-clause it instead matches no row for that term, so the clause's other terms decide ([creator or organization owner](#creator-or-organization-owner)); a host caller's field that the host did not forward at all is still refused there (`HOST_CONTRACT`, 412), and only a forwarded empty array matches no row. Never mint verified users from request data. Resolve credentials before constructing an identity, and pass the original Caller to generated operations.
+Values come from the original frozen Caller, which holds identity in a private WeakMap. Anonymous and copied/unbranded callers have no roles or user fields. Values are validated and frozen: finite numbers, integers when the field scopes an `integer` column; `true` or `false` for a field a bare restrict term reads; strings of 1–256 UTF-8 bytes without NUL or lone surrogates; arrays of at most 64 items with duplicates removed, only for multi-valued fields. `{ all: true }` is the typed "every value" state of one field, refused for a `boolean` field; storing it requires a Better Auth additional field of type `json`. Unknown user fields are discarded. A missing or empty value is refused before SQL runs (`UNAUTHENTICATED` for anonymous callers, otherwise `AUTH_DENIED`); it never matches every row. Inside a restrict OR-clause it instead matches no row for that term, so the clause's other terms decide ([creator or organization owner](#creator-or-organization-owner)); a host caller's field that the host did not forward at all is still refused there (`HOST_CONTRACT`, 412), and only a forwarded empty array matches no row. Never mint verified users from request data. Resolve credentials before constructing an identity, and pass the original Caller to generated operations.
 
 ### Creator or organization owner
 
@@ -168,7 +168,8 @@ spec:
 
 - `allStores` is typed `boolean` in `access.userFields`; the application sets it, like `stores`, from its own records (for example `true` for an organization owner): a Better Auth `additionalFields` entry `{ type: "boolean", input: false }`, or a value `customSession` derives. A string `"true"` or an array is refused when the identity is built (`USER_FIELD_INVALID`, 400).
 - A caller with `allStores: true` sees every quotation, even with no `stores`; with `false`, or without the field, it sees its stores' quotations. Under [gateway mode](#gateway-mode) the host forwards both fields: `allStores: false` for callers without it, and `stores: []` for callers with no store. A field the host does not forward is `HOST_CONTRACT` (412).
-- `{ all: true }` for either field is refused with `AUTH_DENIED`.
+- `{ all: true }` for `stores` is refused with `AUTH_DENIED`; for `allStores` it is refused when the identity is built
+  (`USER_FIELD_INVALID`, 400, or `HOST_CONTRACT`, 412, for a host).
 - Put the same `restrict` on the update and delete Procedures. `store` can never be `SET` through them, and an `INSERT` Procedure follows the [rule above](#creator-or-organization-owner).
 - `auth.user('allStores')` alone is refused at generation: deciding whether a caller may use a target at all belongs in `authorize(target, caller)`.
 - The example is the SDK's every-store test application (an extension of the user-fields one), run on all four targets.
@@ -190,10 +191,23 @@ spec:
 ```
 
 ```ts
-// `fields` is on user and host callers; anonymous and system callers carry none.
-const duties = (caller: Caller) => ("fields" in caller ? caller.fields?.duties : undefined) as readonly string[] | undefined;
-const authorize: Authorize = (target, caller) => target.name !== "refunds" || !!duties(caller)?.includes("refund_request");
+const authorize: Authorize = (target, caller) => {
+  if (target.name !== "refunds") return true;
+  // `fields` is on user and host callers; anonymous and system callers carry none.
+  const duties = "fields" in caller ? caller.fields?.duties : undefined;
+  return Array.isArray(duties) && duties.includes("refund_request");
+};
 ```
+
+What `caller.fields.<name>` holds is the shared `UserValue` union, not a per-field type, so check its shape before
+using it:
+
+- a `multiple` field: an array of its values, or a single value when the source supplied one (a scalar is accepted for
+  a `multiple` field and kept as given), or `{ all: true }` when the source stores that (a Better Auth `json` field or a
+  host's `user`);
+- a single-valued `string`, `integer` or `number` field: one value, or `{ all: true }` as above;
+- a `boolean` field: `true` or `false` only; `{ all: true }` is refused when the identity is built;
+- a field the source does not supply: absent.
 
 - `type` is `string`, `integer`, `number` or `boolean`. `multiple` (default `false`) makes the value an array of at
   most 64 values. A `boolean` is never `multiple` and has no `enum`.
@@ -203,17 +217,21 @@ const authorize: Authorize = (target, caller) => target.name !== "refunds" || !!
   generated code.
 - The name follows the field name rules above: Better Auth core fields and names beginning `mantle` are refused.
 - Values come from the same places as any field (an `additionalFields` entry with `input: false`, `customSession`, or a
-  host's `user`) and are validated when the identity is built: integers for `integer`, `true` or `false` for
-  `boolean`, an array only when `multiple`, values inside the enum. A wrong value is `USER_FIELD_INVALID` (400), or
-  `HOST_CONTRACT` (412) for a host caller.
-- The field is part of `access.userFields`, so generated boundaries, the generated `userFields` constant and
-  `hostCaller(props, { tenant, fields })` carry it to `caller.fields`. Adding or changing a declaration changes every
-  `targetHash`, as a new inferred field does.
+  host's `user`) and are validated at run time when the identity is built: integers for `integer`, `true` or `false`
+  for `boolean`, an array only when `multiple`, values inside the enum. A wrong value is `USER_FIELD_INVALID` (400),
+  or `HOST_CONTRACT` (412) for a host caller.
+- The field is part of `access.userFields` and of the generated `userFields` constant. Generated boundaries pass it to
+  `hostCaller` for gateway callers; for the application's own sessions, pass the constant as
+  `resolveCaller(request, auth, { fields: userFields })`, as for any field. A field not in `fields` is discarded.
+- A declaration that adds a field, or changes the merged definition of one (adds an enum, for example), changes every
+  `targetHash`, as a new inferred field does; one that matches what a scope or restrict already infers changes none.
 - **Merging with uses.** A field may be declared and also named by a `scope` or `restrict`. The declaration must then
   state what its uses infer: the same type, and `multiple: true` for a field an `IN auth.user()` term reads (`false`
   for a bare boolean term); when both the declaration and a compared column have an `enum`, they are the same set.
-  Otherwise generation fails with `USER_FIELD_CONFLICT`, naming both. A declaration without an `enum` takes the
-  column's; an `integer` column narrows a declared `number` to integers, as it narrows any field.
+  Otherwise generation fails with `USER_FIELD_CONFLICT`, naming both. A declared `integer` needs integer columns; an
+  `integer` column narrows a declared `number` to integers, as it narrows any field, and its `enum` must then hold
+  integers. The inferred definition is kept, so a declaration without an `enum` takes the column's, and one with the
+  same enum in another order changes nothing.
 - `mantle describe` lists every field under `access`, declared or inferred, with `type` (`number` with `integer: true`
   for an integer), `multiple`, `enum` and, for a declaration, `description`, so a host can offer the values to choose
   from.

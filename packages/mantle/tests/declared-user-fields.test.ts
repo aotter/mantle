@@ -143,6 +143,99 @@ test("a declaration merges with the fields scopes and restrict terms infer, and 
   );
 });
 
+test("merge details: integer agreement, the inferred definition kept, enum sets compared by exact value, source location", async () => {
+  const amounts = doc("Schema", "amounts", {
+    title: "Amounts",
+    lifecycle: "operational",
+    scope: "amount IN auth.user('amount')",
+    indexes: [["amount", "id"]],
+    schema: { type: "object", required: ["amount"], properties: { amount: { type: "number" } } },
+  });
+  // a. A declared integer against a number column.
+  expect(await failure(amounts, doc("UserField", "amount", { type: "integer", multiple: true }))).toContain(
+    "USER_FIELD_CONFLICT UserField 'amount' declares integer multiple, but a scope or restrict uses it as number multiple.",
+  );
+  // b. An integer column narrows a declared number, whose enum must then hold integers.
+  const seats = orders("seats IN auth.user('seats')");
+  expect(
+    await failure(seats, list, doc("UserField", "seats", { type: "number", multiple: true, enum: [1, 2.5] })),
+  ).toContain("USER_FIELD_CONFLICT UserField 'seats' lists a non-integer value");
+  const seatsEnum = await compile(
+    seats,
+    list,
+    doc("UserField", "seats", { type: "number", multiple: true, enum: [1, 2] }),
+  );
+  expect(seatsEnum.ok && seatsEnum.plan.access!.userFields.seats).toEqual({
+    type: "number",
+    integer: true,
+    multiple: true,
+    enum: [1, 2],
+  });
+  // c. Values are compared exactly: two normalizations of one letter are two values, in any order.
+  const codes = (values: string[]) =>
+    doc("Schema", "codes", {
+      title: "Codes",
+      lifecycle: "operational",
+      scope: "code IN auth.user('code')",
+      indexes: [["code", "id"]],
+      schema: { type: "object", required: ["code"], properties: { code: { type: "string", enum: values } } },
+    });
+  const nfc = "\u00e9",
+    nfd = "e\u0301";
+  expect(
+    (await compile(codes([nfc, nfd]), doc("UserField", "code", { type: "string", multiple: true, enum: [nfd, nfc] })))
+      .ok,
+  ).toBe(true);
+  expect(
+    await failure(codes([nfc, "x"]), doc("UserField", "code", { type: "string", multiple: true, enum: [nfd, "x"] })),
+  ).toContain("USER_FIELD_CONFLICT");
+  // d. A matching declaration keeps the inferred definition (its enum order too), so no pin changes.
+  const scoped = orders("region IN auth.user('region')");
+  const without = await compile(scoped, list),
+    declared = await compile(
+      scoped,
+      list,
+      doc("UserField", "region", { type: "string", multiple: true, enum: ["JP", "TW"], description: "Regions" }),
+    );
+  if (!without.ok || !declared.ok) throw Error("expected both to compile");
+  expect(declared.plan.access!.userFields).toEqual(without.plan.access!.userFields);
+  expect((await describeApp(declared.plan)).targets.map(t => t._meta.targetHash)).toEqual(
+    (await describeApp(without.plan)).targets.map(t => t._meta.targetHash),
+  );
+  // The conflict points at the UserField document.
+  const r = await compile(scoped, list, doc("UserField", "region", { type: "string" }));
+  expect(!r.ok && r.diagnostics[0]!.source).toMatchObject({ sourceId: "app.yaml", documentIndex: 2, path: "/spec" });
+});
+
+test("an inferred field named like an Object member gets no description in describe", async () => {
+  for (const field of ["toString", "constructor"]) {
+    const r = await compile(orders(`region IN auth.user('${field}')`), list);
+    if (!r.ok) throw Error(JSON.stringify(r.diagnostics));
+    expect((await describeApp(r.plan)).access[field]).toEqual({
+      type: "string",
+      multiple: true,
+      enum: ["TW", "JP"],
+    });
+  }
+});
+
+test("a boolean field refuses { all: true } for an application caller and a host caller", () => {
+  const fields = { vip: { type: "boolean" as const, multiple: false } };
+  expect(() => userCaller({ id: "u", vip: { all: true } }, { fields })).toThrow(
+    expect.objectContaining({ code: "USER_FIELD_INVALID", message: "User field 'vip' must be true or false." }),
+  );
+  expect(() =>
+    hostCaller(mantleProps({ layer: "member", user: { id: "h", vip: { all: true } } as never }), {
+      tenant: "example",
+      fields,
+    }),
+  ).toThrow(expect.objectContaining({ code: "HOST_CONTRACT", status: 412 }));
+  // A set still takes it.
+  expect(
+    userCaller({ id: "u", duties: { all: true } }, { fields: { duties: { type: "string", multiple: true } } }).fields,
+  ).toEqual({ duties: { all: true } });
+});
+
 test("the declaration grammar refuses reserved names, a multiple or enumerated boolean, and enum values of another type", async () => {
   for (const [spec, name, message] of [
     [{ type: "string" }, "email", "invalid or reserved user field 'email'"],

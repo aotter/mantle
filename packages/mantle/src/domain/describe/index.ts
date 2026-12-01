@@ -1,6 +1,7 @@
 import type { RuntimePlan } from "../../build/compiler.js";
 import type { PlanRestrict } from "../../build/spec/domain/model/RuntimePlan.js";
 import type { UserFieldSpec } from "../../build/spec/domain/model/UserFields.js";
+import type { LocalizedText } from "../../build/spec/domain/model/ManifestGrammar.js";
 import { canonical, hashDefinition } from "./target-hash.js";
 import { targetDefinitions, type TargetDefinition } from "./targets.js";
 import { localizedSchema } from "../../kernel/localized-schema.js";
@@ -50,12 +51,7 @@ function requirements(d: TargetDefinition, surface: string): Requirements {
 export interface AppDescription {
   schemaVersion: 1;
   /** Every user field, declared or inferred; a `UserField` declaration adds its `description`. */
-  access: Readonly<
-    Record<
-      string,
-      UserFieldSpec & { description?: import("../../build/spec/domain/model/ManifestGrammar.js").LocalizedText }
-    >
-  >;
+  access: Readonly<Record<string, UserFieldSpec & { description?: LocalizedText }>>;
   targets: DescribeTarget[];
 }
 
@@ -113,7 +109,7 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
   const access = Object.fromEntries(
     Object.entries(plan.access?.userFields ?? {}).map(([field, spec]) => [
       field,
-      described[field] ? { ...spec, description: described[field] } : spec,
+      Object.hasOwn(described, field) ? { ...spec, description: described[field] } : spec,
     ]),
   );
   return JSON.parse(canonical({ schemaVersion: 1, access, targets })) as AppDescription;

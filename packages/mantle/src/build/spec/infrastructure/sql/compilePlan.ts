@@ -1010,8 +1010,8 @@ export async function compileLinkedPlan(
     ]),
   );
   // Declarations merge last, so each is checked against every use (ADR-0046, 2026-12-01 amendment).
-  const descriptions: Record<string, LocalizedText> = {};
-  for (const { manifest: m } of linked.userFields) {
+  const descriptions: Record<string, LocalizedText> = Object.create(null);
+  for (const { manifest: m, source } of linked.userFields) {
     const { type, multiple = false, enum: values, description } = m.spec;
     try {
       declareUserField(userFields, m.metadata.name, {
@@ -1026,7 +1026,7 @@ export async function compileLinkedPlan(
         validateDiagnostic({
           code: error.code,
           severity: "error",
-          path: `userFields/${m.metadata.name}`,
+          ...atSource(source, "/spec"),
           message: error.message,
         }),
       );

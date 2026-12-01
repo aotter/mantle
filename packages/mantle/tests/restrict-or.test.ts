@@ -648,7 +648,9 @@ test("boolean term: binds 1 only for true; app callers missing it bind 0; hosts 
     expect([bind(recipe, app(true)), bind(recipe, app(false)), bind(recipe, app())]).toEqual([1, 0, 0]);
     expect([bind(recipe, host({ allOrgs: true })), bind(recipe, host({ allOrgs: false }))]).toEqual([1, 0]);
     expect(failure(() => bind(recipe, host({})))).toEqual(["HOST_CONTRACT", 412, { field: "allOrgs" }]);
-    expect(() => bind(recipe, app({ all: true }))).toThrow("does not lift a restrict");
+    // { all: true } is a set's state: a boolean field refuses it when the identity is built.
+    expect(failure(() => app({ all: true }))).toEqual(["USER_FIELD_INVALID", 400, undefined]);
+    expect(failure(() => host({ allOrgs: { all: true } }))?.[0]).toBe("HOST_CONTRACT");
     expect(failure(() => bind(recipe, { kind: "anonymous" }))?.[0]).toBe("UNAUTHENTICATED");
   }
   // Only true or false: a string or an array is refused when the identity is built (a host's is HOST_CONTRACT).
@@ -692,7 +694,9 @@ test("boolean term: generated View for host callers (stores / allStores)", async
     expect(await titles(host({ stores: ["s1"] }))).toEqual(["HOST_CONTRACT", 412, { field: "allStores" }]);
     expect(await titles(host({ allStores: true }))).toEqual(["HOST_CONTRACT", 412, { field: "stores" }]);
     expect((await titles(host({ stores: { all: true }, allStores: true })))[0]).toBe("AUTH_DENIED");
-    expect((await titles(host({ stores: ["s1"], allStores: { all: true } })))[0]).toBe("AUTH_DENIED");
+    expect(() => host({ stores: ["s1"], allStores: { all: true } })).toThrow(
+      expect.objectContaining({ code: "HOST_CONTRACT" }),
+    );
   } finally {
     db.close();
   }
