@@ -1,0 +1,123 @@
+# One ticket model. Admin edits it, and the same Procedures are MCP tools.
+# /mcp and /mcp/admin are separate Trigger surfaces. This Worker is not an MCP proxy.
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: tickets }
+spec:
+  title: Tickets
+  lifecycle: operational
+  checks: ["ticketStatus IN ('open', 'done')"]
+  indexes: [[ticketStatus, createdAt, id]]
+  searchableFields: [title, area]
+  uiSchema: { list: { primaryField: title, columns: [area, ticketStatus] } }
+  schema:
+    type: object
+    required: [title, area, ticketStatus]
+    properties:
+      title: { type: string, minLength: 1, maxLength: 200, title: Title }
+      body: { type: string, maxLength: 4000, title: Details }
+      area: { type: string, minLength: 1, maxLength: 80, title: Area }
+      ticketStatus: { type: string, default: open, title: Status }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: open-tickets }
+spec:
+  title: Open tickets
+  surface: public
+  description: Open tickets, oldest first.
+  requires: { auth: { all: [ctx.user] } }
+  sql: |
+    SELECT id, title, area, ticketStatus AS "ticketStatus", created_at AS "createdAt"
+    FROM tickets WHERE ticketStatus = 'open' ORDER BY created_at, id
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: ticket }
+spec:
+  title: Ticket
+  surface: public
+  description: One ticket by id.
+  requires: { auth: { all: [ctx.user] } }
+  input:
+    type: object
+    additionalProperties: false
+    required: [id]
+    properties:
+      id: { type: string }
+  sql: |
+    SELECT id, title, body, area, ticketStatus AS "ticketStatus", version
+    FROM tickets WHERE id = input.id
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: file-ticket }
+spec:
+  title: File a ticket
+  description: Open an internal ticket. The same Procedure is a tool on /mcp and on /mcp/admin, and the create action on the Tickets collection.
+  requires: { auth: { all: [ctx.user] } }
+  uiSchema: { collectionAction: tickets }
+  input:
+    type: object
+    additionalProperties: false
+    required: [title, area]
+    properties:
+      title: { type: string, minLength: 1, maxLength: 200 }
+      body: { type: string, maxLength: 4000 }
+      area: { type: string, minLength: 1, maxLength: 80 }
+  output: { type: object }
+  handler:
+    sql: |
+      INSERT INTO tickets (title, body, area, ticketStatus)
+      VALUES (input.title, input.body, input.area, 'open')
+      RETURNING id, title, ticketStatus AS "ticketStatus"
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: complete-ticket }
+spec:
+  title: Complete a ticket
+  description: Mark an open ticket done. A ticket that is not open is CONFLICT.
+  requires: { auth: { all: [ctx.admin] } }
+  target: { schema: tickets, id: id, version: expectedVersion }
+  input:
+    type: object
+    additionalProperties: false
+    required: [id, expectedVersion]
+    properties:
+      id: { type: string }
+      expectedVersion: { type: integer }
+  output: { type: object }
+  handler:
+    sql: |
+      UPDATE tickets SET ticketStatus = 'done'
+      WHERE id = input.id AND version = input.expectedVersion AND ticketStatus = 'open'
+      RETURNING id, ticketStatus AS "ticketStatus"
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: file-ticket-http }
+spec:
+  source: { kind: http, method: POST, path: /api/tickets }
+  target: { procedure: file-ticket }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: file-ticket-mcp }
+spec:
+  source: { kind: mcp, surface: public }
+  target: { procedure: file-ticket }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: file-ticket-admin-mcp }
+spec:
+  source: { kind: mcp, surface: admin }
+  target: { procedure: file-ticket }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: complete-ticket-mcp }
+spec:
+  source: { kind: mcp, surface: admin }
+  target: { procedure: complete-ticket }
