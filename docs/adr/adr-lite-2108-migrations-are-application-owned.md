@@ -93,8 +93,8 @@ The 2026-11-27 warning only prints. A coding agent that misses the stderr line s
 migration, and nothing fails: some gaps surface only on the first request that touches the change, others (a missing
 index, unique constraint, `NOT NULL` or check) never error at all (#2199).
 
-`mantle generate` takes an opt-in `--migrations <dir>`. The leading `--` comment of the newest `<dir>/*.sql`, by file
-name, must hold the line `-- schema.sql sha256: <hex>`, the SHA-256 of the `schema.sql` that the migration brings the
+`mantle generate` takes an opt-in `--migrations <dir>`. The leading `--` comment of the newest `<dir>/*.sql`, by name
+with numbers compared as numbers, must hold the line `-- schema.sql sha256: <hex>`, the SHA-256 of the `schema.sql` that the migration brings the
 database to. With `--check`, a missing or different hash fails, and the message names the newest file, the current hash
 and the line to add; writing prints the same message as a warning instead of the 2026-11-27 one. Without
 `--migrations`, generated output and exit status are unchanged; only the usage text lists the new option.

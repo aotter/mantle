@@ -54,7 +54,7 @@ tested on each one they apply to. Other handles may adapt to the same
 | `--entry <path>` | Worker source entry; default `src/worker.ts`. The scripts `init` writes pass `src/index.ts`. |
 | `--outdir <path>` | Bundle output; default `dist`. The Worker goes to `<outdir>/worker`. Keep separate from source/generated files. |
 | `--assets <path>` | With `--admin`: the static assets directory `mantle bundle` builds Admin into (`<assets>/admin`); default `<outdir>/client`. Written to Wrangler's `assets.directory`, and to the build command when not the default. New assets blocks default to `ASSETS`, Worker-first routing and no HTML rewriting; existing blocks keep their binding/routing. |
-| `--migrations <dir>` | Opt-in: the leading comment of the newest `<dir>/*.sql` by file name must hold `-- schema.sql sha256: <hex>` of the generated `schema.sql`; `--check` fails, and writing warns, until it does. A hash check only, not migration tooling: [fail CI on a forgotten migration](../guides/migrations.md#fail-ci-on-a-forgotten-migration). |
+| `--migrations <dir>` | Opt-in: the leading comment of the newest `<dir>/*.sql` (by name, numbers compared as numbers) must hold `-- schema.sql sha256: <hex>` of the generated `schema.sql`; `--check` fails, and writing warns, until it does. A hash check only, not migration tooling: [fail CI on a forgotten migration](../guides/migrations.md#fail-ci-on-a-forgotten-migration). |
 
 ## Outputs
 
