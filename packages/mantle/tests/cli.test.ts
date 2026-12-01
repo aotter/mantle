@@ -115,12 +115,19 @@ test("generate --migrations fails --check until the newest migration records the
     const hint = "warning: generated/schema.sql changed.";
     await notes({ label: { type: "string" } });
     expect(run().status).toBe(0);
-    await mkdir(join(dir, "migrations"));
+    expect(run("--check", "--migrations", "migrations").stderr).toContain("migrations does not exist");
+    await writeFile(join(dir, "file"), "");
+    expect(run("--check", "--migrations", "file").stderr).toContain("file is not a directory");
+    await mkdir(join(dir, "migrations/x.sql"), { recursive: true }); // a directory, not a migration
     const empty = run("--check", "--migrations", "migrations");
     expect(empty.status).toBe(1);
     expect(empty.stderr).toContain("migrations holds no .sql migration");
     expect(empty.stderr).toContain("migrations/0001_<name>.sql");
-    await writeFile(join(dir, "migrations/0001_baseline.sql"), `-- schema.sql sha256: ${await sha()}\r\n`);
+    // A BOM, upper-case hex and CRLF are accepted.
+    await writeFile(
+      join(dir, "migrations/0001_baseline.sql"),
+      `\uFEFF-- schema.sql sha256: ${(await sha()).toUpperCase()}\r\n`,
+    );
     expect(run("--check", "--migrations", "migrations").status).toBe(0);
     await notes({ label: { type: "string" }, body: { type: "string" } });
     // --check hashes the schema.sql it would write, so a stale file on disk does not hide the gap.
@@ -132,18 +139,36 @@ test("generate --migrations fails --check until the newest migration records the
     expect(written.status).toBe(0);
     const header = `-- schema.sql sha256: ${await sha()}`;
     expect(written.stderr).toContain(`warning: generated/schema.sql has sha256 ${await sha()}`);
-    expect(written.stderr).toContain(`migrations/0002_<name>.sql`);
+    expect(written.stderr).toContain(
+      "named to sort after migrations/0001_baseline.sql (e.g. migrations/0002_<name>.sql)",
+    );
     expect(written.stderr).toContain(`\n${header}\n`);
     expect(written.stderr).not.toContain(hint); // one warning, not both
     const missing = run("--check", "--migrations", "migrations");
     expect([missing.status, missing.stderr.includes(`\n${header}\n`)]).toEqual([1, true]);
     expect(missing.stderr).not.toContain("Generated output is stale");
     await writeFile(join(dir, "migrations/0002_body.sql"), "ALTER TABLE notes ADD COLUMN body TEXT;\n");
-    expect(run("--check", "--migrations", "migrations").stderr).toContain("has no `-- schema.sql sha256:` first line");
-    await writeFile(join(dir, "migrations/0002_body.sql"), `${header}\nALTER TABLE notes ADD COLUMN body TEXT;\n`);
+    expect(run("--check", "--migrations", "migrations").stderr).toContain(
+      `records no hash. If it brings the database to generated/schema.sql, add this line to the leading comment of migrations/0002_body.sql:\n${header}\n`,
+    );
+    // The header may follow another comment line, as `wrangler d1 migrations create` writes one; not after SQL.
+    await writeFile(
+      join(dir, "migrations/0002_body.sql"),
+      `-- Migration number: 0002\nALTER TABLE notes ADD COLUMN body TEXT;\n${header}\n`,
+    );
+    expect(run("--check", "--migrations", "migrations").status).toBe(1);
+    await writeFile(
+      join(dir, "migrations/0002_body.sql"),
+      `-- Migration number: 0002\n${header}\nALTER TABLE notes ADD COLUMN body TEXT;\n`,
+    );
     const passed = run("--check", "--migrations", "migrations");
     expect([passed.status, passed.stderr]).toEqual([0, ""]);
     expect(run("--migrations", "migrations").stderr).toBe("");
+    // An increment that would widen the number suggests no name: 10_ sorts before 9_.
+    await writeFile(join(dir, "migrations/9_x.sql"), "-- schema.sql sha256: " + "0".repeat(64) + "\n");
+    const widened = run("--check", "--migrations", "migrations");
+    expect(widened.stderr).toContain("named to sort after migrations/9_x.sql, that brings");
+    expect(widened.stderr).not.toContain("10_");
     // Without the option nothing changes: --check judges staleness only.
     await notes({ label: { type: "string" } });
     expect(run().stderr).toContain(hint);

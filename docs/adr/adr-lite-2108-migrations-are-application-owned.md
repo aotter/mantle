@@ -93,14 +93,15 @@ The 2026-11-27 warning only prints. A coding agent that misses the stderr line s
 migration, and nothing fails: some gaps surface only on the first request that touches the change, others (a missing
 index, unique constraint, `NOT NULL` or check) never error at all (#2199).
 
-`mantle generate` takes an opt-in `--migrations <dir>`. The newest `<dir>/*.sql`, by file name, must start with the line
-`-- schema.sql sha256: <hex>`, the SHA-256 of the `schema.sql` that the migration brings the database to. With
-`--check`, a missing or different hash fails, and the message names the newest file, the current hash and the line the
-next migration starts with; writing prints the same message as a warning instead of the 2026-11-27 one. A change with no
-DDL effect gets a migration that holds only that line. Without the option nothing changes.
+`mantle generate` takes an opt-in `--migrations <dir>`. The leading `--` comment of the newest `<dir>/*.sql`, by file
+name, must hold the line `-- schema.sql sha256: <hex>`, the SHA-256 of the `schema.sql` that the migration brings the
+database to. With `--check`, a missing or different hash fails, and the message names the newest file, the current hash
+and the line to add; writing prints the same message as a warning instead of the 2026-11-27 one. Without
+`--migrations`, generated output and exit status are unchanged; only the usage text lists the new option.
 
-It is a guard against a forgotten migration, not tooling in Decision 1's sense: it compares one hash string. It parses no
-SQL, has no dialect rules, reads no git and connects to no database, and it does not generate, order, apply or record a
-migration or keep a ledger. Migrations stay hand-written and application-owned; the check cannot tell a wrong migration
-from a right one, and editing an older migration's header bypasses it. It is not a reopening under Decision 5, whose bar
-stands for any tool. Decisions 1 to 5 are otherwise unchanged.
+It catches an omission, a schema change with no migration at all, not a class of wrong migration. So it is not
+migration tooling in Decision 1's sense, and it does not need Decision 5's evidence, which is about migrations authors
+get wrong. It compares one hash string: it parses no SQL, has no dialect rules, reads no git and connects to no
+database, and it does not generate, order, apply or record a migration or keep a ledger. Migrations stay hand-written
+and application-owned; the check cannot tell a wrong migration from a right one, and editing the newest migration's
+hash line bypasses it. Decisions 1 to 5 are otherwise unchanged.

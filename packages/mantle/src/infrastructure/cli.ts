@@ -48,29 +48,50 @@ async function load(path: string) {
 const shown = (path: string) => relative(process.cwd(), resolve(path)).replaceAll("\\", "/") || ".";
 
 /**
- * `--migrations <dir>` (#2199): the newest `<dir>/*.sql` by file name must start with `-- schema.sql sha256: <hex>`
- * of the generated `schema.sql`. A simplification that guards against forgetting a migration, not a wrong one: it reads
- * no SQL, git or database, and editing an older migration's header bypasses it (ADR-lite #2108, amendment 2026-12-01).
+ * `--migrations <dir>` (#2199): the leading `--` comment of the newest `<dir>/*.sql` by file name must hold
+ * `-- schema.sql sha256: <hex>` of the generated `schema.sql`. A simplification that guards against forgetting a
+ * migration, not a wrong one: it reads no SQL, git or database, and editing the newest migration's header bypasses it
+ * (ADR-lite #2108, amendment 2026-12-01).
  */
 async function missingMigration(dir: string, schema: string, source: string): Promise<string | undefined> {
   const current = createHash("sha256").update(source).digest("hex");
-  const names = await readdir(dir).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
-  const newest = names
-    .filter(name => name.endsWith(".sql"))
+  const line = `-- schema.sql sha256: ${current}`;
+  const head = `${shown(schema)} has sha256 ${current}, but`;
+  const help = "`mantle help migrations` says what each change needs.";
+  let entries: import("node:fs").Dirent[] = [];
+  let exists = true;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOTDIR")
+      return `${head} ${shown(dir)} is not a directory. Pass --migrations the migrations directory.`;
+    if (code !== "ENOENT") throw error;
+    exists = false;
+  }
+  const newest = entries
+    .filter(entry => entry.isFile() && entry.name.endsWith(".sql"))
+    .map(entry => entry.name)
     .sort()
     .at(-1);
-  const first = newest ? (await readFile(join(dir, newest), "utf8")).split("\n", 1)[0]!.trimEnd() : "";
-  const recorded = /^-- schema\.sql sha256: ([0-9a-f]{64})$/.exec(first)?.[1];
-  if (recorded === current) return undefined;
-  const digits = newest ? newest.match(/^\d+/)?.[0] : "0000";
-  const next = digits ? `${String(BigInt(digits) + 1n).padStart(digits.length, "0")}_<name>.sql` : "<name>.sql";
-  const found = newest
-    ? `the newest migration, ${shown(join(dir, newest))}, ${recorded ? `records ${recorded}` : "has no `-- schema.sql sha256:` first line"}`
-    : `${shown(dir)} holds no .sql migration`;
-  return `${shown(schema)} has sha256 ${current}, but ${found}. Write the next migration, ${shown(join(dir, next))}, that brings the database to the new ${shown(schema)}, and start it with this line:\n-- schema.sql sha256: ${current}\nA change with no DDL effect gets a migration holding only that line. \`mantle help migrations\` says what each change needs.`;
+  if (!newest)
+    return `${head} ${shown(dir)} ${exists ? "holds no .sql migration" : "does not exist"}. Write the first migration, ${shown(join(dir, "0001_<name>.sql"))}, that brings the database to ${shown(schema)}, and put this line in its leading comment:\n${line}\n${help}`;
+  const text = (await readFile(join(dir, newest), "utf8")).replace(/^﻿/, "");
+  const comment: string[] = [];
+  for (const row of text.split("\n").map(row => row.trimEnd())) {
+    if (!row.startsWith("--")) break;
+    comment.push(row);
+  }
+  const recorded = comment.map(row => /^-- schema\.sql sha256: ([0-9a-f]{64})$/i.exec(row)?.[1]?.toLowerCase());
+  if (recorded.includes(current)) return undefined;
+  const file = shown(join(dir, newest));
+  const found = recorded.find(Boolean);
+  if (!found)
+    return `${head} the newest migration, ${file}, records no hash. If it brings the database to ${shown(schema)}, add this line to the leading comment of ${file}:\n${line}\n${help}`;
+  const digits = newest.match(/^\d+/)?.[0];
+  const next = digits ? String(BigInt(digits) + 1n).padStart(digits.length, "0") : "";
+  const example = digits && next.length === digits.length ? ` (e.g. ${shown(join(dir, `${next}_<name>.sql`))})` : "";
+  return `${head} the newest migration, ${file}, records ${found}. Write the next migration, named to sort after ${file}${example}, that brings the database to the new ${shown(schema)}, and put this line in its leading comment:\n${line}\n${help}`;
 }
 const targets: readonly Target[] = ["bun-sqlite", "bun-postgres", "cloudflare-d1", "cloudflare-postgres"];
 const usage =
