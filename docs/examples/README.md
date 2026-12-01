@@ -13,6 +13,7 @@ take the pattern into your own manifests and `src/`. Do not copy an example dire
 | [Frontend MCP App](./frontend-mcp-app/README.md) | An application-owned interactive MCP App with its own frontend entry and authorized tools. |
 | [Purchasing](./purchasing/README.md) | An internal workflow: guarded status transitions, admin-only approval (Admin and admin MCP), optimistic concurrency, several writes in one transaction, an external API with a signed callback, email and cron; the employees' area is a React single-page app under `/app`. |
 | [Generated website](./generated-web/README.md) | The smallest public site: list and detail pages, REST, `llms.txt`, sitemap, Markdown alternates. |
+| [MCP back office](./mcp-backoffice/README.md) | One ticket model shared by Admin and two MCP surfaces (`/mcp`, `/mcp/admin`). A one-click Worker (`mantle-mcp-backoffice`). |
 
 ## Built-in and custom Admin
 
