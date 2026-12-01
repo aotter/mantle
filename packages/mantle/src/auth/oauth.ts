@@ -5,6 +5,8 @@ import type { oauthProvider } from "@better-auth/oauth-provider";
 import { isBanned, type AuthInstance } from "./caller.js";
 import { nativeAuthRead } from "./adapter.js";
 import { ContractError } from "../kernel/contracts.js";
+import { escapeLike } from "../kernel/dialect/common.js";
+import { likeTooLong } from "../kernel/where.js";
 
 const pair = (field: string, value: string) => ({ field, value });
 const array = (value: unknown): string[] | null => {
@@ -432,9 +434,10 @@ async function endGrants(context: AuthContext, userId: string, clientId?: string
     const x = authCode(v);
     return x?.userId === userId && (!clientId || x.query.client_id === clientId);
   };
-  const codes = [userId, clientId]
-    .filter(x => x !== undefined)
-    .map(x => ({ field: "value", operator: "contains" as const, value: JSON.stringify(x) }));
+  // Narrow by user, or by code type when the user id exceeds the adapter's search length limit; `code` matches exactly.
+  const user = JSON.stringify(userId),
+    term = likeTooLong(`%${escapeLike(user)}%`) ? '"type":"authorization_code"' : user;
+  const codes = [{ field: "value", operator: "contains" as const, value: term }];
   for (let offset = 0; ; ) {
     const page = await db.findMany<{ id: string; value: string }>({
       model: "verification",

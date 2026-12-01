@@ -726,6 +726,59 @@ describe("OAuth grant revocation and consent routes", () => {
       code: "UNAUTHENTICATED",
     });
   });
+  test("revoking a consent for long client and user ids ends only that client's unredeemed codes", async () => {
+    const app = await makeApp();
+    const { userId } = await app.signIn();
+    const { adapter } = await app.auth.$context;
+    const now = new Date(),
+      expiresAt = new Date(Date.now() + 60_000);
+    const longUser = `user_${"x".repeat(55)}`;
+    await adapter.create({
+      model: "user",
+      data: {
+        id: longUser,
+        name: "Long",
+        email: "long@example.test",
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+      forceAllowId: true,
+    });
+    const long = "https://client.example.com/oauth/client-metadata.json";
+    for (const clientId of [long, "other-client"])
+      await adapter.create({
+        model: "oauthClient",
+        data: { clientId, name: clientId, redirectUris: [REDIRECT], createdAt: now, updatedAt: now },
+      });
+    // More than one page of codes (100 rows) for the long user id.
+    const codes = [userId, longUser].flatMap(user =>
+      [long, ...Array<string>(user === longUser ? 101 : 1).fill("other-client")].map((clientId, i) => ({
+        identifier: `code-${user === longUser ? "long" : "short"}-${clientId === long ? "long" : i}`,
+        value: JSON.stringify({ type: "authorization_code", userId: user, query: { client_id: clientId } }),
+      })),
+    );
+    for (const data of codes)
+      await adapter.create({ model: "verification", data: { ...data, expiresAt, createdAt: now, updatedAt: now } });
+    for (const user of [longUser, userId]) {
+      const consent = await adapter.create<{ id: string }>({
+        model: "oauthConsent",
+        data: { clientId: long, userId: user, scopes: ["mcp"], resources: [AUDIENCE], createdAt: now, updatedAt: now },
+      });
+      expect(await oauthConsents(app.auth as never).revokeOAuthConsent(user, consent.id)).toBe(true);
+    }
+    expect(
+      (await adapter.findMany<{ identifier: string }>({ model: "verification", limit: 1000 }))
+        .map(v => v.identifier)
+        .filter(x => x.startsWith("code-"))
+        .sort(),
+    ).toEqual(
+      codes
+        .map(c => c.identifier)
+        .filter(x => !x.endsWith("-long"))
+        .sort(),
+    );
+  });
   test("expired/deleted session and withdrawn scope fail on next bearer call", async () => {
     const app = await makeApp();
     const { cookie, userId } = await app.signIn();
