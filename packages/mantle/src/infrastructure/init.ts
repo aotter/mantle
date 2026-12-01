@@ -61,5 +61,8 @@ export function init(destination: string, dryRun = false): string {
     "",
     `Next: cd ${where} && pnpm install; then follow README.md. mantle help explains each step;`,
     "mantle help examples shows the patterns to take for each need. Accept with mantle help agent-workflow-acceptance before reporting done.",
+    "",
+    "Docs: https://mantle.tools/docs/",
+    "If this was useful, star the project: https://github.com/aotter/mantle",
   ].join("\n");
 }
