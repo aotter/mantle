@@ -130,6 +130,37 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
       expect(
         await adapter.findMany({ model: "verification", where: [{ field: "identifier", value: "pending" }] }),
       ).toEqual([]);
+      // A client id longer than the adapter's search length limit: revocation ends only that client's codes.
+      const long = "https://client.example.com/oauth/client-metadata.json";
+      await adapter.create({
+        model: "oauthClient",
+        data: {
+          clientId: long,
+          name: "Long",
+          redirectUris: ["https://client.test/cb"],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      for (const clientId of [long, "client"])
+        await adapter.create({
+          model: "verification",
+          data: {
+            identifier: `code-${clientId}`,
+            value: JSON.stringify({ type: "authorization_code", userId: user.id, query: { client_id: clientId } }),
+            expiresAt,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      const longConsent = await adapter.create<{ id: string }>({
+        model: "oauthConsent",
+        data: { userId: user.id, clientId: long, scopes: ["mcp"], resources: [], createdAt: now, updatedAt: now },
+      });
+      expect(await consents.revokeOAuthConsent(user.id, longConsent.id)).toBe(true);
+      expect(
+        (await adapter.findMany<{ identifier: string }>({ model: "verification" })).map(v => v.identifier),
+      ).toEqual(["code-client"]);
     } finally {
       await sql.close();
       await admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`);
