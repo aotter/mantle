@@ -13,6 +13,7 @@ type ParsedSchema = Extract<ParsedManifest, { kind: "Schema" }>;
 type ParsedView = Extract<ParsedManifest, { kind: "View" }>;
 type ParsedProcedure = Extract<ParsedManifest, { kind: "Procedure" }>;
 type ParsedTrigger = Extract<ParsedManifest, { kind: "Trigger" }>;
+type ParsedUserField = Extract<ParsedManifest, { kind: "UserField" }>;
 
 export interface ResolvedManifestReference<M extends ParsedManifest> {
   readonly manifest: M;
@@ -41,6 +42,7 @@ export interface LinkedManifestSet {
   readonly views: readonly LinkedView[];
   readonly procedures: readonly LinkedProcedure[];
   readonly triggers: readonly LinkedTrigger[];
+  readonly userFields: readonly ResolvedManifestReference<ParsedUserField>[];
   readonly [linkedManifestSetBrand]: true;
 }
 
@@ -104,6 +106,7 @@ export function linkManifestSet(parsed: ParsedManifestSet): LinkResult<LinkedMan
       views: Object.freeze(views),
       procedures: Object.freeze(procedures),
       triggers: Object.freeze(triggers),
+      userFields: Object.freeze(graph.userFields.map(manifest => resolve(manifest as ParsedUserField))),
     }) as LinkedManifestSet,
     diagnostics,
   };

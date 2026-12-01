@@ -9,6 +9,8 @@ The manifest grammar is closed: Schema, View, Procedure and Trigger.
 | Procedure | SQL statements or a ref handler contract | Typed operation with declared authorization |
 | Trigger | HTTP or MCP exposure of a Procedure | Selected route/tool binding |
 
+Beside the atoms, a `UserField` declares one caller field that no scope or restrict names, such as one only `authorize` reads ([declared user fields](../reference/authorization.md#declared-user-fields)); it declares no relation and generates no query.
+
 A Trigger source is HTTP or MCP; a lifecycle or schedule source fails validation. Application code owns scheduling and side effects. Unknown manifest keys fail validation; a new runtime capability does not open the grammar.
 
 SQL is authored in PostgreSQL syntax and rendered for exactly postgres or sqlite. Generation applies row policy; the app supplies its own native handle and verified Caller. See [manifest reference](../reference/manifest.md) and [supported declarations](../reference/features.md).

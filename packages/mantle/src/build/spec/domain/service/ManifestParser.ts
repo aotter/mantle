@@ -8,6 +8,7 @@ import {
   type ProcedureManifest,
   type SchemaManifest,
   type TriggerManifest,
+  type UserFieldManifest,
   type ViewManifest,
 } from "../model/ManifestGrammar.js";
 import { KNOWN_KINDS, ManifestParseError, rejectUnknownKeys } from "./ManifestFieldChecks.js";
@@ -15,6 +16,7 @@ import { collectSourceSpans, sourceLocation, sourceLocationForNode } from "./Man
 import { validateProcedureSpec, validateViewSpec } from "./ProcedureViewSpecChecks.js";
 import { validateSchemaSpec } from "./SchemaSpecChecks.js";
 import { validateTriggerSpec } from "./TriggerSpecChecks.js";
+import { validateUserFieldSpec } from "./UserFieldSpecChecks.js";
 export { ManifestParseError } from "./ManifestFieldChecks.js";
 export { sourceLocationAt } from "./ManifestSourceSpans.js";
 
@@ -42,7 +44,12 @@ type ParsedSchemaManifest = Omit<SchemaManifest, "spec"> & {
 };
 
 /** Canonical atom value after all static authoring defaults are materialized. */
-export type ParsedManifest = ParsedSchemaManifest | ViewManifest | ProcedureManifest | TriggerManifest;
+export type ParsedManifest =
+  | ParsedSchemaManifest
+  | ViewManifest
+  | ProcedureManifest
+  | TriggerManifest
+  | UserFieldManifest;
 
 export interface ParsedManifestEntry {
   readonly manifest: ParsedManifest;
@@ -299,6 +306,8 @@ function validateEnvelope(raw: unknown, docIndex: number): Manifest {
       return validateProcedureSpec(raw as ProcedureManifest, docIndex);
     case "Trigger":
       return validateTriggerSpec(raw as TriggerManifest, docIndex);
+    case "UserField":
+      return validateUserFieldSpec(raw as UserFieldManifest, docIndex);
     default:
       throw new ManifestParseError(`unhandled kind ${kind}`, docIndex);
   }

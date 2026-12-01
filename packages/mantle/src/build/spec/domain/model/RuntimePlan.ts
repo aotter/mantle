@@ -165,6 +165,8 @@ export interface RuntimePlan {
   readonly access?: {
     readonly userFields: Readonly<Record<string, UserFieldSpec>>;
     readonly warnings: readonly string[];
+    /** Declared `UserField` descriptions, for `describe` only: outside `userFields`, so no target hash or runtime option carries them. */
+    readonly descriptions?: Readonly<Record<string, LocalizedText>>;
   };
   /** The dialect the SQL was compiled for (ADR-0035 decision 5); boot refuses a storage of another. */
   readonly dialect: { readonly name: string; readonly version: string };

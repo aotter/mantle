@@ -49,7 +49,13 @@ function requirements(d: TargetDefinition, surface: string): Requirements {
 }
 export interface AppDescription {
   schemaVersion: 1;
-  access: Readonly<Record<string, UserFieldSpec>>;
+  /** Every user field, declared or inferred; a `UserField` declaration adds its `description`. */
+  access: Readonly<
+    Record<
+      string,
+      UserFieldSpec & { description?: import("../../build/spec/domain/model/ManifestGrammar.js").LocalizedText }
+    >
+  >;
   targets: DescribeTarget[];
 }
 
@@ -103,7 +109,14 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
       },
     })),
   );
-  return JSON.parse(canonical({ schemaVersion: 1, access: plan.access?.userFields ?? {}, targets })) as AppDescription;
+  const described = plan.access?.descriptions ?? {};
+  const access = Object.fromEntries(
+    Object.entries(plan.access?.userFields ?? {}).map(([field, spec]) => [
+      field,
+      described[field] ? { ...spec, description: described[field] } : spec,
+    ]),
+  );
+  return JSON.parse(canonical({ schemaVersion: 1, access, targets })) as AppDescription;
 }
 
 export interface AppChange {
