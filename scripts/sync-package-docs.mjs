@@ -17,6 +17,7 @@ const SHIPPED = [
   "examples/recipes",
   "examples/club-events",
   "examples/purchasing",
+  "examples/inventory-shop",
   "examples/frontend-mcp-app",
 ];
 // Runnable docs may have been installed or run locally; never publish that state.
