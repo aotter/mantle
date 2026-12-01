@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import * as nodeModule from "node:module";
 import { join, resolve, relative } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -44,9 +45,57 @@ async function load(path: string) {
     throw error;
   }
 }
+const shown = (path: string) => relative(process.cwd(), resolve(path)).replaceAll("\\", "/") || ".";
+
+/**
+ * `--migrations <dir>` (#2199): the leading `--` comment of the newest `<dir>/*.sql` by file name must hold
+ * `-- schema.sql sha256: <hex>` of the generated `schema.sql`. A simplification that guards against forgetting a
+ * migration, not a wrong one: it reads no SQL, git or database, and editing the newest migration's header bypasses it
+ * (ADR-lite #2108, amendment 2026-12-01).
+ */
+async function missingMigration(dir: string, schema: string, source: string): Promise<string | undefined> {
+  const current = createHash("sha256").update(source).digest("hex");
+  const line = `-- schema.sql sha256: ${current}`;
+  const head = `${shown(schema)} has sha256 ${current}, but`;
+  const help = "`mantle help migrations` says what each change needs.";
+  let entries: import("node:fs").Dirent[] = [];
+  let exists = true;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOTDIR")
+      return `${head} ${shown(dir)} is not a directory. Pass --migrations the migrations directory.`;
+    if (code !== "ENOENT") throw error;
+    exists = false;
+  }
+  const newest = entries
+    .filter(entry => entry.isFile() && entry.name.endsWith(".sql"))
+    .map(entry => entry.name)
+    .sort()
+    .at(-1);
+  if (!newest)
+    return `${head} ${shown(dir)} ${exists ? "holds no .sql migration" : "does not exist"}. Write the first migration, ${shown(join(dir, "0001_<name>.sql"))}, that brings the database to ${shown(schema)}, and put this line in its leading comment:\n${line}\n${help}`;
+  const text = (await readFile(join(dir, newest), "utf8")).replace(/^﻿/, "");
+  const comment: string[] = [];
+  for (const row of text.split("\n").map(row => row.trimEnd())) {
+    if (!row.startsWith("--")) break;
+    comment.push(row);
+  }
+  const recorded = comment.map(row => /^-- schema\.sql sha256: ([0-9a-f]{64})$/i.exec(row)?.[1]?.toLowerCase());
+  if (recorded.includes(current)) return undefined;
+  const file = shown(join(dir, newest));
+  const found = recorded.find(Boolean);
+  if (!found)
+    return `${head} the newest migration, ${file}, records no hash. If it brings the database to ${shown(schema)}, add this line to the leading comment of ${file}:\n${line}\n${help}`;
+  const digits = newest.match(/^\d+/)?.[0];
+  const next = digits ? String(BigInt(digits) + 1n).padStart(digits.length, "0") : "";
+  const example = digits && next.length === digits.length ? ` (e.g. ${shown(join(dir, `${next}_<name>.sql`))})` : "";
+  return `${head} the newest migration, ${file}, records ${found}. Write the next migration, named to sort after ${file}${example}, that brings the database to the new ${shown(schema)}, and put this line in its leading comment:\n${line}\n${help}`;
+}
 const targets: readonly Target[] = ["bun-sqlite", "bun-postgres", "cloudflare-d1", "cloudflare-postgres"];
 const usage =
-  "Usage: mantle help [topic]   (start here: the installed docs, one topic at a time)\n       mantle init [directory] [--dry-run]\n       mantle generate <target> <output-directory> <manifest>... [--check] [--admin] [--site <module>] [--auth <module>]... (one per Better Auth instance) [--wrangler <path>] [--entry <worker entry>] [--outdir <bundle directory>] [--assets <static assets directory>]\n       mantle bundle <entry> <outdir> [--assets <static assets directory>]\n       mantle describe <target> <manifest>... [--diff <old.json>]";
+  "Usage: mantle help [topic]   (start here: the installed docs, one topic at a time)\n       mantle init [directory] [--dry-run]\n       mantle generate <target> <output-directory> <manifest>... [--check] [--admin] [--site <module>] [--auth <module>]... (one per Better Auth instance) [--wrangler <path>] [--entry <worker entry>] [--outdir <bundle directory>] [--assets <static assets directory>] [--migrations <directory>]\n       mantle bundle <entry> <outdir> [--assets <static assets directory>]\n       mantle describe <target> <manifest>... [--diff <old.json>]";
 try {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -60,6 +109,7 @@ try {
       entry: { type: "string", default: "src/worker.ts" },
       outdir: { type: "string", default: "dist" },
       assets: { type: "string" },
+      migrations: { type: "string" },
       "dry-run": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -106,6 +156,7 @@ try {
       values.site ||
       values.auth ||
       values.wrangler ||
+      values.migrations ||
       values.check
     )
       throw new Error(usage);
@@ -156,10 +207,17 @@ try {
       { ...result.files, [INPUTS_FILE]: inputsFingerprint(destination, read, target) },
       values.check,
     );
+    // Hashed from the generated bytes, so --check judges the schema.sql it expects, stale on disk or not.
+    const migration =
+      values.migrations === undefined
+        ? undefined
+        : await missingMigration(values.migrations, schema, result.files["schema.sql"]!);
+    if (migration && !values.check) console.warn(`warning: ${migration}`);
     // A hint, not a classification (ADR-lite #2108): generate cannot see the databases built from the earlier file.
     // `changed` holds join(destination, name), as writeArtifacts builds it, so `schema` compares equal.
-    if (!values.check && hadSchema && changed.includes(schema)) {
-      const path = relative(process.cwd(), resolve(schema)).replaceAll("\\", "/");
+    // --migrations replaces it: a matching header means the migration is written.
+    if (!values.check && values.migrations === undefined && hadSchema && changed.includes(schema)) {
+      const path = shown(schema);
       console.warn(
         `warning: ${path} changed. Databases built from the earlier ${path} do not change: generate and the runtime run no DDL. If \`git diff -- ${path}\` shows a change, write a migration from that diff and apply it with your own tooling; \`mantle help migrations\` says what each change needs and when to apply it, since a tightening change waits until the new code is live.`,
       );
@@ -191,8 +249,15 @@ try {
       )
         changed.push(wrangler);
     }
-    if (values.check && changed.length)
-      throw new Error(`Generated output is stale. Run mantle generate with the same options:\n${changed.join("\n")}`);
+    if (values.check && (changed.length || migration))
+      throw new Error(
+        [
+          ...(changed.length
+            ? [`Generated output is stale. Run mantle generate with the same options:\n${changed.join("\n")}`]
+            : []),
+          ...(migration ? [migration] : []),
+        ].join("\n\n"),
+      );
     if (!values.check)
       console.log(
         `Commit generated output and Wrangler config edits; keep dist/ untracked. Add to .gitattributes: ${JSON.stringify(relative(process.cwd(), resolve(destination)).replaceAll("\\", "/") + "/**")} linguist-generated=true`,
