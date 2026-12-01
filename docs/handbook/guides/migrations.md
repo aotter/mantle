@@ -62,6 +62,28 @@ spec:
       rank: {type: integer}
 ```
 
+## Fail CI on a forgotten migration
+
+Once an application has a deployed database, it can opt in to a check that each change of `schema.sql` comes with a
+migration. Pass `--migrations <directory>` to the `generate` command, in both the `generate` and the `--check` scripts,
+for example `mantle generate cloudflare-d1 generated manifests/*.yaml --migrations migrations`.
+
+- **The convention:** the newest `<directory>/*.sql`, sorted by file name, starts with the line
+  `-- schema.sql sha256: <hex>`, where `<hex>` is the SHA-256 of the `schema.sql` that migration brings the database to
+  (`shasum -a 256 generated/schema.sql`). Zero-pad numbered names (`0001_…`, `0002_…`) so they sort in apply order.
+- **`generate --check --migrations <directory>`** fails when that line is missing or holds another hash. The message
+  names the newest migration, the current hash, a name for the next migration and the exact line it starts with.
+- **`generate --migrations <directory>`** prints the same message as a warning instead of the warning about a changed
+  `schema.sql`, on every run until the migration exists.
+- **A change with no DDL effect**, where `schema.sql` changed but the databases need nothing, gets a migration that holds
+  only the header line.
+- **To adopt it**, add a first migration that holds only the header line with the hash of the current `schema.sql`, the
+  one the deployed databases match.
+
+It compares one hash and nothing else: it does not read the migration's SQL, git or a database, so it catches a
+forgotten migration, not a wrong one, and editing the header of an older migration bypasses it. The rest of this guide
+is what makes the SQL right. Without `--migrations`, `generate` and `--check` behave as before.
+
 ## What each change needs
 
 | Change | What the diff shows | SQLite (D1, bun:sqlite) | PostgreSQL |

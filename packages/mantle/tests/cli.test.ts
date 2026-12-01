@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -90,6 +91,67 @@ test("generate points to mantle help migrations only when an existing schema.sql
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("generate --migrations fails --check until the newest migration records the schema.sql hash", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "next-cli-migrations-"));
+  try {
+    const source = join(dir, "notes.yaml");
+    const notes = (properties: object) =>
+      writeFile(
+        source,
+        JSON.stringify({
+          apiVersion: "cms.mantle.aotter.net/v2",
+          kind: "Schema",
+          metadata: { name: "notes" },
+          spec: { title: "Notes", schema: { type: "object", required: ["label"], properties } },
+        }),
+      );
+    const run = (...args: string[]) =>
+      spawnSync("node", [cli, "generate", "bun-sqlite", "generated", source, ...args], { cwd: dir, encoding: "utf8" });
+    const sha = async () =>
+      createHash("sha256")
+        .update(await readFile(join(dir, "generated/schema.sql")))
+        .digest("hex");
+    const hint = "warning: generated/schema.sql changed.";
+    await notes({ label: { type: "string" } });
+    expect(run().status).toBe(0);
+    await mkdir(join(dir, "migrations"));
+    const empty = run("--check", "--migrations", "migrations");
+    expect(empty.status).toBe(1);
+    expect(empty.stderr).toContain("migrations holds no .sql migration");
+    expect(empty.stderr).toContain("migrations/0001_<name>.sql");
+    await writeFile(join(dir, "migrations/0001_baseline.sql"), `-- schema.sql sha256: ${await sha()}\r\n`);
+    expect(run("--check", "--migrations", "migrations").status).toBe(0);
+    await notes({ label: { type: "string" }, body: { type: "string" } });
+    // --check hashes the schema.sql it would write, so a stale file on disk does not hide the gap.
+    const stale = run("--check", "--migrations", "migrations");
+    expect(stale.status).toBe(1);
+    expect(stale.stderr).toContain("Generated output is stale");
+    expect(stale.stderr).toContain("the newest migration, migrations/0001_baseline.sql, records ");
+    const written = run("--migrations", "migrations");
+    expect(written.status).toBe(0);
+    const header = `-- schema.sql sha256: ${await sha()}`;
+    expect(written.stderr).toContain(`warning: generated/schema.sql has sha256 ${await sha()}`);
+    expect(written.stderr).toContain(`migrations/0002_<name>.sql`);
+    expect(written.stderr).toContain(`\n${header}\n`);
+    expect(written.stderr).not.toContain(hint); // one warning, not both
+    const missing = run("--check", "--migrations", "migrations");
+    expect([missing.status, missing.stderr.includes(`\n${header}\n`)]).toEqual([1, true]);
+    expect(missing.stderr).not.toContain("Generated output is stale");
+    await writeFile(join(dir, "migrations/0002_body.sql"), "ALTER TABLE notes ADD COLUMN body TEXT;\n");
+    expect(run("--check", "--migrations", "migrations").stderr).toContain("has no `-- schema.sql sha256:` first line");
+    await writeFile(join(dir, "migrations/0002_body.sql"), `${header}\nALTER TABLE notes ADD COLUMN body TEXT;\n`);
+    const passed = run("--check", "--migrations", "migrations");
+    expect([passed.status, passed.stderr]).toEqual([0, ""]);
+    expect(run("--migrations", "migrations").stderr).toBe("");
+    // Without the option nothing changes: --check judges staleness only.
+    await notes({ label: { type: "string" } });
+    expect(run().stderr).toContain(hint);
+    expect(run("--check").status).toBe(0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test("generate creates valid Wrangler config; edits preserve unrelated keys, comments and idempotence", async () => {
   const dir = await mkdtemp(join(tmpdir(), "next-cli-"));
