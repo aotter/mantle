@@ -6,6 +6,43 @@ ledger row in one transaction. The app then orders from the supplier's API and w
 to mark the request confirmed. Requesters get an email on each decision, and a daily cron emails admins about requests
 that have been waiting too long.
 
+The one-click section is the deployable Worker. The full reference is the same manifest and source, with the supplier and
+the acceptance smoke turned on.
+
+## One-click minimal
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/aotter/mantle/tree/main/docs/examples/purchasing)
+
+The button deploys this directory. It starts working once this path is on `main`; until then the URL has nothing to clone.
+The same directory is the full reference below. There is no second manifest tree. Worker name and D1 database name are
+`mantle-purchasing`.
+
+This deploy does not need `SUPPLIER_API_URL`. Leave it empty and the supplier call is skipped. The callback route answers
+404 until `SUPPLIER_WEBHOOK_SECRET` is set. Decision emails are logged, not sent.
+
+**`PUBLIC_ORIGIN` is a second step.** Deploy first with `BETTER_AUTH_SECRET` and `ADMIN_EMAIL` set and `PUBLIC_ORIGIN`
+empty (it is not a required secret, so the first upload is not refused). Cloudflare assigns a `workers.dev` hostname, or
+you attach a custom domain. Then `pnpm exec wrangler secret put PUBLIC_ORIGIN` with that `https://...` origin and deploy
+again. Sign-in reads this origin; the first upload can boot without it.
+
+**Production one-time codes.** The sender in `src/auth.ts` prints the code to the log only when `PUBLIC_ORIGIN` is a
+loopback `http` origin (`localhost`, `127.0.0.1` or `::1`). A deployed `https` origin throws `Configure a production email sender` and sends nothing. Replace that sender before anyone can sign in on the deployed Worker. Local
+`pnpm dev` still prints the code.
+
+**0.2.x limits** (this template pins `@aotter/mantle` 0.2.2):
+
+- No schedule or lifecycle Trigger. The daily job is `src/schedule.ts` plus `triggers.crons` in `wrangler.jsonc`.
+- No runtime Schema creation. Tables come from the committed migrations, applied by binding name `DB`.
+- No polymorphic foreign key. `budgetId` and the other references are model metadata, not database foreign keys.
+- D1 dates are integers (microseconds). `seed.sql` writes `created_at` and `updated_at` as integers.
+
+`pnpm db:init` applies `migrations/` to local D1 (`wrangler d1 migrations apply DB --local`), including the seed.
+`migrations/0001_initial.sql` is `generated/schema.sql` from 0.2.2 and `migrations/0002_seed.sql` is `seed.sql`.
+
+## Full reference
+
+The same manifest, with the supplier callback and `pnpm smoke` turned on.
+
 ## Capabilities shown
 
 - **Declared relationships**: each request stores a read-only `budgetId` reference to its budget. Each ledger row references
@@ -42,7 +79,7 @@ that have been waiting too long.
   change, `UPDATE budgets SET remaining = remaining - ...` and `INSERT INTO ledger`. If the request would overspend,
   `checks: ["remaining >= 0"]` on `budgets` rolls back all three. `src/handlers.ts` turns that failure into a 409.
 - **External API + signed callback**: after the transaction commits, `src/supplier.ts` POSTs the order to
-  `env.SUPPLIER_API_URL` (request id as the idempotency key, 10 s timeout) and then sets the request to `ordered`.
+  `env.SUPPLIER_API_URL` when it is set (an empty URL skips the call and leaves the request `approved`) (request id as the idempotency key, 10 s timeout) and then sets the request to `ordered`.
   If the supplier cannot be reached, the request stays `approved` and the daily cron retries it as a system caller
   (`mark-ordered` has no `requires` for that reason, and no Trigger).
   `src/routes.ts` serves `POST /callbacks/supplier`. It first checks an HMAC-SHA256 of the timestamp and the **raw**
@@ -63,8 +100,9 @@ that have been waiting too long.
 - **The employees' app**: a React single-page app under `/app` (below). `src/signup.ts` lets only `@EMPLOYEE_DOMAIN`
   emails create an account (`vars` in `wrangler.jsonc`).
 
-Search for `AGENT:` to find what a real app must still provide: an email sender, the supplier's real API and signature
-scheme.
+Search for `AGENT:` to find what a real app must still provide: an email sender, and, for the full reference, the
+supplier's real API and signature scheme. With `SUPPLIER_API_URL` empty the order call is skipped and the request stays
+`approved`. Decision mail uses `ConsoleEmailSender` and is only written to the log.
 
 ## The employees' app under `/app`
 
@@ -128,15 +166,17 @@ Existing copies need a native migration for the new `budgetId` fields on request
 and ledger: backfill them from the existing department budget and request,
 then enforce NOT NULL. Regeneration alone does not migrate an occupied database.
 
-This runs the example by itself, to read and try. For your own app, run `mantle init` and take only the patterns you need into its manifests and `src/` (`mantle help examples`).
+This directory is the Worker. It pins `@aotter/mantle` 0.2.2. For your own app, run `mantle init` and take the manifest and the business files (`src/admin.tsx`, `src/client/`, `src/handlers.ts`, `src/notify.ts`, `src/routes.ts`, `src/schedule.ts`, `src/signup.ts`, `src/supplier.ts`, `public/`, `seed.sql`) into it. Copying this whole directory over that app replaces its `package.json` with the 0.2.2 pin.
 
 ```sh
-npx mantle init my-app
-cp -R node_modules/@aotter/mantle/docs/examples/purchasing/. my-app/   # run the example as is
-cd my-app && pnpm install && pnpm generate && pnpm types && pnpm check
-cp .dev.vars.example .dev.vars          # then set SUPPLIER_API_URL and SUPPLIER_WEBHOOK_SECRET
-pnpm db:init && pnpm db:seed && pnpm dev
+pnpm install && pnpm build && pnpm types && pnpm check
+cp .dev.vars.example .dev.vars
+# full reference only: uncomment SUPPLIER_API_URL and SUPPLIER_WEBHOOK_SECRET in .dev.vars
+pnpm db:init && pnpm dev    # db:init applies migrations by binding name DB, including the seed
+pnpm smoke                  # stand-in supplier, OTP sign-in, Procedures, MCP tools/list
 ```
+
+`pnpm db:seed` loads `seed.sql` again. Use it only on a database created from `generated/schema.sql` without `migrations/0002_seed.sql`.
 
 ## What `pnpm smoke` proves
 

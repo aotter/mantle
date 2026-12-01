@@ -21,6 +21,8 @@ export async function appRoutes(request: Request, env: Env, context: { caller: (
   if (path === "/sign-in" && request.method === "GET") return signInPage();
   if (APP.test(path)) return appShell(request, env, path, context.caller);
   if (path !== "/callbacks/supplier") return undefined;
+  // No secret: the callback is not part of this deploy. The full reference sets SUPPLIER_WEBHOOK_SECRET.
+  if (!env.SUPPLIER_WEBHOOK_SECRET) return new Response(null, { status: 404 });
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
   if (Number(request.headers.get("content-length") ?? MAX_BODY + 1) > MAX_BODY) return new Response(null, { status: 413 });
   const raw = await request.arrayBuffer();
