@@ -1,0 +1,93 @@
+# Sourced at the start of each tape (hidden). Prompt and command wrappers.
+# Nothing in this file is typed on screen.
+
+export NPM_CONFIG_UPDATE_NOTIFIER=false
+export CI=true
+export PS1='\w \$ '
+set +m
+if [[ -f "$HOME/my-app/package.json" ]]; then
+  cd "$HOME/my-app" || exit 1
+else
+  cd "$HOME" || exit 1
+fi
+
+npx() {
+  if [[ $1 == @aotter/mantle@0.2.2 && $2 == init ]]; then
+    command npx --yes "$@" >"$HOME/.mantle-quickstart-init.log" 2>&1
+    local status=$?
+    if [[ $status -eq 0 ]]; then
+      grep -m1 'Wrote the Mantle' "$HOME/.mantle-quickstart-init.log"
+    else
+      cat "$HOME/.mantle-quickstart-init.log"
+    fi
+    return "$status"
+  fi
+  command npx "$@"
+}
+
+pnpm() {
+  local real
+  real=$(type -P pnpm)
+  case "$1" in
+    generate)
+      "$real" --reporter=append-only generate >"$HOME/my-app/.generate.log" 2>&1
+      local status=$?
+      if [[ $status -ne 0 ]]; then
+        cat "$HOME/my-app/.generate.log"
+        return "$status"
+      fi
+      python3 - << 'PY'
+import re
+schema = open("generated/schema.sql", encoding="utf-8").read().splitlines()
+ddl = next(line for line in schema if line.startswith('CREATE TABLE IF NOT EXISTS "tickets"'))
+source = open("generated/generated.ts", encoding="utf-8").read()
+insert = re.search(r'sql: "(INSERT INTO tickets[^"]*)"', source).group(1)
+print("generated/schema.sql")
+print(ddl)
+print()
+print("generated/generated.ts")
+print(insert)
+PY
+      return 0
+      ;;
+    db:init)
+      "$real" --reporter=append-only db:init >"$HOME/my-app/db-init.log" 2>&1
+      local status=$?
+      grep -E 'Resource location|commands executed successfully|Error' "$HOME/my-app/db-init.log"
+      return "$status"
+      ;;
+    dev)
+      # Detach without a shell job, so the command line is not printed back.
+      python3 - "$real" "$HOME/my-app/dev.log" << 'PY'
+import subprocess, sys
+real, log = sys.argv[1:]
+subprocess.Popen(
+    [real, "--reporter=append-only", "dev"],
+    stdout=open(log, "w"),
+    stderr=subprocess.STDOUT,
+    stdin=subprocess.DEVNULL,
+    start_new_session=True,
+)
+PY
+      local i
+      for i in $(seq 1 90); do
+        grep -q 'Ready on http://127.0.0.1:8787' "$HOME/my-app/dev.log" && break
+        sleep 1
+      done
+      grep 'Ready on http://127.0.0.1:8787' "$HOME/my-app/dev.log" || {
+        tail -n 20 "$HOME/my-app/dev.log"
+        return 1
+      }
+      ;;
+    *)
+      "$real" --reporter=append-only "$@"
+      ;;
+  esac
+}
+
+show_otp_line() {
+  local line
+  line=$(grep 'one-time code is' dev.log | tail -1)
+  clear
+  printf '%s\n' "$line"
+}

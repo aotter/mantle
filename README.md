@@ -26,13 +26,9 @@
   <img src="packages/mantle-admin/admin/public/favicon.svg" width="128" height="128" alt="Mantle shell logo">
 </p>
 
-<!--
-Demo GIF slot. Uncomment when docs/assets/readme/demo.gif is in the tree.
-
 <p align="center">
-  <img src="docs/assets/readme/demo.gif" alt="Mantle compiling a YAML manifest into SQL, Admin, and MCP">
+  <img src="docs/assets/readme/quickstart.gif" alt="Quickstart on Mantle 0.2.2: init, generate a tickets manifest, sign in to Admin, and open a ticket">
 </p>
--->
 
 Mantle is an SDK for building data-driven applications. Declare **Schemas,
 Views, Procedures, and Triggers** in YAML; compile them into native SQL and

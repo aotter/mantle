@@ -64,6 +64,31 @@ and both one-to-many budget relationships. The unique request reference allows a
 most one ledger row per request. These are model references, not database foreign keys.
 Diagrams alone do not establish runtime health or successful deployment.
 
+## Quickstart GIF
+
+`quickstart.gif` is the root README demo. On screen the prompt is `~` or `~/my-app`, and the typed commands are `npx @aotter/mantle@0.2.2 init my-app`, `head -n 15 manifests/tickets.yaml`, `pnpm generate`, `pnpm db:init`, and `pnpm dev`. `pnpm generate` then prints the generated `CREATE TABLE "tickets"` and the compiled `INSERT INTO tickets` from that run. Admin sign-in uses the one-time code from the dev log. The opened ticket's subject is the quickstart's "Printer is jammed". MCP is the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) CLI at `@modelcontextprotocol/inspector@2.17.0`: `tools/list` on `http://127.0.0.1:8787/mcp`, then `tools/call` `open_ticket` on `/mcp/admin`. The last frame is a still card: Schemas, Views, Procedures, Triggers, and the repository URL.
+
+Rebuild it from the repository root:
+
+```sh
+bash docs/assets/readme/record-quickstart.sh
+```
+
+That script needs Node.js 22.22+, pnpm 9+, ffmpeg, Chrome, and [VHS](https://github.com/charmbracelet/vhs) 0.12 with `ttyd` on `PATH`. It recreates `~/my-app` when that directory is missing or is already a `mantle-app` package. Playwright's video recorder looks for its own ffmpeg; the script points that path at the system binary.
+
+`record-bashrc` is sourced off screen at the start of each tape. It adds `npx --yes` only for `mantle init`, pnpm's append-only reporter, and the dev-log wait. The manifest bytes are the tickets example in [the Worker quickstart](../../handbook/start/quickstart-worker.md). `pnpm install` runs off screen between init and the rest. No Cloudflare login.
+
+The Inspector commands on screen are exactly what a shell runs. Public `tools/list` needs no session. `open_ticket` is the admin MCP surface (`surface: admin`), so that call is `/mcp/admin` with `--transport http` (the URL does not end in `/mcp`, so Inspector does not infer HTTP). A cookie session without `Origin: http://127.0.0.1:8787` is rejected as a cross-origin session mutation. The recording exports `MANTLE_COOKIE` from the Admin sign-in that just happened, then types `--header 'Cookie: '$MANTLE_COOKIE`.
+
+To run that call yourself after `pnpm dev`:
+
+1. Open `http://127.0.0.1:8787/admin`, enter `ADMIN_EMAIL` from `.dev.vars`, and type the one-time code from the dev log.
+2. From the sign-in response, take each `Set-Cookie` `name=value` (the part before the first `;`) and join them with `;` and no spaces.
+3. `export MANTLE_COOKIE='that-string'`.
+4. Run the same `npx --yes @modelcontextprotocol/inspector@2.17.0 --cli …` command the GIF types. `jq` is only the pipe shown after it.
+
+The published npm tarball does not include this file. `packages/mantle` lists `docs` in `files`, and `scripts/sync-package-docs.mjs` replaces that directory at pack time with the handbook, examples, and skill only. `docs/assets` is not in that list. `packages/mantle/scripts/check-package.ts` inspects the packed names.
+
 ## Illustrated hero
 
 The root README also uses `../mantle-hero-v2.png`, an AI-generated refinement of
