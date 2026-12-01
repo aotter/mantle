@@ -67,6 +67,7 @@ jobs:
           pnpm run check:format
           pnpm run check:boundaries
           pnpm run check:skills
+          pnpm run check:stable-pin
           pnpm run check:plugin-manifests
           pnpm run check:release
 
