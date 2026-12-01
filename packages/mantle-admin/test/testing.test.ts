@@ -62,6 +62,9 @@ async function build(
 // One build of the compatible App, shared by the tests that only need some App.
 let compatibleApp: Promise<string> | undefined;
 const compatible = () => (compatibleApp ??= build("compatible", ""));
+let consoleApp: Promise<string> | undefined;
+const consoleErrorApp = () =>
+  (consoleApp ??= build("console", 'useEffect(() => { console.error("cell-console-failure"); }, []);'));
 // A test that expects a failure need not wait out the published waits (10 s to render, 5 s to settle, 10 s for
 // `inspect`) for each failing scenario: the messages are the same, only the wait is shorter.
 const fast = { renderMs: 2_500, settleMs: 1_000, inspectMs: 2_000 };
@@ -118,9 +121,7 @@ describe("@aotter/mantle-admin/testing: checkMcpApp", () => {
   }, 180_000);
 
   it("fails an override that logs a console error", async () => {
-    expect(
-      await failure(await build("console", 'useEffect(() => { console.error("cell-console-failure"); }, []);')),
-    ).toContain("console error: cell-console-failure");
+    expect(await failure(await consoleErrorApp())).toContain("console error: cell-console-failure");
   }, 180_000);
 
   it("fails an override that throws", async () => {
@@ -160,16 +161,18 @@ describe("@aotter/mantle-admin/testing: checkMcpApp", () => {
   }, 180_000);
 
   it("fails a page that suspends forever, and one that renders nothing: the full-screen toggle is not content", async () => {
-    const never = await failure(
-      await build(
+    const [suspendsHtml, nothingHtml] = await Promise.all([
+      build(
         "suspends",
         "",
         "",
         'import { use } from "react"; const forever = new Promise<never>(() => undefined); function Queue() { use(forever); return <p>never</p>; }',
       ),
-    );
+      build("nothing", "", "", "function Queue() { void useView; return null; }"),
+    ]);
+    const never = await failure(suspendsHtml);
     expect(never).toContain("the App did not render the page");
-    const nothing = await failure(await build("nothing", "", "", "function Queue() { void useView; return null; }"));
+    const nothing = await failure(nothingHtml);
     expect(nothing).toContain("the App did not render the page (the page is empty or missing)");
   }, 180_000);
 
@@ -187,28 +190,24 @@ describe("@aotter/mantle-admin/testing: checkMcpApp", () => {
   }, 180_000);
 
   it("accepts visible non-text page content and an explicitly composed native heading", async () => {
-    expect(
-      await attempt(
-        await build(
-          "canvas-page",
-          "",
-          "",
-          'function Queue() { return <canvas width={200} height={40} aria-label="Chart" />; }',
-        ),
+    const [canvasHtml, headerHtml] = await Promise.all([
+      build(
+        "canvas-page",
+        "",
+        "",
+        'function Queue() { return <canvas width={200} height={40} aria-label="Chart" />; }',
       ),
-    ).toBeUndefined();
+      build(
+        "header-page",
+        "",
+        "",
+        "function Queue() { return null; }",
+        ', header: { description: "About this queue" }',
+      ),
+    ]);
+    expect(await attempt(canvasHtml)).toBeUndefined();
     // A requested title/description is legitimate page content, not the outer fullscreen toggle.
-    expect(
-      await attempt(
-        await build(
-          "header-page",
-          "",
-          "",
-          "function Queue() { return null; }",
-          ', header: { description: "About this queue" }',
-        ),
-      ),
-    ).toBeUndefined();
+    expect(await attempt(headerHtml)).toBeUndefined();
   }, 180_000);
 
   it("fails an App that never renders the View, saying so", async () => {
@@ -220,10 +219,7 @@ describe("@aotter/mantle-admin/testing: checkMcpApp", () => {
   it("runs every View of the catalogue when the file records no manifest", async () => {
     const plain = join(temp, "plain.html");
     // an App that renders but whose file has no manifest: the catalogue's two Views are each run
-    const html = readFileSync(
-      await build("manifest", 'useEffect(() => { console.error("cell-ran"); }, []);'),
-      "utf8",
-    ).replace(/<meta name="mantle-mcp-app"[^>]*>/, "");
+    const html = readFileSync(await consoleErrorApp(), "utf8").replace(/<meta name="mantle-mcp-app"[^>]*>/, "");
     writeFileSync(plain, html);
     const message = await failure(plain);
     expect(message).toContain("View pending");

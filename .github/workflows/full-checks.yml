@@ -1,23 +1,15 @@
 name: Full checks
 
-# What only this workflow tests, in two parallel jobs: the four packed example runs (recipes on cloudflare-d1 and on
-# cloudflare-postgres, club-events, purchasing), and the Wrangler/D1 integrations plus the Admin browser tests (Chrome).
-# - The gate on `main`: every PR into `main` (promotion, hotfix) runs it, whoever opened it. Drafts run too. There it also
-#   calls ci.yml (job `PR CI`: typecheck and gates, package tests against PostgreSQL, test:native), which otherwise runs
-#   only for PRs into `develop`, and `Typecheck + tests` needs all three.
-# - Manual: Actions → Full checks → Run workflow (on any branch; the dispatch entry comes from main). Run it before an
-#   alpha, which releases from `develop` and never passes this gate, or on a branch before merging a change to the
-#   PostgreSQL driver/dialect, auth, the kernel request pipeline or generator output. ci.yml already ran on that PR, so a
-#   manual run does not repeat it, and its gate reports `Full checks`, not the required `Typecheck + tests`.
-# Not here: the fresh-install matrix (`check-examples.mjs --fresh`) and the Admin build under `npm ci` run only in
-# release.yml, so a failure there shows first at release; worker-consumer, doc examples, OSS plugin and the size reports
-# run in `pnpm check` (local and release.yml).
+# Gate on `main` (and manual pre-release run): runs only what PR CI does not already cover, in parallel:
+# - Packed examples (recipes on D1 + PostgreSQL, club-events, purchasing)
+# - Wrangler / D1 integrations
+# - Admin browser tests (Chrome, sharded across 2 runners)
+# On a PR into `main`, it also calls ci.yml (`PR CI`) and reports the shared required status `Typecheck + tests`.
 on:
   pull_request:
     branches: [main]
   workflow_dispatch:
 
-# Cancel superseded runs on the same ref.
 concurrency:
   group: full-checks-${{ github.ref }}
   cancel-in-progress: true
@@ -26,12 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  # The ruleset shared by `main` and `develop` requires the status `Typecheck + tests`. ci.yml reports it for PRs into
-  # `develop`; this job reports it for PRs into `main`, where it means ci.yml's jobs and both jobs below passed. A manual
-  # run names it `Full checks`, so it never adds a second `Typecheck + tests` to a `develop` PR's head commit.
   gate:
     name: ${{ github.event_name == 'pull_request' && 'Typecheck + tests' || 'Full checks' }}
-    needs: [pr-ci, examples, integrations]
+    needs: [pr-ci, examples, integrations, browser]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -41,11 +30,11 @@ jobs:
           PR_CI: ${{ needs.pr-ci.result }}
           EXAMPLES: ${{ needs.examples.result }}
           INTEGRATIONS: ${{ needs.integrations.result }}
+          BROWSER: ${{ needs.browser.result }}
         run: |
-          test "$EXAMPLES" = success && test "$INTEGRATIONS" = success
+          test "$EXAMPLES" = success && test "$INTEGRATIONS" = success && test "$BROWSER" = success
           test "$EVENT" != pull_request || test "$PR_CI" = success
 
-  # ci.yml's jobs; their checks read `PR CI / ...`, never the bare required name.
   pr-ci:
     name: PR CI
     if: ${{ github.event_name == 'pull_request' }}
@@ -54,19 +43,19 @@ jobs:
       drafts: true
 
   examples:
-    name: Examples
+    name: Examples (${{ matrix.example }})
     runs-on: ubuntu-latest
-    # About 7 minutes: setup and build, Chrome, then four packed-consumer runs (about 4 minutes). One install that waits
-    # out a registry tarball not yet on every edge (check-packed-consumer.mjs retryWait) takes up to 330 s more waiting
-    # and three more failed attempts, about 9 minutes; later installs in the same run then find the tarball.
-    timeout-minutes: 25
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [recipes, club-events, purchasing]
     services:
       postgres:
         image: postgres:16
         env: { POSTGRES_USER: mantle, POSTGRES_PASSWORD: mantle, POSTGRES_DB: mantle }
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    # recipes on cloudflare-postgres needs MANTLE_NEXT_WORKER_PG_URL; the examples' smoke and MCP App tests need Chrome.
     env:
       MANTLE_NEXT_WORKER_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
       MANTLE_TEST_CHROMIUM: /usr/bin/google-chrome
@@ -86,19 +75,15 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Install Chrome
-        run: pnpm --filter @aotter/mantle-admin exec playwright install --with-deps chrome
-      # Naming the examples skips the fresh-install matrix, which release.yml runs (--fresh).
-      - name: Examples from packed packages (recipes on cloudflare-d1 and cloudflare-postgres, club-events, purchasing)
-        run: node scripts/check-examples.mjs recipes club-events purchasing
+      - name: Ensure Chrome
+        run: test -x "$MANTLE_TEST_CHROMIUM" || pnpm --filter @aotter/mantle-admin exec playwright install --with-deps chrome
+      - name: Packed example (${{ matrix.example }})
+        run: node scripts/check-examples.mjs ${{ matrix.example }}
 
   integrations:
-    name: Integrations + browser
+    name: Integrations (Wrangler / D1)
     runs-on: ubuntu-latest
-    # About 8 minutes: setup and build, Chrome, the two integration steps (about 1 minute) and the browser tests (about
-    # 3.5 minutes). No registry install, so no back-off to allow for.
-    timeout-minutes: 20
-    # The integration steps also run their bun-postgres and cloudflare-postgres cases when these are set.
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -109,7 +94,6 @@ jobs:
       MANTLE_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
       MANTLE_NEXT_BUN_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
       MANTLE_NEXT_WORKER_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
-      MANTLE_TEST_CHROMIUM: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -145,7 +129,35 @@ jobs:
         run: |
           pnpm --filter @aotter/mantle exec bun test tests/cli.test.ts tests/web-example.test.ts
           pnpm --filter @aotter/mantle-admin test:native-server
-      - name: Install Chrome
-        run: pnpm --filter @aotter/mantle-admin exec playwright install --with-deps chrome
-      - name: Admin sandbox boundaries (Chrome)
+
+  browser:
+    name: Admin browser (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [testing, ui]
+    env:
+      MANTLE_TEST_CHROMIUM: /usr/bin/google-chrome
+      MANTLE_BROWSER_SHARD: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Ensure Chrome
+        run: test -x "$MANTLE_TEST_CHROMIUM" || pnpm --filter @aotter/mantle-admin exec playwright install --with-deps chrome
+      - name: Admin browser tests (${{ matrix.shard }})
         run: pnpm --filter @aotter/mantle-admin test:browser

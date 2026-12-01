@@ -205,25 +205,6 @@ jobs:
           MANTLE_NEXT_BUN_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
           MANTLE_NEXT_WORKER_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
 
-      # the examples' MCP App compatibility test (npm test) runs in Chrome
-      - name: Install Chrome
-        if: steps.ver.outputs.tag_exists != 'true'
-        run: pnpm --filter @aotter/mantle-admin exec playwright install --with-deps chrome
-
-      - name: Fresh copies of packaged examples (npm and pnpm 10)
-        if: steps.ver.outputs.tag_exists != 'true'
-        run: node scripts/check-examples.mjs --fresh
-        env:
-          MANTLE_TEST_CHROMIUM: /usr/bin/google-chrome
-
-      - name: mantle init app installs without high or critical advisories
-        if: steps.ver.outputs.tag_exists != 'true'
-        run: node scripts/check-init-audit.mjs
-
-      - name: Admin build under npm ci --ignore-scripts, served without node_modules
-        if: steps.ver.outputs.tag_exists != 'true'
-        run: node scripts/check-admin-build.mjs
-
       - name: Check native hosts
         if: steps.ver.outputs.tag_exists != 'true'
         run: pnpm --filter @aotter/mantle test:native
@@ -327,9 +308,70 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Runs packaged consumer, advisory audit and --ignore-scripts Admin build checks in parallel with prepare.
+  pack-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      MANTLE_TEST_CHROMIUM: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check tagged recovery
+        id: tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch origin --tags
+          if git rev-parse -q --verify "refs/tags/v$VERSION^{commit}" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.tag.outputs.exists != 'true'
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.tag.outputs.exists != 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: 'https://registry.npmjs.org'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.tag.outputs.exists != 'true'
+        with:
+          bun-version: 1.4.5
+
+      - name: Install and build
+        if: steps.tag.outputs.exists != 'true'
+        run: pnpm install --frozen-lockfile && pnpm build
+
+      - name: Ensure Chrome
+        if: steps.tag.outputs.exists != 'true'
+        run: test -x "$MANTLE_TEST_CHROMIUM" || pnpm --filter @aotter/mantle-admin exec playwright install --with-deps chrome
+
+      - name: Fresh copies of packaged examples (npm and pnpm 10)
+        if: steps.tag.outputs.exists != 'true'
+        run: node scripts/check-examples.mjs --fresh
+
+      - name: mantle init app installs without high or critical advisories
+        if: steps.tag.outputs.exists != 'true'
+        run: node scripts/check-init-audit.mjs
+
+      - name: Admin build under npm ci --ignore-scripts, served without node_modules
+        if: steps.tag.outputs.exists != 'true'
+        run: node scripts/check-admin-build.mjs
+
   # OIDC job. Nothing here may install dependencies or run package code.
   publish:
-    needs: [prepare]
+    needs: [prepare, pack-checks]
     runs-on: ubuntu-latest
     environment: npm-publish
     permissions:
@@ -490,20 +532,24 @@ jobs:
         # error below would blame propagation.
         run: |
           set -euo pipefail
-          # A new version of an existing package is readable in seconds; a
-          # package published under a brand new name took ten minutes at
-          # v0.1.0-alpha.8. Budget for the slow case.
+          # A new version of an existing package is readable in seconds once
+          # npm's local HTTP cache from the pre-publish `npm view` is bypassed;
+          # a brand new package name took ten minutes at v0.1.0-alpha.8.
           for attempt in $(seq 40); do
             READY=1
+            VERIFY_CACHE=$(mktemp -d)
             for p in $PKG_NAMES; do
-              npm view "$p@$VERSION" dist.integrity --json --registry https://registry.npmjs.org | \
+              npm view "$p@$VERSION" dist.integrity --json \
+                --prefer-online --cache "$VERIFY_CACHE" \
+                --registry https://registry.npmjs.org | \
                 node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{let v;try{v=JSON.parse(s)}catch{};if(typeof v!=='string'||!v.startsWith('sha512-'))process.exit(1)})" || READY=0
             done
+            rm -rf "$VERIFY_CACHE"
             if [ "$READY" = 1 ]; then
               exit 0
             fi
             echo "npm integrity metadata not ready yet (attempt $attempt); retrying"
-            sleep 15
+            if [ "$attempt" -le 12 ]; then sleep 5; else sleep 15; fi
           done
           echo "::error::npm integrity metadata did not become ready"
           exit 1
@@ -612,8 +658,9 @@ jobs:
           done
 
   # Installs and runs dependency code, so it holds no write permission and no OIDC identity.
+  # Runs in parallel with mirror because it verifies the public npmjs registry, not GitHub Packages.
   consumer:
-    needs: [prepare, mirror]
+    needs: [prepare, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -657,7 +704,7 @@ jobs:
 
   # OIDC job. Nothing here may install dependencies or run package code.
   promote:
-    needs: [prepare, consumer]
+    needs: [prepare, mirror, consumer]
     runs-on: ubuntu-latest
     environment: npm-publish
     permissions:
