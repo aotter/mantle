@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "mantle-app",
+  "name": "mantle-purchasing",
   "main": "dist/worker/index.js",
   "compatibility_date": "2026-09-01",
   "compatibility_flags": [
@@ -13,10 +13,7 @@
   "secrets": {
     "required": [
       "BETTER_AUTH_SECRET",
-      "PUBLIC_ORIGIN",
-      "ADMIN_EMAIL",
-      "SUPPLIER_API_URL",
-      "SUPPLIER_WEBHOOK_SECRET"
+      "ADMIN_EMAIL"
     ]
   },
   "observability": {
@@ -33,7 +30,9 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "mantle-app"
+      "database_name": "mantle-purchasing",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
     }
   ],
   "assets": {
