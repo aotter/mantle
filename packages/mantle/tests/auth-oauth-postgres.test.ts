@@ -161,6 +161,50 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
       expect(
         (await adapter.findMany<{ identifier: string }>({ model: "verification" })).map(v => v.identifier),
       ).toEqual(["code-client"]);
+      // Multi-page keyset scan on PostgreSQL: deleting an earlier row between pages must not skip the next page's code.
+      await adapter.deleteMany({ model: "verification", where: [{ field: "identifier", value: "code-client" }] });
+      for (let i = 0; i <= 100; i++) {
+        const id = `pg-v-${String(i).padStart(3, "0")}`;
+        await adapter.create({
+          model: "verification",
+          forceAllowId: true,
+          data: {
+            id,
+            identifier: id,
+            value: JSON.stringify({
+              type: "authorization_code",
+              userId: user.id,
+              query: { client_id: i === 100 ? long : "client" },
+            }),
+            expiresAt,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      const pagedConsent = await adapter.create<{ id: string }>({
+        model: "oauthConsent",
+        data: { userId: user.id, clientId: long, scopes: ["mcp"], resources: [], createdAt: now, updatedAt: now },
+      });
+      const realFindMany = adapter.findMany.bind(adapter);
+      let simulated = false;
+      adapter.findMany = (async (query: Parameters<typeof adapter.findMany>[0]) => {
+        const rows = await realFindMany(query);
+        if (query.model === "verification" && !simulated && rows.length === 100) {
+          simulated = true;
+          await adapter.deleteMany({ model: "verification", where: [{ field: "id", value: "pg-v-000" }] });
+        }
+        return rows;
+      }) as typeof adapter.findMany;
+      try {
+        expect(await consents.revokeOAuthConsent(user.id, pagedConsent.id)).toBe(true);
+      } finally {
+        adapter.findMany = realFindMany;
+      }
+      expect(simulated).toBe(true);
+      const remaining = (await adapter.findMany<{ id: string }>({ model: "verification" })).map(v => v.id);
+      expect(remaining).not.toContain("pg-v-100");
+      expect(remaining).toHaveLength(99);
     } finally {
       await sql.close();
       await admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`);

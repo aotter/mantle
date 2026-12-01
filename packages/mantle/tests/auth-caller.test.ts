@@ -779,6 +779,62 @@ describe("OAuth grant revocation and consent routes", () => {
         .sort(),
     );
   });
+  test("keyset pagination in revokeOAuthConsent does not skip codes when an earlier row is deleted concurrently", async () => {
+    const app = await makeApp();
+    const { userId } = await app.signIn();
+    const { adapter } = await app.auth.$context;
+    const now = new Date(),
+      expiresAt = new Date(Date.now() + 60_000);
+    const targetClient = "https://client.example.com/oauth/client-metadata.json";
+    for (const clientId of [targetClient, "other-client"])
+      await adapter.create({
+        model: "oauthClient",
+        data: { clientId, name: clientId, redirectUris: [REDIRECT], createdAt: now, updatedAt: now },
+      });
+    // 100 rows on page 1 for other-client, plus row #101 (v-100) for targetClient.
+    for (let i = 0; i <= 100; i++) {
+      const id = `v-${String(i).padStart(3, "0")}`;
+      const clientId = i === 100 ? targetClient : "other-client";
+      await adapter.create({
+        model: "verification",
+        data: {
+          id,
+          identifier: `code-${id}`,
+          value: JSON.stringify({ type: "authorization_code", userId, query: { client_id: clientId } }),
+          expiresAt,
+          createdAt: now,
+          updatedAt: now,
+        },
+        forceAllowId: true,
+      });
+    }
+    const consent = await adapter.create<{ id: string }>({
+      model: "oauthConsent",
+      data: { clientId: targetClient, userId, scopes: ["mcp"], resources: [AUDIENCE], createdAt: now, updatedAt: now },
+    });
+    // Simulate a concurrent redemption deleting an earlier row between page 1 and page 2.
+    const realFindMany = adapter.findMany.bind(adapter);
+    let simulated = false;
+    adapter.findMany = (async (query: Parameters<typeof adapter.findMany>[0]) => {
+      const rows = await realFindMany(query);
+      if (!simulated && query.model === "verification" && rows.length === 100) {
+        simulated = true;
+        await adapter.deleteMany({ model: "verification", where: [{ field: "id", value: "v-000" }] });
+      }
+      return rows;
+    }) as typeof adapter.findMany;
+    try {
+      expect(await oauthConsents(app.auth as never).revokeOAuthConsent(userId, consent.id)).toBe(true);
+    } finally {
+      adapter.findMany = realFindMany;
+    }
+    expect(simulated).toBe(true);
+    const remaining = (await adapter.findMany<{ id: string }>({ model: "verification", limit: 1000 }))
+      .map(v => v.id)
+      .filter(id => id.startsWith("v-"));
+    expect(remaining).not.toContain("v-100");
+    expect(remaining).toHaveLength(99);
+  });
   test("expired/deleted session and withdrawn scope fail on next bearer call", async () => {
     const app = await makeApp();
     const { cookie, userId } = await app.signIn();

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import * as nodeModule from "node:module";
-import { join, resolve, relative } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { configureWrangler } from "./wrangler.js";
@@ -172,6 +172,16 @@ try {
     const [target, destination, ...paths] = positionals;
     if (!target || !targets.includes(target as Target) || !destination || !paths.length || values.migrations === "")
       throw new Error(usage);
+    const migrationsRel =
+      values.migrations !== undefined ? relative(resolve(destination), resolve(values.migrations)) : undefined;
+    if (
+      migrationsRel !== undefined &&
+      (migrationsRel === "" ||
+        (migrationsRel !== ".." && !migrationsRel.startsWith(`..${sep}`) && !isAbsolute(migrationsRel)))
+    )
+      throw new Error(
+        `--migrations ${shown(values.migrations!)} must not be inside or equal to the generate output directory (${shown(destination)}).`,
+      );
     // A shell leaves an unmatched glob as is; say what is missing instead of ENOENT.
     for (const path of paths)
       if (/[*?]/.test(path) && !existsSync(path))

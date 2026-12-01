@@ -438,19 +438,18 @@ async function endGrants(context: AuthContext, userId: string, clientId?: string
   const user = JSON.stringify(userId),
     term = likeTooLong(`%${escapeLike(user)}%`) ? '"type":"authorization_code"' : user;
   const codes = [{ field: "value", operator: "contains" as const, value: term }];
-  for (let offset = 0; ; ) {
+  for (let after: string | undefined; ; ) {
     const page = await db.findMany<{ id: string; value: string }>({
       model: "verification",
-      where: codes,
+      where: after ? [...codes, { field: "id", operator: "gt" as const, value: after }] : codes,
       limit: 100,
-      offset,
       sortBy: { field: "id", direction: "asc" },
     });
     const ids = page.filter(v => code(v.value)).map(v => v.id);
     if (ids.length)
       await db.deleteMany({ model: "verification", where: [{ field: "id", operator: "in", value: ids }] });
     if (page.length < 100) break;
-    offset += page.length - ids.length;
+    after = page.at(-1)!.id;
   }
 }
 
