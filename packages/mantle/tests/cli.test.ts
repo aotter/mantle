@@ -120,7 +120,13 @@ test("generate --migrations fails --check until the newest migration records the
     expect(run("--check", "--migrations", "file").stderr).toContain("file is not a directory");
     const sameDir = run("--check", "--migrations", "generated");
     expect(sameDir.status).toBe(1);
-    expect(sameDir.stderr).toContain("must not be the generate output directory");
+    expect(sameDir.stderr).toContain("must not be inside or equal to the generate output directory");
+    const nestedDir = run("--check", "--migrations", "generated/migrations");
+    expect(nestedDir.status).toBe(1);
+    expect(nestedDir.stderr).toContain("must not be inside or equal to the generate output directory");
+    const siblingDir = run("--check", "--migrations", "generated-migrations");
+    expect(siblingDir.status).toBe(1);
+    expect(siblingDir.stderr).toContain("generated-migrations does not exist");
     await mkdir(join(dir, "migrations/x.sql"), { recursive: true }); // a directory, not a migration
     const empty = run("--check", "--migrations", "migrations");
     expect(empty.status).toBe(1);
