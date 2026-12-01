@@ -1777,6 +1777,46 @@ describe("verified user field sources", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+  test("a field only a UserField declares reaches a session caller's fields, typed; a wrong value is refused", async () => {
+    const app = await makeApp({
+      localOnly: true,
+      additionalFields: { duties: { type: "string[]", required: false, input: false } },
+    });
+    const { cookie, userId } = await app.signIn();
+    const { internalAdapter } = await app.auth.$context;
+    const doc = (kind: string, name: string, spec: object) =>
+      JSON.stringify({ apiVersion: "cms.mantle.aotter.net/v2", kind, metadata: { name }, spec });
+    const files = await generateOrThrow("bun-sqlite", [
+      {
+        sourceId: "declared.yaml",
+        text: [
+          doc("Schema", "notes", {
+            title: "Notes",
+            lifecycle: "operational",
+            schema: { type: "object", properties: { title: { type: "string" } } },
+          }),
+          doc("UserField", "duties", { type: "string", multiple: true, enum: ["orders", "refund_request"] }),
+        ].join("\n---\n"),
+      },
+    ]);
+    await mkdir(resolve(import.meta.dir, "apps/.generated"), { recursive: true });
+    const dir = await mkdtemp(resolve(import.meta.dir, "apps/.generated/auth-declared-"));
+    try {
+      await writeGenerated(dir, files);
+      const { userFields } = await import(resolve(dir, "generated.ts"));
+      await internalAdapter.updateUser(userId, { duties: ["orders"] } as never);
+      expect(fieldsOf(await resolveCaller(app.request({ cookie }), app.loader, { fields: userFields }))).toEqual({
+        duties: ["orders"],
+      });
+      await internalAdapter.updateUser(userId, { duties: ["anything"] } as never);
+      await expect(resolveCaller(app.request({ cookie }), app.loader, { fields: userFields })).rejects.toMatchObject({
+        code: "USER_FIELD_INVALID",
+        message: "User field 'duties' is outside its enum.",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   test("unsafe and missing sources fail before session resolution, even with customSession", async () => {
     for (const input of [true, undefined, "missing"] as const) {
       const app = await makeApp({

@@ -21,8 +21,10 @@ It loads no compiler, SQL parser or Node API.
 
 The schemaVersion 1 report contains:
 
-- `access`: `plan.access.userFields`, mapping declared user fields to their
-  type, multiplicity and optional enum.
+- `access`: `plan.access.userFields`, mapping every user field, inferred from a
+  `scope` or `restrict` or [declared](authorization.md#declared-user-fields) by a
+  `UserField`, to its type, multiplicity and optional enum, and a declaration's
+  `description`.
 - `targets`: MCP Tool-shaped objects with `name`, `title`, `description`,
   `inputSchema`, `annotations` and `_meta`. View and Procedure names follow
   MCP naming. Route inputs are plain objects with a name selector for known

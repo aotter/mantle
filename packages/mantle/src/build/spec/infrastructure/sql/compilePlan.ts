@@ -8,6 +8,7 @@ import {
   stepProgram,
   type HttpViewSource,
   type JsonSchema,
+  type LocalizedText,
   type ProcedureManifest,
   type TriggerSource,
 } from "../../domain/model/ManifestGrammar.js";
@@ -46,7 +47,7 @@ import { linkManifestSet, type LinkedManifestSet } from "../../domain/service/Ma
 import { d1Dialect as d1 } from "../../../d1/dialect.js";
 import { compileSql, relationNames, statementCount, type SqlDialect } from "./compileSql.js";
 import { parseRestrict, parseRowTemplate, type UserFieldSpec, type UserScope } from "../../domain/model/UserFields.js";
-import { registerUserField } from "../../domain/service/UserReferences.js";
+import { declareUserField, registerUserField } from "../../domain/service/UserReferences.js";
 import { SqlRefusal } from "../../domain/service/SqlRefusal.js";
 import { outName } from "../../../core/sql/run.js";
 import { protectedColumns } from "../../domain/service/SqlRowPolicy.js";
@@ -1008,6 +1009,30 @@ export async function compileLinkedPlan(
         : { source: spec.source as TriggerSource, procedure: spec.target.procedure },
     ]),
   );
+  // Declarations merge last, so each is checked against every use (ADR-0046, 2026-12-01 amendment).
+  const descriptions: Record<string, LocalizedText> = Object.create(null);
+  for (const { manifest: m, source } of linked.userFields) {
+    const { type, multiple = false, enum: values, description } = m.spec;
+    try {
+      declareUserField(userFields, m.metadata.name, {
+        type: type === "integer" ? "number" : type,
+        ...(type === "integer" ? { integer: true as const } : {}),
+        multiple,
+        ...(values ? { enum: values } : {}),
+      });
+    } catch (error) {
+      if (!(error instanceof SqlRefusal)) throw error;
+      diagnostics.push(
+        validateDiagnostic({
+          code: error.code,
+          severity: "error",
+          ...atSource(source, "/spec"),
+          message: error.message,
+        }),
+      );
+    }
+    if (description) descriptions[m.metadata.name] = description;
+  }
   const warnings: string[] = [];
   // A boolean field's values are true and false.
   for (const [field, spec] of Object.entries(userFields))
@@ -1062,7 +1087,9 @@ export async function compileLinkedPlan(
       views,
       procedures,
       triggers,
-      ...(Object.keys(userFields).length ? { access: { userFields, warnings } } : {}),
+      ...(Object.keys(userFields).length
+        ? { access: { userFields, warnings, ...(Object.keys(descriptions).length ? { descriptions } : {}) } }
+        : {}),
     },
   };
 }

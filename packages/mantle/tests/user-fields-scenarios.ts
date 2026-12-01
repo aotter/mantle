@@ -508,9 +508,9 @@ async function verifyEveryStore(
     "boolean OR term: { all: true } on the IN field is refused",
   );
   is(
-    await code(() => list(as("staff", { stores: ["s1"], allStores: { all: true } }))),
-    "AUTH_DENIED",
-    "boolean OR term: { all: true } on the boolean field is refused",
+    await code(async () => list(as("staff", { stores: ["s1"], allStores: { all: true } }))),
+    "USER_FIELD_INVALID",
+    "boolean OR term: { all: true } on the boolean field is refused when the caller is built",
   );
   is(await code(() => list({ kind: "anonymous" })), "UNAUTHENTICATED", "boolean OR term: anonymous is refused");
   const rename = (caller: Caller, title: string, to: string) =>

@@ -16,9 +16,10 @@ const invalid = (message: string): never => {
   throw new ContractError("USER_FIELD_INVALID", message, "auth:user", { status: 400 });
 };
 function valueOf(value: unknown, spec: UserField, field: string): UserValue {
-  if (isAllValues(value)) return Object.freeze({ all: true });
+  // A boolean holds true or false only; { all: true } is the "every value" state of a set.
   if (spec.type === "boolean")
     return typeof value === "boolean" ? value : invalid(`User field '${field}' must be true or false.`);
+  if (isAllValues(value)) return Object.freeze({ all: true });
   const scalar = (value: unknown): string | number => {
     if (typeof value !== spec.type) return invalid(`User field '${field}' must contain ${spec.type} values.`);
     if (typeof value === "number") {

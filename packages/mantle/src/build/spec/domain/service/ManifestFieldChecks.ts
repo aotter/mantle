@@ -108,7 +108,7 @@ export class ManifestParseError extends Error {
   }
 }
 
-export const KNOWN_KINDS: ReadonlySet<ManifestKind> = new Set(["Schema", "View", "Procedure", "Trigger"]);
+export const KNOWN_KINDS: ReadonlySet<ManifestKind> = new Set(["Schema", "View", "Procedure", "Trigger", "UserField"]);
 
 export const V01_TRIGGER_SOURCE_KINDS: ReadonlySet<string> = new Set(["http", "mcp"]);
 

@@ -181,8 +181,9 @@ export function resolveLocalizedText(
  * Four declarative atoms. Each maps 1-to-1 to a Postgres primitive — see
  * ADR-0001 / `docs/handbook/concepts/four-atoms.md` for the mapping. `Procedure`
  * is the only kind with a code seam (handler ref to consumer's TS file).
+ * `UserField` declares one caller field and no relation (ADR-0046, 2026-12-01 amendment).
  */
-export type ManifestKind = "Schema" | "View" | "Procedure" | "Trigger";
+export type ManifestKind = "Schema" | "View" | "Procedure" | "Trigger" | "UserField";
 
 export interface ManifestMetadata {
   /** Resource identifier, e.g. `posts`. Required. Globally unique within
@@ -534,9 +535,23 @@ export interface McpTriggerSource {
  *  — read endpoints are Views, not Procedures. */
 export type HttpMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 
+/* ─── UserField ─── */
+
+/** A user field the application reads in `authorize(target, caller)` though no `scope` or `restrict` names it. */
+export type UserFieldManifest = ManifestEnvelope<"UserField", UserFieldManifestSpec>;
+
+export interface UserFieldManifestSpec {
+  readonly type: "string" | "integer" | "number" | "boolean";
+  /** An array of values. Default false; a boolean is never multiple. */
+  readonly multiple?: boolean;
+  /** Every value the field may hold, of its `type`; not for a boolean. */
+  readonly enum?: readonly (string | number)[];
+  readonly description?: LocalizedText;
+}
+
 /* ─── Union ─── */
 
-export type Manifest = SchemaManifest | ViewManifest | ProcedureManifest | TriggerManifest;
+export type Manifest = SchemaManifest | ViewManifest | ProcedureManifest | TriggerManifest | UserFieldManifest;
 
 /** Storage-row metadata columns reserved across every Schema. Used by
  *  the View SQL compiler (to project them as native columns rather

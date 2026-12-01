@@ -8,6 +8,7 @@ import {
   type ProcedureManifest,
   type SchemaManifest,
   type TriggerManifest,
+  type UserFieldManifest,
   type ViewManifest,
 } from "../model/ManifestGrammar.js";
 import { checkTranslatesReferences } from "./CrossSchemaChecker.js";
@@ -36,6 +37,7 @@ export function validateManifestGraph(
   readonly views: readonly ViewManifest[];
   readonly procedures: readonly ProcedureManifest[];
   readonly triggers: readonly TriggerManifest[];
+  readonly userFields: readonly UserFieldManifest[];
 } {
   const diags: Diagnostic[] = [];
   const partitioned = partitionManifests(manifests);
@@ -46,6 +48,7 @@ export function validateManifestGraph(
   diags.push(...checkDuplicates("View", partitioned.views, filePaths));
   diags.push(...checkDuplicates("Procedure", partitioned.procedures, filePaths));
   diags.push(...checkDuplicates("Trigger", partitioned.triggers, filePaths));
+  diags.push(...checkDuplicates("UserField", partitioned.userFields, filePaths));
   diags.push(...checkSchemaReservedWireNames(partitioned.schemas, filePaths));
   diags.push(...checkCaseCollisions(partitioned.schemas, [...partitioned.views, ...partitioned.procedures], filePaths));
   diags.push(...checkReaderNames(partitioned.schemas, filePaths));
