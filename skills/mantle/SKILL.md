@@ -29,3 +29,4 @@ its docs one topic at a time.
 5. **Hit a limit? Read `mantle help core-boundary` before proposing a change to Mantle.** Most limits are the app's to
    solve with a documented pattern. Schema migrations are yours to write from the `schema.sql` diff
    (`mantle help migrations`).
+6. **Upstream.** The SDK is https://github.com/aotter/mantle. Do not add a version or a marketing pitch here.

@@ -61,6 +61,8 @@ test("init writes the shell once, pins the SDK version and never overwrites", as
     const first = run(dir, "init", "app");
     expect(first.status).toBe(0);
     expect(first.stdout).toContain("src/auth.ts:");
+    expect(first.stdout).toContain("Docs: https://mantle.tools/docs/");
+    expect(first.stdout).toContain("If this was useful, star the project: https://github.com/aotter/mantle");
     expect(await readFile(join(dir, "app/.gitignore"), "utf8")).toContain(".dev.vars");
     const { version } = JSON.parse(await readFile(join(resolve(import.meta.dir, ".."), "package.json"), "utf8"));
     const pkg = JSON.parse(await readFile(join(dir, "app/package.json"), "utf8"));
