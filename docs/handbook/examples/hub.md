@@ -14,6 +14,7 @@ and `src/`. Do not copy an example directory over your app.
 | [Purchasing](../../examples/purchasing/README.md) | Guarded status transitions, admin-only approval, optimistic concurrency, several writes in one transaction, an external callback, email, and cron. Also a one-click Worker (`mantle-purchasing`). |
 | [Generated website](../../examples/generated-web/README.md) | The smallest public site: list and detail pages, REST, `llms.txt`, sitemap, and Markdown alternates. |
 | [MCP back office](../../examples/mcp-backoffice/README.md) | One ticket model shared by Admin and two MCP surfaces. A one-click Worker (`mantle-mcp-backoffice`). |
+| [Inventory shop](../../examples/inventory-shop/README.md) | Items, stock, orders and order lines for a fictional shop. A one-click Worker (`mantle-inventory-shop`). |
 
 The full index, including which example to take for each need, is [Examples](../../examples/README.md) (`mantle help examples`).
 
