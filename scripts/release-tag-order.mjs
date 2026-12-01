@@ -123,21 +123,43 @@ if (process.argv[2] === "--self-test") {
     .split(/\n(?=  [a-z-]+:\n)/)
     .slice(1);
   const jobNames = jobs.map(job => job.match(/^  ([a-z-]+):/)[1]);
-  assert.deepEqual(jobNames, ["prepare", "publish", "mirror", "consumer", "promote", "release", "issues"]);
-  const needs = jobs.map(job =>
-    job
-      .match(/^    needs: \[(.+)\]$/m)?.[1]
-      .split(", ")
-      .at(-1),
+  const jobByName = Object.fromEntries(jobs.map((job, index) => [jobNames[index], job]));
+  assert.deepEqual(jobNames, [
+    "prepare",
+    "pack-checks",
+    "publish",
+    "mirror",
+    "consumer",
+    "promote",
+    "release",
+    "issues",
+  ]);
+  const needsByName = Object.fromEntries(
+    jobs.map((job, index) => [jobNames[index], job.match(/^    needs: \[(.+)\]$/m)?.[1].split(", ") ?? []]),
   );
   assert.deepEqual(
-    needs,
-    [undefined, "prepare", "publish", "mirror", "consumer", "promote", "release"],
-    "jobs form one chain",
+    needsByName,
+    {
+      prepare: [],
+      "pack-checks": [],
+      publish: ["prepare", "pack-checks"],
+      mirror: ["prepare", "publish"],
+      consumer: ["prepare", "publish"],
+      promote: ["prepare", "mirror", "consumer"],
+      release: ["prepare", "promote"],
+      issues: ["prepare", "release"],
+    },
+    "release DAG preserves pre-publish gates, parallel mirror/consumer verification, and promotion order",
   );
-  assert.match(jobs[6], /^    continue-on-error: true$/m);
-  assert.doesNotMatch(jobs.slice(0, 6).join("\n"), /continue-on-error:/);
-  assert.doesNotMatch(jobs[6], /id-token: write|packages: write|contents: write|npm |NODE_AUTH_TOKEN/);
+  assert.match(jobByName.issues, /^    continue-on-error: true$/m);
+  assert.doesNotMatch(
+    jobNames
+      .filter(name => name !== "issues")
+      .map(name => jobByName[name])
+      .join("\n"),
+    /continue-on-error:/,
+  );
+  assert.doesNotMatch(jobByName.issues, /id-token: write|packages: write|contents: write|npm |NODE_AUTH_TOKEN/);
   const oidcJobs = jobs.filter(job => /^      id-token: write/m.test(job));
   assert.deepEqual(
     oidcJobs.map(job => job.match(/^  ([a-z-]+):/)[1]),
@@ -155,9 +177,15 @@ if (process.argv[2] === "--self-test") {
       /pnpm|\bbun\b|npx|playwright|check-worker-consumer|npm (ci|install(?! --global --ignore-scripts "npm@)|run|test|exec)/,
     );
   }
-  assert.match(jobs[1], /Create immutable Core tag[\s\S]*npm publish "\$tgz"/);
-  assert.match(jobs[4], /npm dist-tag add "\$pkg@\$VERSION" "\$tag" \\\n\s+--registry https:\/\/registry\.npmjs\.org/);
-  assert.doesNotMatch(jobs[2] + jobs[3] + jobs[5], /registry\.npmjs\.org\/:_authToken|npm publish "\$tgz"/);
+  assert.match(jobByName.publish, /Create immutable Core tag[\s\S]*npm publish "\$tgz"/);
+  assert.match(
+    jobByName.promote,
+    /npm dist-tag add "\$pkg@\$VERSION" "\$tag" \\\n\s+--registry https:\/\/registry\.npmjs\.org/,
+  );
+  assert.doesNotMatch(
+    jobByName.mirror + jobByName.consumer + jobByName.release,
+    /registry\.npmjs\.org\/:_authToken|npm publish "\$tgz"/,
+  );
   assert.equal(existsSync(new URL("../.github/workflows/remove-mantle-release-dist-tag.yml", import.meta.url)), false);
 
   console.log("release self-test passed");

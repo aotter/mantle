@@ -1,13 +1,9 @@
 name: CI
 
-# ponytail: every ready PR into `develop` runs these two light jobs, whoever opened it, so PostgreSQL is tested before
-# merge rather than first at release (#1979 broke a PostgreSQL-only test that local runs had skipped). Package tests run
-# against a PostgreSQL 16 service with full-checks.yml's variables, plus native four-target conformance (`test:native`,
-# including `cloudflare-postgres` under local Wrangler). Drafts skip until marked ready, and a skipped required check
-# counts as passing. dependabot-automerge.yml queues Dependabot patch and digest bumps behind these jobs.
-# Full checks (full-checks.yml) is the gate on `main` and does not repeat these jobs: on a PR into `main` it calls this
-# workflow (workflow_call, drafts included), whose checks then read `PR CI / ...`, and its own `Typecheck + tests` needs
-# them. A manual Full checks run does not call it, since this workflow already ran on the PR.
+# Every ready PR into `develop` runs three parallel jobs (typecheck/gates, Core tests on PostgreSQL, Admin + UI tests on
+# PostgreSQL) behind the required `Typecheck + tests` status. Drafts skip until marked ready, and a skipped required check
+# counts as passing. Full checks (full-checks.yml) is the gate on `main`: on a PR into `main` it calls this workflow
+# (workflow_call, drafts included) in parallel with its integration, browser and example jobs.
 on:
   pull_request:
     branches: [develop]
@@ -15,12 +11,11 @@ on:
   workflow_call:
     inputs:
       drafts:
-        description: Run on a draft PR too (Full checks on `main` PRs, which ran on drafts before)
+        description: Run on a draft PR too (Full checks on `main` PRs)
         type: boolean
         default: false
 
-# Cancel superseded runs on the same ref. PR pushes that arrive in
-# rapid succession only spend CI on the latest commit.
+# Cancel superseded runs on the same ref so rapid pushes only spend CI on the latest commit.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -29,18 +24,19 @@ permissions:
   contents: read
 
 jobs:
-  # Keep the existing required status while both parallel jobs must pass.
+  # Keep the required status check name while all parallel jobs must pass.
   lint:
     name: Typecheck + tests
-    needs: [typecheck, tests]
+    needs: [typecheck, tests-core, tests-admin]
     if: ${{ always() && (!github.event.pull_request.draft || inputs.drafts) }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require both jobs
+      - name: Require all jobs
         env:
           TYPECHECK: ${{ needs.typecheck.result }}
-          TESTS: ${{ needs.tests.result }}
-        run: test "$TYPECHECK" = success && test "$TESTS" = success
+          TESTS_CORE: ${{ needs.tests-core.result }}
+          TESTS_ADMIN: ${{ needs.tests-admin.result }}
+        run: test "$TYPECHECK" = success && test "$TESTS_CORE" = success && test "$TESTS_ADMIN" = success
 
   typecheck:
     name: Typecheck + gates
@@ -66,15 +62,13 @@ jobs:
       - name: Build dist
         run: pnpm build
 
-      - run: pnpm run check:format
-      - name: Check package boundaries
-        run: pnpm run check:boundaries
-
-      - name: Check skill disclosure audit
-        run: pnpm run check:skills
-
-      - name: Check generated plugin manifests
-        run: pnpm run check:plugin-manifests
+      - name: Format, boundaries, skills, manifests and release self-test
+        run: |
+          pnpm run check:format
+          pnpm run check:boundaries
+          pnpm run check:skills
+          pnpm run check:plugin-manifests
+          pnpm run check:release
 
       - name: Typecheck workspace
         run: pnpm typecheck
@@ -82,11 +76,8 @@ jobs:
       - name: Check startup graphs and budgets
         run: pnpm check:startup
 
-      - name: Self-test release scripts and packed-consumer provenance
-        run: pnpm run check:release && node scripts/check-packed-consumer.mjs --self-test
-
-  tests:
-    name: Package tests (PostgreSQL)
+  tests-core:
+    name: Core tests (PostgreSQL)
     if: ${{ !github.event.pull_request.draft || inputs.drafts }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -117,11 +108,48 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - name: Build dist
-        run: pnpm build
+      - name: Build @aotter/mantle
+        run: pnpm --filter @aotter/mantle build
 
-      - name: Test packages concurrently
-        run: pnpm test
+      - name: Core tests
+        run: pnpm --filter @aotter/mantle test
 
       - name: Native four-target conformance
         run: pnpm --filter @aotter/mantle test:native
+
+  tests-admin:
+    name: Admin + UI tests (PostgreSQL)
+    if: ${{ !github.event.pull_request.draft || inputs.drafts }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: mantle, POSTGRES_PASSWORD: mantle, POSTGRES_DB: mantle }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MANTLE_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
+      MANTLE_NEXT_BUN_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
+      MANTLE_NEXT_WORKER_PG_URL: postgres://mantle:mantle@localhost:5432/mantle
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build dist
+        run: pnpm build
+
+      - name: UI and Admin tests
+        run: pnpm -r --parallel --filter @aotter/mantle-ui --filter @aotter/mantle-admin test

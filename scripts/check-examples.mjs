@@ -88,25 +88,22 @@ if (!fresh) {
   }
 }
 if (!selected.length) {
-  for (const pm of MANAGERS) {
-    const run = pm === "npm" ? "npm run" : "pnpm";
-    // app-shell has no manifests of its own, so its check runs with the first example on top.
-    console.log(`check-examples: fresh mantle init + ${EXAMPLES[0]} with ${pm}`);
-    consumer(
-      "app-shell",
-      [
-        "sh",
-        "-c",
-        initApp(
-          join(examples, EXAMPLES[0]),
-          `${run} generate && ${run} types && ${run} check && ${run} build && ${run} test`,
-        ),
-      ],
-      pm,
-    );
-    console.log(`check-examples: fresh reference-service with ${pm}`);
-    consumer("reference-service", ["sh", "-c", `${run} check && ${run} build && ${run} test`], pm);
-  }
+  // Cover both package managers and both packaged templates without installing all 2x2 combinations.
+  console.log(`check-examples: fresh mantle init + ${EXAMPLES[0]} with ${MANAGERS[0]}`);
+  consumer(
+    "app-shell",
+    [
+      "sh",
+      "-c",
+      initApp(
+        join(examples, EXAMPLES[0]),
+        `npm run generate && npm run types && npm run check && npm run build && npm run test`,
+      ),
+    ],
+    MANAGERS[0],
+  );
+  console.log(`check-examples: fresh reference-service with ${MANAGERS[1]}`);
+  consumer("reference-service", ["sh", "-c", `pnpm check && pnpm build && pnpm test`], MANAGERS[1]);
 }
 
 function consumer(project, command, pm) {

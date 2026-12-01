@@ -70,12 +70,12 @@
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node scripts/emit-auth-presentation.mjs && tsc -p tsconfig.lib.json && node ../../scripts/strip-comments.mjs tsconfig.lib.json && node scripts/bundle-compiler.mjs && node scripts/prune-declarations.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "bun test tests/*.test.ts && bun run test:compiler",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.compiler.json",
+    "test": "bun scripts/run-tests.ts && bun run test:compiler",
     "test:native": "bun scripts/verify-native.ts",
     "bench": "bun scripts/verify-native.ts --bench",
     "check:package": "bun run build && bun scripts/check-package.ts",
-    "test:compiler": "tsc --noEmit -p tsconfig.compiler.json && vitest run --config vitest.compiler.config.ts",
+    "test:compiler": "vitest run --config vitest.compiler.config.ts",
     "prepack": "node ../../scripts/sync-package-docs.mjs .",
     "postpack": "node ../../scripts/sync-package-docs.mjs . --clean",
     "check:startup": "bun scripts/check-size.ts --startup-only"
