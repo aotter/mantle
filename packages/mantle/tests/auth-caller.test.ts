@@ -726,6 +726,40 @@ describe("OAuth grant revocation and consent routes", () => {
       code: "UNAUTHENTICATED",
     });
   });
+  test("revoking a consent for a long client id ends only that client's unredeemed codes", async () => {
+    const app = await makeApp();
+    const { userId } = await app.signIn();
+    const { adapter } = await app.auth.$context;
+    const now = new Date(),
+      expiresAt = new Date(Date.now() + 60_000);
+    const long = "https://client.example.com/oauth/client-metadata.json";
+    for (const clientId of [long, "other-client"]) {
+      await adapter.create({
+        model: "oauthClient",
+        data: { clientId, name: clientId, redirectUris: [REDIRECT], createdAt: now, updatedAt: now },
+      });
+      await adapter.create({
+        model: "verification",
+        data: {
+          identifier: `code-${clientId}`,
+          value: JSON.stringify({ type: "authorization_code", userId, query: { client_id: clientId } }),
+          expiresAt,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+    const consent = await adapter.create<{ id: string }>({
+      model: "oauthConsent",
+      data: { clientId: long, userId, scopes: ["mcp"], resources: [AUDIENCE], createdAt: now, updatedAt: now },
+    });
+    expect(await oauthConsents(app.auth as never).revokeOAuthConsent(userId, consent.id)).toBe(true);
+    expect(
+      (await adapter.findMany<{ identifier: string }>({ model: "verification" }))
+        .map(v => v.identifier)
+        .filter(x => x.startsWith("code-")),
+    ).toEqual(["code-other-client"]);
+  });
   test("expired/deleted session and withdrawn scope fail on next bearer call", async () => {
     const app = await makeApp();
     const { cookie, userId } = await app.signIn();

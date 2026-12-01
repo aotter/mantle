@@ -432,9 +432,8 @@ async function endGrants(context: AuthContext, userId: string, clientId?: string
     const x = authCode(v);
     return x?.userId === userId && (!clientId || x.query.client_id === clientId);
   };
-  const codes = [userId, clientId]
-    .filter(x => x !== undefined)
-    .map(x => ({ field: "value", operator: "contains" as const, value: JSON.stringify(x) }));
+  // Narrow by user only: a client id can exceed the adapter's search length limit; `code` matches the client exactly.
+  const codes = [{ field: "value", operator: "contains" as const, value: JSON.stringify(userId) }];
   for (let offset = 0; ; ) {
     const page = await db.findMany<{ id: string; value: string }>({
       model: "verification",
