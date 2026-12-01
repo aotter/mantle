@@ -1,23 +1,21 @@
-# Cutaway while Admin is waiting for the one-time code. The code is whatever
-# wrangler just printed to dev.log for this run.
+# The dev log line, without the grep that found it.
 
 Output otp.mp4
-Require grep
 Set Shell bash
 Set FontFamily "JetBrains Mono"
-Set FontSize 14
-Set Width 1200
-Set Height 800
-Set Padding 16
+Set FontSize 24
+Set Width 1040
+Set Height 640
+Set Padding 20
+Set LineHeight 1.15
 Set Framerate 10
-Set TypingSpeed 10ms
+Set TypingSpeed 16ms
 Set Theme "Catppuccin Mocha"
-Set WaitTimeout 30s
+Set WaitTimeout 20s
 
 Hide
-Type "cd $WORK/my-app" Enter
-Type "clear" Enter
-Show
-Type "grep 'one-time code is' dev.log" Enter
+Type "source $MANTLE_RC" Enter
+Type "show_otp_line" Enter
 Wait+Screen /one-time code is [0-9]/
-Sleep 2.2s
+Show
+Sleep 1.5s

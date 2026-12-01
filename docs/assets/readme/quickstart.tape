@@ -1,29 +1,27 @@
-# Terminal half of the README quickstart GIF.
-# Regenerate with docs/assets/readme/record-quickstart.sh (it sets WORK and TICKETS_YAML).
-# Commands are the published @aotter/mantle@0.2.2 quickstart. Slow steps run hidden; their
-# real output is what Show holds on screen. Nothing here is played back from a saved log.
+# ~/ $ npx @aotter/mantle@0.2.2 init my-app
+# The shell (record-shell) adds npx --yes and prints only the version line.
 
 Output terminal.mp4
 Require npx
-Require grep
 Set Shell bash
 Set FontFamily "JetBrains Mono"
-Set FontSize 14
-Set Width 1200
-Set Height 800
-Set Padding 16
+Set FontSize 24
+Set Width 1040
+Set Height 640
+Set Padding 20
+Set LineHeight 1.15
 Set Framerate 10
-Set TypingSpeed 10ms
+Set TypingSpeed 16ms
 Set Theme "Catppuccin Mocha"
-Set WaitTimeout 180s
+Set WaitTimeout 90s
 
 Hide
-Type "cd $WORK && rm -rf my-app" Enter
+Type "source $MANTLE_RC" Enter
 Type "clear" Enter
+Sleep 100ms
 Show
-Type "npx --yes @aotter/mantle@0.2.2 init my-app" Enter
+Type "npx @aotter/mantle@0.2.2 init my-app" Enter
 Wait+Screen /Wrote the Mantle 0.2.2 app shell/
-Sleep 3s
-
-Type "cd my-app && grep @aotter/mantle package.json" Enter
 Sleep 1.8s
+Type "cd my-app" Enter
+Sleep 1s

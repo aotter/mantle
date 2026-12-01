@@ -66,7 +66,7 @@ Diagrams alone do not establish runtime health or successful deployment.
 
 ## Quickstart GIF
 
-`quickstart.gif` is the root README demo. It is a real `@aotter/mantle@0.2.2` quickstart: `init`, the tickets manifest from [the Worker quickstart](../../handbook/start/quickstart-worker.md), `pnpm generate`, local D1 `pnpm db:init`, and `pnpm dev` (`wrangler dev --local`). Admin sign-in uses the one-time code printed by that process. The opened ticket's subject is the quickstart's "Printer is jammed". The closing terminal runs `mantle help` and `mantle describe` from the app's installed 0.2.2 package. The last frame is a still card: Schemas, Views, Procedures, Triggers, and the repository URL.
+`quickstart.gif` is the root README demo. On screen the prompt is `~` or `~/my-app`, and the typed commands are `npx @aotter/mantle@0.2.2 init my-app`, `head -n 15 manifests/tickets.yaml`, `pnpm generate`, `pnpm db:init`, and `pnpm dev`. `pnpm generate` then prints the generated `CREATE TABLE "tickets"` and the compiled `INSERT INTO tickets` from that run. Admin sign-in uses the one-time code from the dev log. The opened ticket's subject is the quickstart's "Printer is jammed". MCP is a real JSON-RPC `tools/list` on `http://127.0.0.1:8787/mcp` (`tickets_by_state`) and `tools/call` `open_ticket` on `/mcp/admin`. The last frame is a still card: Schemas, Views, Procedures, Triggers, and the repository URL.
 
 Rebuild it from the repository root:
 
@@ -74,9 +74,9 @@ Rebuild it from the repository root:
 bash docs/assets/readme/record-quickstart.sh
 ```
 
-That script needs Node.js 22.22+, pnpm 9+, ffmpeg, Chrome, and [VHS](https://github.com/charmbracelet/vhs) 0.12 with `ttyd` on `PATH`. Playwright's video recorder looks for its own ffmpeg; the script points that path at the system binary. It reads the three `.tape` files next to this note. `WORK` defaults to `/tmp/mantle-quickstart-gif` and must stay under `/tmp`.
+That script needs Node.js 22.22+, pnpm 9+, ffmpeg, Chrome, and [VHS](https://github.com/charmbracelet/vhs) 0.12 with `ttyd` on `PATH`. It recreates `~/my-app` when that directory is missing or is already a `mantle-app` package. Playwright's video recorder looks for its own ffmpeg; the script points that path at the system binary.
 
-The GIF is assembled from those recordings. `pnpm install` runs between the init tape and the build tape: pnpm's default TTY reporter does not return inside VHS, and the storyboard already allows install to finish off screen. Later `pnpm` commands pass `--reporter=append-only` for the same reason; they still run the shell's `generate`, `db:init`, and `dev` scripts. Also kept off the held frames: the wait until `Ready on http://127.0.0.1:8787`, and Wrangler's per-statement JSON from `db:init` (the banner and "commands executed successfully" line are shown; the full log is `db-init.log` in the temp app). There is no GUI editor in the headless recorder; the manifest is copied from the quickstart and printed in the terminal. `/mcp` is a protocol endpoint, so the browser glance is `/admin/dev` and `/admin/dev/docs/mcp`. No Cloudflare login.
+`record-bashrc` is sourced off screen at the start of each tape. It adds `npx --yes`, pnpm's append-only reporter, the dev-log wait, and the MCP cookie and JSON-RPC body. None of that is typed. The manifest bytes are the tickets example in [the Worker quickstart](../../handbook/start/quickstart-worker.md). `pnpm install` runs off screen between init and the rest. `open_ticket` is the admin MCP surface from the manifest (`surface: admin`), so the call is `/mcp/admin`; public `/mcp` lists the view. No Cloudflare login.
 
 The published npm tarball does not include this file. `packages/mantle` lists `docs` in `files`, and `scripts/sync-package-docs.mjs` replaces that directory at pack time with the handbook, examples, and skill only. `docs/assets` is not in that list. `packages/mantle/scripts/check-package.ts` inspects the packed names.
 
