@@ -34,6 +34,27 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.4
+
+Pin the three Mantle packages to `0.2.3-alpha.4` and regenerate. Without the new manifests and options below, generated
+output, describe and every `targetHash` equal alpha.3's.
+
+- **Declared user fields (#2203; ADR-0046, amended 2026-12-01).** A `kind: UserField` manifest declares a user field
+  that no `scope` or `restrict` names, so a value used only in `authorize(target, caller)` reaches `caller.fields`,
+  validated by type, `multiple` and `enum`, and `mantle describe` lists it
+  ([declared user fields](../reference/authorization.md#declared-user-fields)). A declaration must agree with the field a
+  scope or restrict infers (`USER_FIELD_CONFLICT`); a matching one changes no `targetHash`. Row isolation stays in
+  `scope`/`restrict`.
+- **A boolean user field refuses `{ all: true }` when the caller is built.** Before, alpha.3 accepted it there and
+  refused it only when a bare restrict term bound the field (`AUTH_DENIED`); now an application caller gets 400
+  `USER_FIELD_INVALID` and a host caller 412 `HOST_CONTRACT`. A boolean field holds `true` or `false`.
+- **`mantle generate --migrations <dir>` (#2199; ADR-lite #2108, amended 2026-12-01).** Opt-in: `--check` fails, and
+  writing warns, until the newest migration in `<dir>` records the generated `schema.sql`'s sha256 in its leading
+  comment (`-- schema.sql sha256: <hex>`). It catches a forgotten migration, not a wrong one
+  ([fail CI on a forgotten migration](../guides/migrations.md#fail-ci-on-a-forgotten-migration)).
+- **Revoking an OAuth consent works for long client and user ids.** A URL-style client id, or a long custom user id,
+  made revoking a consent fail with "Search text is too long".
+
 ### Upgrading to 0.2.3-alpha.3
 
 Pin the three Mantle packages to `0.2.3-alpha.3` and regenerate. Nothing changes for an existing manifest: generated
