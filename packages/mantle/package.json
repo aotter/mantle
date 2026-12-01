@@ -118,7 +118,7 @@
     "vitest": "catalog:",
     "zod": "catalog:"
   },
-  "description": "Agent-native app SDK and backend compiler: YAML manifests to native SQL (SQLite, Cloudflare D1, PostgreSQL) and typed TypeScript; optional REST and MCP.",
+  "description": "Your agent writes YAML. Mantle compiles it into SQL, Admin, and MCP. Agent-native app SDK: YAML manifests to native SQL (SQLite, Cloudflare D1, PostgreSQL) and typed TypeScript; optional REST.",
   "keywords": [
     "mantle",
     "agent-native",
