@@ -11,7 +11,7 @@ take the pattern into your own manifests and `src/`. Do not copy an example dire
 | [Club events](./club-events/README.md) | Members who see and change only their own rows, no duplicates, capacity that never oversells, a handler that checks before writing, a member MCP tool, members-only sign-up. |
 | [Posts and revisions](../handbook/guides/revisions.md) | A focused recipe for live editing without downtime: editable revisions, frozen preview, atomic selection, immutable history and rollback. |
 | [Frontend MCP App](./frontend-mcp-app/README.md) | An application-owned interactive MCP App with its own frontend entry and authorized tools. |
-| [Purchasing](./purchasing/README.md) | An internal workflow: guarded status transitions, admin-only approval (Admin and admin MCP), optimistic concurrency, several writes in one transaction, an external API with a signed callback, email and cron; the employees' area is a React single-page app under `/app`. |
+| [Purchasing](./purchasing/README.md) | An internal workflow: guarded status transitions, admin-only approval (Admin and admin MCP), optimistic concurrency, several writes in one transaction, an external API with a signed callback, email and cron; the employees' area is a React single-page app under `/app`. Also a one-click Worker (`mantle-purchasing`); the supplier URL is optional. |
 | [Generated website](./generated-web/README.md) | The smallest public site: list and detail pages, REST, `llms.txt`, sitemap, Markdown alternates. |
 
 ## Built-in and custom Admin
@@ -53,7 +53,7 @@ rather than rebuilding the default forms in every app.
 If you do copy an example's files, delete what your app does not need. Copying club-events, for example, also brings its `members` allowlist and `src/signup.ts` (members-only sign-up); remove both, or restore the
 shell's allow-all `src/signup.ts`, unless sign-up should be invite-only. Purchasing brings its supplier callback
 (`src/routes.ts`, `src/supplier.ts`), email (`src/notify.ts`), cron (`src/schedule.ts` and `triggers.crons`), the
-employees' app (`src/client/`, `public/app/`) and its `wrangler.jsonc` secrets. `pnpm generate` and `tsc` point at leftovers that reference removed Schemas.
+employees' app (`src/client/`, `public/app/`) and its `wrangler.jsonc`. The supplier URL and webhook secret are optional. Copying the directory over an app also replaces that app's `package.json` with the 0.2.2 pin. `pnpm generate` and `tsc` point at leftovers that reference removed Schemas.
 
 The app shell and its business examples use two roles: `admin` (the admin layer) and `user`.
 

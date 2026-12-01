@@ -1,6 +1,12 @@
-# Copy to .dev.vars for local sign-in: one-time codes are printed to the wrangler log. Never deploy these values.
+# Copy to .dev.vars for local sign-in. One-time codes print in the wrangler log only while
+# PUBLIC_ORIGIN is a loopback http origin (127.0.0.1, localhost, ::1). Never deploy these values.
+#
+# First deploy: set BETTER_AUTH_SECRET and ADMIN_EMAIL. Leave PUBLIC_ORIGIN empty, deploy, then set
+# PUBLIC_ORIGIN to the workers.dev or custom origin (https://...) and deploy again.
 PUBLIC_ORIGIN=http://127.0.0.1:8787
 ADMIN_EMAIL=you@example.com
 BETTER_AUTH_SECRET=replace-with-a-random-32-byte-secret
-SUPPLIER_API_URL=http://127.0.0.1:9999/orders
-SUPPLIER_WEBHOOK_SECRET=replace-with-the-secret-the-supplier-signs-with
+
+# Optional full reference. Leave unset (the wrangler vars default to empty) to skip the supplier.
+# SUPPLIER_API_URL=http://127.0.0.1:9999/orders
+# SUPPLIER_WEBHOOK_SECRET=replace-with-the-secret-the-supplier-signs-with
