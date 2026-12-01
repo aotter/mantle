@@ -1,5 +1,21 @@
 # Examples
 
-Use the [quickstart](../start/quickstart-worker.md) to scaffold an app with `mantle init` and add a first manifest, [typed queries](../guides/typed-queries.md) for embedding, and [service composition](../cloudflare/service-entry.md) for optional surfaces.
+Start an app with `mantle init`, which writes the [app shell](../../examples/app-shell/README.md) once. The examples
+are references: find the need, read that example's manifest and source, and take the pattern into your own manifests
+and `src/`. Do not copy an example directory over your app.
 
-The runnable [reference service](https://github.com/aotter/mantle/tree/v0.2.3-alpha.4/docs/examples/reference-service) exercises the native package integration. See the [generated public website](../../examples/generated-web/README.md) for a native Worker example.
+| Example | Shows |
+|---|---|
+| [App shell](../../examples/app-shell/README.md) | Better Auth (email OTP, `admin` + `user`), one Worker fetch, Admin, MCP, REST, local acceptance. No business manifests. |
+| [Recipes](../../examples/recipes/README.md) | Publishing, translations, visitor pages, `llms.txt`, and R2 media. |
+| [Club events](../../examples/club-events/README.md) | Members who see and change only their own rows, capacity that never oversells, a member MCP tool, members-only sign-up. |
+| [Posts and revisions](../guides/revisions.md) | Editable revisions, frozen preview, atomic selection, immutable history, and rollback. |
+| [Frontend MCP App](../../examples/frontend-mcp-app/README.md) | An application-owned interactive MCP App with its own frontend entry and authorized tools. |
+| [Purchasing](../../examples/purchasing/README.md) | Guarded status transitions, admin-only approval, optimistic concurrency, several writes in one transaction, an external callback, email, and cron. |
+| [Generated website](../../examples/generated-web/README.md) | The smallest public site: list and detail pages, REST, `llms.txt`, sitemap, and Markdown alternates. |
+
+The full index, including which example to take for each need, is [Examples](../../examples/README.md) (`mantle help examples`).
+
+Use the [quickstart](../start/quickstart-worker.md) to scaffold an app and add a first manifest, [typed queries](../guides/typed-queries.md) to embed generated operations in an existing app, and [service composition](../cloudflare/service-entry.md) for optional surfaces.
+
+The [reference service](https://github.com/aotter/mantle/tree/v0.2.3-alpha.4/docs/examples/reference-service) is the release smoke test for packed packages, not a starting point. Its source lives in the tagged repository; it is not included in the npm docs.
