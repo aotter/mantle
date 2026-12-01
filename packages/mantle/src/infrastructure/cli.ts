@@ -172,6 +172,10 @@ try {
     const [target, destination, ...paths] = positionals;
     if (!target || !targets.includes(target as Target) || !destination || !paths.length || values.migrations === "")
       throw new Error(usage);
+    if (values.migrations !== undefined && resolve(values.migrations) === resolve(destination))
+      throw new Error(
+        `--migrations ${shown(values.migrations)} must not be the generate output directory (${shown(destination)}).`,
+      );
     // A shell leaves an unmatched glob as is; say what is missing instead of ENOENT.
     for (const path of paths)
       if (/[*?]/.test(path) && !existsSync(path))
