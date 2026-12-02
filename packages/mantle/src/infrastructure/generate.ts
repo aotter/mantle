@@ -359,7 +359,7 @@ export async function generateFromSources(
   if (!result.ok) return { ...result, diagnostics: result.diagnostics.map(explain) };
   const accessTargets = Object.fromEntries(report.targets.map(({ _meta: m }) => [m.id, { targetHash: m.targetHash }]));
   const gatewayFiles = generatedFiles({
-    "access-targets.ts": `import type { AccessTarget } from "@aotter/mantle/contracts";\nexport const targets: Readonly<Record<string, AccessTarget>> = ${JSON.stringify(accessTargets)};\n`,
+    "access-targets.ts": `import type { AccessTarget, UserFields } from "@aotter/mantle/contracts";\nexport const targets: Readonly<Record<string, AccessTarget>> = ${JSON.stringify(accessTargets)};\nexport const userFields: UserFields = ${JSON.stringify(compiled.plan.access?.userFields ?? {})};\n`,
   });
   const ddl = [
     ...(postgres ? postgresSchema : sqliteSchema)(compiled.plan.schemas),

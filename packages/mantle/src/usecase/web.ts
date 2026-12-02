@@ -47,7 +47,7 @@ export function emitWeb(plan: RuntimePlan, lowered: PlanLowered, target: Target)
             .join(" | ") || "never"
         } };`,
         "export function web<const P extends Record<string, Page<App>>, E = unknown>(options: Options<App, Database, P, E>): WebHandler<E, PageRow<App, P>> {",
-        `  return site<Database, E>(${plan.access ? `{...options, fields: ${q(plan.access.userFields)}, accessTargets: () => import("./access-targets.js").then(m => m.targets)}` : '{...options, accessTargets: () => import("./access-targets.js").then(m => m.targets)}'}, [${table.join(", ")}]);`,
+        `  return site<Database, E>({...options, fields: ${q(plan.access?.userFields ?? {})}, accessTargets: () => import("./access-targets.js")}, [${table.join(", ")}]);`,
         "}",
       ].join("\n") + "\n",
   };

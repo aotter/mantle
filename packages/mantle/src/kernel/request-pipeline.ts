@@ -137,8 +137,10 @@ export async function openPipeline(ctx: RequestContext | undefined, options: Pip
   };
   /** Forwarded props are the only authority in gateway mode, and a contract violation anywhere else. */
   const resolveForwarded = async () => {
-    if (!caller && forwarded(ctx, options.gateway))
-      caller = (await hostCallers()).gatewayCaller(ctx, options.gateway, options.fields);
+    if (!caller && forwarded(ctx, options.gateway)) {
+      const fields = options.fields ?? (await access?.userFields());
+      caller = (await hostCallers()).gatewayCaller(ctx, options.gateway, fields);
+    }
   };
   return {
     gateway: !!options.gateway,

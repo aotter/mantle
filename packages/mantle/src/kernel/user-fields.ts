@@ -19,7 +19,7 @@ export interface UserField {
   readonly enum?: readonly (string | number)[];
 }
 export type UserFields = Readonly<Record<string, UserField>>;
-import { valueFor, isHostCaller } from "./caller-identity.js";
+import { valueFor, isHostCaller, isFieldsOmitted } from "./caller-identity.js";
 import { isAllValues } from "./user-caller.js";
 /** Whether the caller holds `{ all: true }` for a field: its row-template term is dropped. */
 export const isAll = (caller: Caller, field: string): boolean => isAllValues(valueFor(caller, field));
@@ -31,10 +31,17 @@ export const scopedAll = <T>(value: T, caller: Caller): T =>
   JSON.parse(JSON.stringify(value), (_key, v) => (typeof v === "string" ? scoped(v, caller) : v));
 const missing = (caller: Caller, field: string): never => {
   if (isHostCaller(caller))
-    throw new ContractError("HOST_CONTRACT", `The target needs user field '${field}'.`, "", {
-      status: 412,
-      fields: { field },
-    });
+    throw new ContractError(
+      "HOST_CONTRACT",
+      isFieldsOmitted(caller)
+        ? `The target needs user field '${field}', but this gateway boundary omitted 'fields'. Use the generated boundary wrapper or pass userFields.`
+        : `The target needs user field '${field}'.`,
+      "",
+      {
+        status: 412,
+        fields: { field },
+      },
+    );
   if (caller.kind === "anonymous")
     throw new ContractError("UNAUTHENTICATED", `Rows scoped by '${field}' require an authenticated caller.`);
   throw new ContractError("AUTH_DENIED", `The caller has no value for '${field}', which scopes these rows.`);
