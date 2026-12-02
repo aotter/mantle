@@ -139,7 +139,7 @@ spec:
     auth: authOptions({ DB: undefined as never, ORIGIN: "https://app.example" }),
   });
   if (!generated.ok) throw Error(JSON.stringify(generated.diagnostics));
-  expect(generated.files["generated.ts"]).not.toContain("export const userFields");
+  expect(generated.files["generated.ts"]).toContain("export const userFields = {} as const;");
   const sql = generated.files["schema.sql"]!;
   const noEnv = await generateFromSources({
     target: "cloudflare-d1",

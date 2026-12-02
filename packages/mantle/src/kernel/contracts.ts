@@ -29,8 +29,13 @@ export interface AccessEvent {
   readonly reason?: string;
   readonly field?: string;
 }
+export type AccessTargetMap = Readonly<Record<string, AccessTarget>>;
+export interface AccessTargetsBundle {
+  readonly targets: AccessTargetMap;
+  readonly userFields?: import("./user-fields.js").UserFields;
+}
 export interface GatewayOptions {
-  readonly accessTargets?: () => Promise<Readonly<Record<string, AccessTarget>>>;
+  readonly accessTargets?: () => Promise<AccessTargetMap | AccessTargetsBundle>;
   readonly onAccess?: (event: AccessEvent) => void | Promise<void>;
 }
 

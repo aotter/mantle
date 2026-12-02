@@ -5,12 +5,17 @@ import {
   wire,
   type AccessEvent,
   type AccessTarget,
+  type AccessTargetMap,
+  type AccessTargetsBundle,
   type Caller,
   type GatewayOptions,
   type RequestContext,
 } from "./contracts.js";
 import { isHostCaller } from "./caller-identity.js";
 import { checkFresh } from "./caller-mode.js";
+
+const isBundle = (value: AccessTargetMap | AccessTargetsBundle): value is AccessTargetsBundle =>
+  typeof value.targets === "object" && value.targets !== null && !("targetHash" in value.targets);
 
 const logged = new WeakSet<NonNullable<GatewayOptions["onAccess"]>>();
 export function accessRequest(ctx: RequestContext | undefined, options: GatewayOptions) {
@@ -20,15 +25,19 @@ export function accessRequest(ctx: RequestContext | undefined, options: GatewayO
     id = "",
     meta: AccessTarget | undefined,
     finished: AccessEvent | undefined;
-  let targets: Promise<Readonly<Record<string, AccessTarget>>> | undefined;
+  let loaded: Promise<AccessTargetsBundle | undefined> | undefined;
+  const load = () => (loaded ??= options.accessTargets?.().then(raw => (isBundle(raw) ? raw : { targets: raw })));
   const fail = (code: string, status: number, field?: string): never => {
     throw new ContractError(code, code, id, { status, fields: field ? { field } : undefined });
   };
   return {
+    async userFields() {
+      return (await load())?.userFields;
+    },
     async select(target: string, resolved?: Caller) {
       id = target;
       caller = resolved;
-      const all = await (targets ??= options.accessTargets?.());
+      const all = (await load())?.targets;
       meta = all && Object.hasOwn(all, id) ? all[id] : undefined;
     },
     async check(readOnly: boolean) {
