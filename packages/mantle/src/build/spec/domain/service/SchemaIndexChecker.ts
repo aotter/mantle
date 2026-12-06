@@ -1,4 +1,4 @@
-import { RESERVED_ENTRY_COLUMNS, type SchemaManifest } from "../model/ManifestGrammar.js";
+import { RESERVED_ENTRY_COLUMNS, type LifecycleMode, type SchemaManifest } from "../model/ManifestGrammar.js";
 import type { DiagnosticCode } from "../../kernel/diagnostic.js";
 
 export type SchemaIndexAffinity = "TEXT" | "INTEGER" | "REAL";
@@ -47,7 +47,10 @@ const SOURCES = ["uniqueIndexes", "indexes"] as const;
  * This is deliberately internal to mantle-spec: parser, static validation,
  * DDL, and query helpers share the rules without adding a public catalog.
  */
-export function checkSchemaIndexes(manifest: SchemaManifest): SchemaIndexCheckResult {
+export function checkSchemaIndexes(
+  manifest: SchemaManifest,
+  defaultLifecycle: LifecycleMode = "publishing",
+): SchemaIndexCheckResult {
   const spec = manifest.spec as unknown as Record<string, unknown>;
   const schema = isRecord(spec["schema"]) ? spec["schema"] : {};
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
@@ -169,7 +172,7 @@ export function checkSchemaIndexes(manifest: SchemaManifest): SchemaIndexCheckRe
             continue;
           }
           // `status` exists only on a publishing Schema; storage creates no column for it otherwise
-          if (rawField === "status" && (spec["lifecycle"] ?? "publishing") !== "publishing") {
+          if (rawField === "status" && (spec["lifecycle"] ?? defaultLifecycle) !== "publishing") {
             valid = false;
             problems.push({
               category: "invalid",

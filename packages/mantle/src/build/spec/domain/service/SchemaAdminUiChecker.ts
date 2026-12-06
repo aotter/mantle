@@ -1,5 +1,5 @@
 import { navPlacementProblems } from "../model/AdminNav.js";
-import type { JsonSchema, SchemaManifest } from "../model/ManifestGrammar.js";
+import type { JsonSchema, LifecycleMode, SchemaManifest } from "../model/ManifestGrammar.js";
 import { RESERVED_ENTRY_COLUMNS, enumOptions, resolveMantleRef } from "../model/ManifestGrammar.js";
 import { checkSchemaIndexes } from "./SchemaIndexChecker.js";
 
@@ -23,7 +23,10 @@ const SCHEMA_UI_ROOTS = new Set(["fields", "list", "nav"]);
 const SCHEMA_LIST_KEYS = new Set(["filterField", "primaryField", "columns"]);
 const SCALAR_TYPES = new Set(["string", "number", "integer", "boolean"]);
 
-export function checkSchemaAdminUi(schema: SchemaManifest): {
+export function checkSchemaAdminUi(
+  schema: SchemaManifest,
+  defaultLifecycle: LifecycleMode = "publishing",
+): {
   readonly nav: SchemaNavPresentation | null;
   readonly problem?: SchemaAdminUiProblem;
 } {
@@ -64,13 +67,13 @@ export function checkSchemaAdminUi(schema: SchemaManifest): {
       );
     }
   }
-  const filterResult = list === undefined ? {} : checkListFilter(schema, config);
+  const filterResult = list === undefined ? {} : checkListFilter(schema, config, defaultLifecycle);
   if (filterResult.problem) return invalid(filterResult.problem);
 
   const primaryField = config["primaryField"];
   const columns = config["columns"];
   const declaresPresentation = primaryField !== undefined || columns !== undefined;
-  if (declaresPresentation && (schema.spec.lifecycle ?? "publishing") !== "operational") {
+  if (declaresPresentation && (schema.spec.lifecycle ?? defaultLifecycle) !== "operational") {
     return invalid(
       problem(
         "/spec/uiSchema/list",
@@ -271,6 +274,7 @@ export function checkFormUiSchema(
 function checkListFilter(
   schema: SchemaManifest,
   list: Record<string, unknown>,
+  defaultLifecycle: LifecycleMode,
 ): { readonly problem?: SchemaAdminUiProblem } {
   const field = list["filterField"];
   if (field === undefined) return {};
@@ -284,7 +288,7 @@ function checkListFilter(
       ),
     };
   }
-  if ((schema.spec.lifecycle ?? "publishing") !== "operational") {
+  if ((schema.spec.lifecycle ?? defaultLifecycle) !== "operational") {
     return {
       problem: problem(
         "/spec/uiSchema/list/filterField",
@@ -316,7 +320,9 @@ function checkListFilter(
       ),
     };
   }
-  const indexed = checkSchemaIndexes(schema).declarations.some(({ fields }) => fields[0]?.name === field);
+  const indexed = checkSchemaIndexes(schema, defaultLifecycle).declarations.some(
+    ({ fields }) => fields[0]?.name === field,
+  );
   if (!indexed) {
     return {
       problem: problem(

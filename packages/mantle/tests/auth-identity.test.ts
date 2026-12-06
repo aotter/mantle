@@ -153,18 +153,21 @@ async function app(
     },
     { method: "admin" },
   );
-  await auth.api.sendVerificationOTP({ body: { email: "s@example.test", type: "sign-in" } });
-  const signed = await auth.api.signInEmailOTP({ body: { email: "s@example.test", otp: sent }, returnHeaders: true });
-  const headers = new Headers({
-    cookie: signed.headers
-      .getSetCookie()
-      .map(c => c.split(";")[0])
-      .join("; "),
-  });
+  const signIn = async (email: string) => {
+    await auth.api.sendVerificationOTP({ body: { email, type: "sign-in" } });
+    const signed = await auth.api.signInEmailOTP({ body: { email, otp: sent }, returnHeaders: true });
+    return new Headers({
+      cookie: signed.headers
+        .getSetCookie()
+        .map(c => c.split(";")[0])
+        .join("; "),
+    });
+  };
+  const headers = await signIn("s@example.test");
   const directory = pg
     ? postgresIdentity(pg as unknown as Postgres, auth, admin, headers)
     : d1Identity(d1, auth, admin, headers);
-  return { sqlite, d1, auth, ctx, directory, options, headers };
+  return { sqlite, d1, auth, ctx, directory, options, headers, signIn };
 }
 test("keyed OTP hash, trusted ingress, profile guard and setup fail closed", async () => {
   expect(await hashEmailOtp(secret, "123456")).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -241,12 +244,30 @@ test("native member keysets forward/backward, scoped search and Better Auth acce
   for (const search of ["x".repeat(49), "%".repeat(25)])
     await expect(a.directory.listMembers({ search })).rejects.toMatchObject({ code: "INPUT_VALIDATION_FAILED" });
   await expect(a.directory.setUserRole("s", null)).rejects.toMatchObject({ code: "CONFLICT" });
+  // Real signed-in non-admin session (#2138): Better Auth resolves m0's session and refuses user:list.
+  const memberHeaders = await a.signIn("m0@example.test");
+  expect((await a.auth.api.getSession({ headers: memberHeaders }))?.user.id).toBe("m0");
   await expect(
-    d1Identity(a.d1, a.auth, fixtureCaller({ ...admin, role: "owner", admin: false }), new Headers()).listMembers(),
+    d1Identity(
+      a.d1,
+      a.auth,
+      fixtureCaller({ ...admin, subject: "m0", role: "user", admin: false }),
+      memberHeaders,
+    ).listMembers(),
+  ).rejects.toMatchObject({ code: "AUTH_DENIED" });
+  // Bearer-only request without a Better Auth session cookie is refused by the session-backed directory,
+  // and guardAuthAdminRequest refuses an OAuth credential caller directly.
+  const oauthCaller = fixtureCaller({ ...admin, credential: "oauth" });
+  await expect(
+    d1Identity(a.d1, a.auth, oauthCaller, new Headers({ authorization: "Bearer test-oauth-token" })).listMembers(),
   ).rejects.toMatchObject({ code: "AUTH_DENIED" });
   await expect(
-    d1Identity(a.d1, a.auth, fixtureCaller({ ...admin, credential: "oauth" }), new Headers()).listMembers(),
+    guardAuthAdminRequest(new Request("http://localhost/api/auth/admin/list-users"), () => oauthCaller),
   ).rejects.toMatchObject({ code: "AUTH_DENIED" });
+  // Missing session headers are refused even when an admin Caller is supplied.
+  await expect(d1Identity(a.d1, a.auth, admin, new Headers()).listMembers()).rejects.toMatchObject({
+    code: "AUTH_DENIED",
+  });
 });
 test("D1 bootstrap promotes one contender atomically; invitation revocation guards signed-in users", async () => {
   const a = await app();

@@ -52,7 +52,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
   const identity = async <K extends Exclude<keyof IdentityMethods, "adminRoles">>(
     context: Context<Env, Database>,
     key: K,
-  ): Promise<IdentityMethods[K]> => {
+  ): Promise<{ run: IdentityMethods[K]; directory: Partial<IdentityMethods> }> => {
     if ((await import("@aotter/mantle/host-caller")).isHostCaller(context.caller))
       throw new ContractError("AUTH_DENIED", "Host callers cannot manage members.", "admin");
     const directory = await options.identity?.directory?.(context),
@@ -61,7 +61,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       throw new ContractError("IDENTITY_NOT_CONFIGURED", "This identity operation is not configured.", "admin", {
         status: 501,
       });
-    return method.bind(directory) as IdentityMethods[K];
+    return { run: method.bind(directory) as IdentityMethods[K], directory };
   };
   const target = (name: "settings" | "media" | "identity", action: "read" | "create" | "update" | "delete") => () => ({
     kind: "site" as const,
@@ -150,10 +150,10 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       path: "/admin",
       target: target("identity", "read"),
       run: async c => {
-        const list = await identity(c, "listUsers");
+        const { run: list, directory } = await identity(c, "listUsers");
         return {
           users: (await list()).map(adminInfo),
-          adminRoles: (await options.identity?.directory?.(c))?.adminRoles ?? ["admin"],
+          adminRoles: directory.adminRoles ?? ["admin"],
         };
       },
     },
@@ -162,7 +162,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       path: "/members",
       target: target("identity", "read"),
       run: async c => {
-        const list = await identity(c, "listMembers"),
+        const { run: list, directory } = await identity(c, "listMembers"),
           q = c.url.searchParams,
           limit = Number(q.get("limit") ?? 50),
           search = q.get("search")?.trim() ?? "",
@@ -180,7 +180,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
         const result = await list({ limit, search, cursor, cursorDirection: direction as "forward" | "backward" });
         return {
           items: result.items.map(memberInfo),
-          adminRoles: (await options.identity?.directory?.(c))?.adminRoles ?? ["admin"],
+          adminRoles: directory.adminRoles ?? ["admin"],
           previous_cursor: result.previousCursor,
           next_cursor: result.nextCursor,
         };
@@ -192,7 +192,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       target: target("identity", "update"),
       run: async c => {
         const id = c.params.id!,
-          set = await identity(c, "setUserRole"),
+          { run: set } = await identity(c, "setUserRole"),
           { role } = await json(c);
         if (role !== null && (typeof role !== "string" || !roleName.test(role)))
           throw new ContractError("INPUT_VALIDATION_FAILED", "Role must be a role name or null.", "admin");
@@ -205,7 +205,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       path: "/admin/invitations",
       target: target("identity", "create"),
       run: async c => {
-        const invite = await identity(c, "inviteUser"),
+        const { run: invite } = await identity(c, "inviteUser"),
           input = await json(c),
           email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof input.role !== "string" || !roleName.test(input.role))
@@ -226,7 +226,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       target: target("identity", "delete"),
       run: async c => {
         const id = c.params.id!,
-          revoke = await identity(c, "revokeInvite");
+          { run: revoke } = await identity(c, "revokeInvite");
         if (!(await revoke(id)))
           throw new ContractError("CONFLICT", "Only an invitation nobody has signed in to can be revoked.", "admin");
         return { ok: true };

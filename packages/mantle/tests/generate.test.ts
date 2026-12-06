@@ -423,3 +423,51 @@ spec:
     db.close();
   }
 });
+
+test("JSON-only Procedure input bind does not emit unused timestamp in dialect values (#2139)", async () => {
+  const manifest = `apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: {name: notes}
+spec:
+  title: Notes
+  schema:
+    type: object
+    properties:
+      body: {type: object}
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: {name: add-note}
+spec:
+  title: Add note
+  input:
+    type: object
+    required: [body]
+    properties:
+      body: {type: object}
+  output:
+    type: object
+    properties:
+      id: {type: string}
+  handler:
+    sql: |
+      INSERT INTO notes (body) VALUES (input.body) RETURNING id
+`;
+  const generated = await generateFromSources({
+    target: "bun-sqlite",
+    sources: { sources: [{ sourceId: "json-bind.yaml", text: manifest }] },
+  });
+  if (!generated.ok) throw Error(JSON.stringify(generated.diagnostics));
+  expect(generated.files["generated.ts"]).not.toContain("DIALECT.timestamp");
+  const db = new Database(":memory:");
+  try {
+    db.exec(generated.files["schema.sql"]!);
+    const app = await loadGenerated(generated.files["generated.ts"]!);
+    const { results } = await app.procedures["add-note"](db, user("u1"), { body: { hello: "world" } });
+    expect(results[0]).toHaveLength(1);
+    const stored = db.query("SELECT body FROM notes WHERE id = ?").get(results[0][0].id) as { body: string };
+    expect(JSON.parse(stored.body)).toEqual({ hello: "world" });
+  } finally {
+    db.close();
+  }
+});

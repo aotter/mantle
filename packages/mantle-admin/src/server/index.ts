@@ -271,15 +271,20 @@ export function admin<Env, Database, Handlers = never>(
     typeof metadata.developerConsole === "function"
       ? await (metadata.developerConsole as () => unknown)()
       : metadata.developerConsole;
+  const allCollectionsOf = (m: Pick<Metadata, "collections" | "allCollections">) =>
+    m.allCollections ?? Object.fromEntries(m.collections.map(c => [c.name, c]));
   // only the developer-console route resolves and filters the snapshot
   const visibleMetadata = async (c: Context<Env, Database>, developer = false) => {
-    if (!options.authorize)
+    if (!options.authorize) {
+      const copy = { ...metadata };
       return {
-        ...metadata,
+        ...copy,
+        allCollections: allCollectionsOf(copy),
         views: sees(metadata.views, views, c.caller),
         operations: sees(metadata.operations, operations, c.caller),
         webmcp: catalogue,
       };
+    }
     return (await import("./authorization.js")).visibleMetadata(
       metadata,
       catalogue,
@@ -344,7 +349,7 @@ export function admin<Env, Database, Handlers = never>(
       run: c => {
         const result = (m: Metadata) => ({
           collections: m.collections,
-          allCollections: m.allCollections ?? Object.fromEntries(m.collections.map(c => [c.name, c])),
+          allCollections: allCollectionsOf(m),
         });
         return options.authorize ? visibleMetadata(c).then(result) : result(metadata);
       },
