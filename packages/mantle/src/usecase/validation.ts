@@ -1,15 +1,16 @@
 /** Compile boundary checks into each operation; no schema enters the request bundle. */
-import { INPUT_RULE_KEYWORDS, lookupLocalRef as lookup, rootRefChain, type JsonSchema } from "../build/compiler.js";
+import {
+  INPUT_RULE_KEYWORDS,
+  JSON_SCHEMA_KEYWORDS,
+  lookupLocalRef as lookup,
+  rootRefChain,
+  type JsonSchema,
+} from "../build/compiler.js";
 import { literal, q } from "../domain/entry.js";
 import { publishingInput } from "../domain/generated-tools.js";
 import { equal } from "../kernel/validation.js";
 const pointer = (key: string) => key.replace(/~/g, "~0").replace(/\//g, "~1");
-const supported = new Set([
-  ..."$defs $ref $schema $id type nullable properties required additionalProperties items enum const format pattern minLength maxLength minimum maximum exclusiveMinimum exclusiveMaximum multipleOf minItems maxItems x-mantle-maxBytes title description default readOnly writeOnly examples deprecated x-mantle-ref x-mcp-hint".split(
-    " ",
-  ),
-  ...INPUT_RULE_KEYWORDS,
-]);
+const supported = new Set<string>(JSON_SCHEMA_KEYWORDS);
 const shapes = "see docs/handbook/reference/surface.md";
 // YAML .inf and .nan parse to numbers that JSON writes as null.
 const finite = (value: unknown): boolean =>

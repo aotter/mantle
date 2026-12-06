@@ -580,4 +580,42 @@ export const INPUT_RULE_KEYWORDS = [
   "propertyNames",
 ] as const;
 
+/** JSON Schema keywords accepted by both manifest parsing and generated input validation. */
+export const JSON_SCHEMA_KEYWORDS = [
+  "$defs",
+  "$ref",
+  "$schema",
+  "$id",
+  "type",
+  "nullable",
+  "properties",
+  "required",
+  "additionalProperties",
+  "items",
+  "enum",
+  "const",
+  "format",
+  "pattern",
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minItems",
+  "maxItems",
+  "x-mantle-maxBytes",
+  "title",
+  "description",
+  "default",
+  "readOnly",
+  "writeOnly",
+  "examples",
+  "deprecated",
+  "x-mantle-ref",
+  "x-mcp-hint",
+  ...INPUT_RULE_KEYWORDS,
+] as const;
+
 export const RESERVED_PROCEDURE_INPUT_NAMES = [EXPECTED_VERSION_PROPERTY] as const;

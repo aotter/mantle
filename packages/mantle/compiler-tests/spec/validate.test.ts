@@ -1498,4 +1498,108 @@ spec:
     ]);
     expect(diagnostics.map(d => d.code)).toEqual(["VIEW_INPUT_RESERVED_NAME"]);
   });
+
+  it("#2170: rejects unknown JSON Schema keywords on Schema properties and Procedure inputs at the manifest pointer", () => {
+    const commaFlow = parseManifests([
+      `apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: slots }
+spec:
+  title: Ad slots
+  lifecycle: operational
+  schema:
+    type: object
+    additionalProperties: false
+    required: [name, cpm]
+    properties:
+      name: { type: string, minLength: 1 }
+      cpm: { type: integer, minimum: 1, title: CPM (NT$ per 1,000 impressions) }
+`,
+    ]);
+    expect(commaFlow.diagnostics).toHaveLength(1);
+    expect(commaFlow.diagnostics[0]).toMatchObject({
+      code: "INVALID_MANIFEST_ENVELOPE",
+      path: "manifest:doc/0#/spec/schema/properties/cpm/000 impressions)",
+    });
+    expect(commaFlow.diagnostics[0]!.message).toContain("unknown JSON Schema keyword '000 impressions)'");
+    expect(commaFlow.diagnostics[0]!.message).toContain("unquoted comma");
+
+    const bogus = parseManifests([
+      `apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: slots }
+spec:
+  title: Ad slots
+  lifecycle: operational
+  schema:
+    type: object
+    properties:
+      cpm: { type: integer, bogusKeyword: 3 }
+`,
+    ]);
+    expect(bogus.diagnostics).toHaveLength(1);
+    expect(bogus.diagnostics[0]).toMatchObject({
+      code: "INVALID_MANIFEST_ENVELOPE",
+      path: "manifest:doc/0#/spec/schema/properties/cpm/bogusKeyword",
+    });
+    expect(bogus.diagnostics[0]!.message).not.toContain("unquoted comma");
+
+    const procInput = parseManifests([
+      `apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: ping }
+spec:
+  input:
+    type: object
+    properties:
+      tag: { type: string, bogusRule: true }
+  handler:
+    sql: "SELECT 1 AS ok"
+`,
+    ]);
+    expect(procInput.diagnostics).toHaveLength(1);
+    expect(procInput.diagnostics[0]).toMatchObject({
+      code: "INVALID_MANIFEST_ENVELOPE",
+      path: "manifest:doc/0#/spec/input/properties/tag/bogusRule",
+    });
+
+    const procThen = parseManifests([
+      `apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: ping }
+spec:
+  input:
+    type: object
+    properties:
+      kind: { type: string }
+    if: { properties: { kind: { const: a } }, required: [kind] }
+    then: { bogusThen: true }
+  handler:
+    sql: "SELECT 1 AS ok"
+`,
+    ]);
+    expect(procThen.diagnostics).toHaveLength(1);
+    expect(procThen.diagnostics[0]).toMatchObject({
+      code: "INVALID_MANIFEST_ENVELOPE",
+      path: "manifest:doc/0#/spec/input/then/bogusThen",
+    });
+
+    const procOutput = parseManifests([
+      `apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: render }
+spec:
+  input: { type: object, additionalProperties: false }
+  output:
+    type: object
+    properties:
+      value:
+        oneOf:
+          - { type: string, contentMediaType: text/html }
+  handler:
+    ref: render
+`,
+    ]);
+    expect(procOutput.diagnostics).toEqual([]);
+  });
 });

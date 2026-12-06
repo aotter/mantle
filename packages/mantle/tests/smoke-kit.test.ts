@@ -221,3 +221,12 @@ test("the 0.2.2-alpha.7 kit's MCP helpers still pass against this Core", async (
   const called = await mcpHelper("/mcp/admin", "supplied-session", "read_inventory", {});
   expect([called.status, called.body.result.isError]).toEqual([200, true]);
 });
+
+test("#2159: smoke-kit resolves local wrangler via wrangler/package.json before falling back to pnpm exec", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../../../docs/examples/app-shell/smoke-kit.mjs", import.meta.url), "utf8");
+  expect(source).toContain('resolve("wrangler/package.json")');
+  expect(source).not.toContain('spawnSync("pnpm"');
+  expect(source).not.toContain('spawn("pnpm"');
+  expect(source).not.toContain('execFile)("pnpm"');
+});

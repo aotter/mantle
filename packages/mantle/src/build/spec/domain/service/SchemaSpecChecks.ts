@@ -1,6 +1,7 @@
 /** Schema.spec: its JSON Schema subset, local refs, indexes, search and Admin UI. */
 import {
   INPUT_RULE_KEYWORDS,
+  JSON_SCHEMA_KEYWORDS,
   LOCK_VERBS,
   MANTLE_BIND_KEYWORD,
   RESERVED_ENTRY_COLUMNS,
@@ -220,7 +221,6 @@ export function validateSchemaSpec(m: SchemaManifest, idx: number): SchemaManife
       );
     }
   }
-  validateJsonSchema(s["schema"], idx, "Schema", m.metadata.name, "/spec/schema");
   if (properties && typeof properties === "object" && !Array.isArray(properties)) {
     for (const [propertyName, property] of Object.entries(properties)) {
       if (!property || typeof property !== "object" || Array.isArray(property)) continue;
@@ -234,6 +234,7 @@ export function validateSchemaSpec(m: SchemaManifest, idx: number): SchemaManife
       }
     }
   }
+  validateJsonSchema(s["schema"], idx, "Schema", m.metadata.name, "/spec/schema");
   if ("lifecycle" in s) {
     const lc = s["lifecycle"];
     if (typeof lc !== "string" || !V01_LIFECYCLE_MODES.has(lc)) {
@@ -337,6 +338,9 @@ const UNSUPPORTED_JSON_SCHEMA_KEYWORDS = new Set([
   "unevaluatedProperties",
 ]);
 
+const KNOWN_JSON_SCHEMA_KEYWORDS = new Set<string>([...JSON_SCHEMA_KEYWORDS, "oneOf"]);
+const OUTPUT_ANNOTATION_KEYWORDS = new Set<string>(["contentMediaType", "contentEncoding", "$comment"]);
+
 export function validateJsonSchema(
   root: unknown,
   idx: number,
@@ -386,6 +390,22 @@ export function validateJsonSchema(
           );
         }
       }
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const keyword = keys[i]!;
+      if (KNOWN_JSON_SCHEMA_KEYWORDS.has(keyword)) continue;
+      if (basePointer === "/spec/output" && OUTPUT_ANNOTATION_KEYWORDS.has(keyword)) continue;
+      const prev = i > 0 ? value[keys[i - 1]!] : undefined;
+      const commaHint =
+        value[keyword] === null && typeof prev === "string"
+          ? " (in YAML flow style, an unquoted comma ends a string value; quote the string)"
+          : "";
+      throw new ManifestParseError(
+        `${kind} '${name}' has unknown JSON Schema keyword '${keyword}' at ${pointer}${commaHint}`,
+        idx,
+        `${pointer}/${escapeJsonPointerSegment(keyword)}`,
+      );
+    }
     if ("$ref" in value)
       refs.push([
         `${pointer}/$ref`,
@@ -541,6 +561,17 @@ export function validateJsonSchema(
         throw new ManifestParseError(`${kind} '${name}' oneOf must be a non-empty array`, idx, `${pointer}/oneOf`);
       }
       oneOf.forEach((child, index) => visit(child, `${pointer}/oneOf/${index}`, depth + 1));
+    }
+    const anyOf = value["anyOf"];
+    if (Array.isArray(anyOf)) {
+      anyOf.forEach((child, index) => {
+        if (child && typeof child === "object" && !Array.isArray(child))
+          visit(child, `${pointer}/anyOf/${index}`, depth + 1);
+      });
+    }
+    for (const branch of ["if", "then", "else"] as const) {
+      const sub = value[branch];
+      if (sub && typeof sub === "object" && !Array.isArray(sub)) visit(sub, `${pointer}/${branch}`, depth + 1);
     }
   };
   visit(root, basePointer, 0);
