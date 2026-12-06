@@ -1,0 +1,23 @@
+// The button applies migrations/ before generate runs. On the pinned 0.2.2 install they must match
+// generated/schema.sql and seed.sql. A newer SDK (the repo's example check) generates its own schema and skips this.
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
+
+const version = createRequire(import.meta.url)("@aotter/mantle/package.json").version;
+if (version !== "0.2.2") {
+  console.log(`check-migrations: skipped (installed @aotter/mantle@${version}, pin is 0.2.2)`);
+  process.exit(0);
+}
+const pairs = [
+  ["generated/schema.sql", "migrations/0001_initial.sql"],
+  ["seed.sql", "migrations/0002_seed.sql"],
+];
+for (const [generated, committed] of pairs) {
+  const left = readFileSync(generated, "utf8");
+  const right = readFileSync(committed, "utf8");
+  if (left !== right) {
+    console.error(`${committed} does not match ${generated}. Copy it again after generate.`);
+    process.exit(1);
+  }
+}
+console.log("check-migrations: 0.2.2 schema and seed match migrations/");
