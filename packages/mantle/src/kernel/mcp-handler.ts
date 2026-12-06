@@ -52,7 +52,7 @@ interface Refusal {
 /** The handler for `/mcp` (public tools) and `/mcp/admin` (tools for `admin` roles); other paths are undefined. */
 export function handler<Env, Database, Handlers>(
   tools: Tools<Env, Database, Handlers>,
-  options: Options<Env, Database> & Pick<PipelineOptions, "fields"> & { handlers?: Handlers },
+  options: Options<Env, Database, Handlers> & Pick<PipelineOptions, "fields"> & { handlers?: Handlers },
   apps: Partial<Record<string, AppLinks>> = {},
   reads: ReadCatalogue = [],
 ): (request: Request, env: Env, ctx?: RequestContext) => Promise<Response | undefined> {
@@ -60,6 +60,22 @@ export function handler<Env, Database, Handlers>(
   if (options.toolsPageSize !== undefined && !(Number.isInteger(options.toolsPageSize) && options.toolsPageSize > 0))
     throw new TypeError("mcp: toolsPageSize must be a positive integer.");
   const requiredScopes = options.requiredScopes ?? ["mcp"];
+  const extra = options.extraTools;
+  const staticPart = [...(Array.isArray(tools) ? tools : []), ...(Array.isArray(extra) ? extra : [])];
+  const staticTools = typeof tools === "function" || typeof extra === "function" ? undefined : staticPart;
+  const assertUnique = (list: readonly Tool<Database, Handlers>[], surface: string) => {
+    const seen = new Set<string>();
+    for (const tool of list) {
+      if (seen.has(tool.name)) throw new TypeError(`mcp: duplicate tool '${tool.name}' on '${surface}' surface.`);
+      seen.add(tool.name);
+    }
+  };
+  const isReadTool = (tool: Tool<Database, Handlers>) => isView(tool) || tool.readOnly === true;
+  const allReads: ReadCatalogue = [
+    ...reads,
+    ...(Array.isArray(extra) ? extra.filter(isReadTool).map(({ name, surface }) => ({ name, surface })) : []),
+    ...(options.extraReads ?? []),
+  ];
 
   const serve = draining(async (request: Request, env: Env, ctx?: RequestContext) => {
     const pipeline = await openPipeline(ctx, options);
@@ -94,21 +110,28 @@ export function handler<Env, Database, Handlers>(
       };
 
       const select = async () =>
-        (typeof tools === "function" ? await tools(request, env) : tools).filter(tool => tool.surface === surface);
-      // Dynamic admin tables stay behind the admin gate; cache classification uses generated metadata only.
+        (
+          staticTools ?? [
+            ...(typeof tools === "function" ? await tools(request, env) : tools),
+            ...(typeof extra === "function" ? await extra(request, env) : (extra ?? [])),
+          ]
+        ).filter(tool => tool.surface === surface);
+      // Dynamic admin tables stay behind the admin gate; cache classification uses generated metadata + tool.readOnly/extraReads.
       let selected = surface === "public" ? await select() : [];
 
       // A cookie's read-only hint and a host's target both come from the body, so those requests read it first.
       const body = bodyReader(request, pipeline.gateway);
       const cookieOnly = request.headers.has("cookie") && !request.headers.has("authorization");
       if (cookieOnly || pipeline.gateway) await body.read();
-      const readOnly = request.method === "POST" && readsOnly(body.messages, reads, surface);
+      const readOnly = request.method === "POST" && readsOnly(body.messages, allReads, surface);
 
       // Caller: resolve it, then apply the endpoint's own rules.
       let caller: Caller;
       try {
         // A request-bound admin table is not loaded to name the target of a caller who may not see it.
-        const mounted = typeof tools === "function" ? selected : tools.filter(tool => tool.surface === surface);
+        const mounted = staticTools
+          ? staticTools.filter(tool => tool.surface === surface)
+          : [...staticPart.filter(tool => tool.surface === surface), ...selected];
         const named = namedTool(body.parsed, mounted);
         await pipeline.select(
           named.tool?.target ? targetId(named.tool) : typeof named.name === "string" ? `mcp:${named.name}` : "mcp",
@@ -124,6 +147,7 @@ export function handler<Env, Database, Handlers>(
       }
 
       if (surface === "admin") selected = await select();
+      assertUnique(selected, surface);
       // Before per-caller filtering, so every caller of a deploy sees one catalogue version.
       const version = catalogueVersion(selected);
       const sdk = await import("@modelcontextprotocol/server");
@@ -164,6 +188,14 @@ export function handler<Env, Database, Handlers>(
       // Credentials: every call in a batch (2025-03-26 and earlier) is checked before any call runs, each tool once.
       const called = calledTools(body.messages, selected);
       for (const tool of called) {
+        if (cookieOnly && readOnly && !pipeline.host && !isReadTool(tool))
+          return challenge(
+            new ContractError("AUTH_DENIED", "Write tools require fresh caller authority.", targetId(tool), {
+              status: 403,
+            }),
+            undefined,
+            true,
+          );
         const refusal = credentialRefusal(caller, tool, requiredScopes, pipeline.host);
         if (refusal) return challenge(refusal.error, refusal.scope, refusal.bare);
       }

@@ -111,7 +111,7 @@ export function emitRest(
   return {
     "rest.ts": `${imports.join("\n")}
 export function rest<Env>(options: Options<Env, Database>${refs ? " & { handlers: Handlers }" : ""}): (request: Request, env: Env, ctx?: import("@aotter/mantle/contracts").RequestContext) => Promise<Response | undefined> {
-  return serve<Env, Database${refs ? ", Handlers" : ""}>(${list([...views, ...triggered])}, ${plan.access ? `{...options, fields: ${q(plan.access.userFields)}, accessTargets: () => import("./access-targets.js").then(m => m.targets)}` : '{...options, accessTargets: () => import("./access-targets.js").then(m => m.targets)}'});
+  return serve<Env, Database${refs ? ", Handlers" : ""}>(${list([...views, ...triggered])}, {...options, fields: ${q(plan.access?.userFields ?? {})}, accessTargets: () => import("./access-targets.js")});
 }
 `,
   };

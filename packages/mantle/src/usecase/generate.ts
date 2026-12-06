@@ -298,9 +298,8 @@ export function generate(input: GenerateInput): GenerateResult {
           'const _fresh = (caller: Caller, path: string) => "authenticatedAs" in caller && caller.authenticatedAs === "snapshot" ? import("@aotter/mantle/host-caller").then(m => m.checkFresh(caller, false, path)) : undefined;',
         ]
       : []),
-    ...(Object.keys(plan.access?.userFields ?? {}).length
-      ? [`export const userFields = ${q(plan.access!.userFields)} as const;`]
-      : []),
+    `export const userFields = ${q(plan.access?.userFields ?? {})} as const;`,
+    `export async function gatewayCaller(ctx: RequestContext | undefined, gateway: Gateway | undefined): Promise<Caller> { return (await import("${base}host-caller")).gatewayCaller(ctx, gateway, userFields); }`,
     ...declarations,
     `export const views = { ${views.join(", ")} };`,
     `export const procedures = { ${procedures.join(", ")} };`,
@@ -330,6 +329,8 @@ export function generate(input: GenerateInput): GenerateResult {
   const contracts = [
     ...(target.endsWith("postgres") ? ["type Postgres as Database", ...(views.length ? ["type Unsafe"] : [])] : []),
     "type Caller",
+    "type Gateway",
+    "type RequestContext",
     ...(/\bJsonText\b/.test(code) ? ["type JsonText"] : []),
     ...(hasHandlers ? ["ContractError"] : []),
     ...(/^  deny\(/m.test(code)

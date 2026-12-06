@@ -96,7 +96,15 @@ export function hostCaller(
     target: props.target as string | undefined,
     targetHash: props.targetHash as string | undefined,
   });
-  identities.set(caller, Object.freeze({ ...identities.get(base)!, admin: caller.admin, host: true }));
+  identities.set(
+    caller,
+    Object.freeze({
+      ...identities.get(base)!,
+      admin: caller.admin,
+      host: true,
+      ...(options.fields === undefined ? { fieldsOmitted: true as const } : {}),
+    }),
+  );
   return caller;
 }
 

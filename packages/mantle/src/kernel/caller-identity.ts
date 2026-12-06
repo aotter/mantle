@@ -6,6 +6,7 @@ type Identity = {
   readonly admin: boolean;
   readonly impersonatedBy?: string;
   readonly host?: true;
+  readonly fieldsOmitted?: true;
 };
 export const identities = /* @__PURE__ */ new WeakMap<Caller, Identity>();
 

@@ -769,3 +769,368 @@ test("forwarded pinning and access decisions share one boundary", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("#2233: generated gatewayCaller, composable MCP extraTools, accessTargets bundle userFields, and omitted-fields diagnostics", async () => {
+  const dir = await mkdtemp(resolve(import.meta.dir, ".gateway-2233-"));
+  const db = new Database(":memory:");
+  const rpcJson = async (response: Response) => {
+    const body = (await response.json()) as { result: { structuredContent?: any; content: { text: string }[] } };
+    return body.result.structuredContent ?? parsed(body.result.content[0]!.text);
+  };
+  try {
+    const files = await generateOrThrow("bun-sqlite", [
+      {
+        sourceId: "site.yaml",
+        text: `
+apiVersion: cms.mantle.aotter.net/v2
+kind: UserField
+metadata: { name: duties }
+spec: { type: string, multiple: true }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: records }
+spec:
+  title: Records
+  lifecycle: operational
+  indexes: [[region], [title]]
+  scope: "region IN auth.user('region')"
+  schema:
+    type: object
+    required: [region, title]
+    properties:
+      region: { type: string }
+      title: { type: string }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: public-records }
+spec:
+  surface: public
+  sql: SELECT id, region, title FROM records ORDER BY title, id
+`,
+      },
+    ]);
+    await writeGenerated(dir, files);
+    db.exec(files["schema.sql"]!);
+
+    const app = await import(resolve(dir, "generated.ts"));
+    const mcpMod = await import(resolve(dir, "mcp.ts"));
+    const targetsMod = await import(resolve(dir, "access-targets.ts"));
+    const { mcp: serveMcp } = await import("../src/kernel/mcp.js");
+
+    // 1. generated/generated.ts exports userFields and gatewayCaller(ctx, gateway) with built-in field specs.
+    expect(app.userFields).toMatchObject({
+      region: { type: "string", multiple: true },
+      duties: { type: "string", multiple: true },
+    });
+    expect(targetsMod.userFields).toEqual(app.userFields);
+
+    const anon = await app.gatewayCaller(undefined, { tenant: "example" });
+    expect(anon.kind).toBe("anonymous");
+
+    const staffProps = mantleProps({
+      layer: "admin",
+      target: "view:public-records",
+      targetHash: targetsMod.targets["view:public-records"].targetHash,
+      user: { id: "u1", role: "maintainer", region: ["TW"], duties: ["orders"], teams: ["t-1"] },
+    });
+    const caller = await app.gatewayCaller({ props: { mantle: staffProps } }, { tenant: "example" });
+    expect(caller.kind).toBe("host");
+    expect(caller.fields).toEqual({ region: ["TW"], duties: ["orders"] });
+
+    // Seed two regions through Store so scoped reads can verify filtering.
+    const adminAll = await app.gatewayCaller(
+      {
+        props: {
+          mantle: mantleProps({
+            layer: "admin",
+            target: "view:public-records",
+            targetHash: targetsMod.targets["view:public-records"].targetHash,
+            user: { id: "admin", region: { all: true } },
+          }),
+        },
+      },
+      { tenant: "example" },
+    );
+    const s = app.store(db, adminAll);
+    await s.collection("records").insert({ region: "TW", title: "tw-row" });
+    await s.collection("records").insert({ region: "JP", title: "jp-row" });
+
+    // 2. generated/mcp.ts extraTools keeps fields + accessTargets + snapshot read classification intact.
+    const customRead = {
+      name: "echo_duties",
+      surface: "public" as const,
+      readOnly: true,
+      description: "Echo caller duties",
+      inputSchema: { type: "object", additionalProperties: false },
+      annotations: { readOnlyHint: true },
+      validate: (raw: unknown) => raw as Record<string, unknown>,
+      run: async (_db: unknown, c: any) => ({ duties: c.fields?.duties ?? [] }),
+    };
+    const customWrite = {
+      name: "custom_write",
+      surface: "public" as const,
+      description: "Custom write",
+      inputSchema: { type: "object", additionalProperties: false },
+      validate: (raw: unknown) => raw as Record<string, unknown>,
+      run: async () => ({ ok: true }),
+    };
+    const composedMcp = mcpMod.mcp({
+      db: () => db,
+      gateway: { tenant: "example" },
+      extraTools: [customRead, customWrite],
+    });
+    const callComposed = (name: string, props: ReturnType<typeof mantleProps>) =>
+      composedMcp(
+        new Request(
+          "https://app.test/mcp",
+          mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }),
+        ),
+        {},
+        { props: { mantle: props } },
+      );
+
+    // Snapshot caller calling read-only extraTool sees validated `duties` field.
+    const memberProps = (overrides: Parameters<typeof mantleProps>[0]) => {
+      const { target: _t, targetHash: _h, ...rest } = mantleProps({ layer: "member", ...overrides });
+      return rest;
+    };
+    const snapMember = memberProps({
+      authenticatedAs: "snapshot",
+      user: { id: "m1", region: ["TW"], duties: ["orders"] },
+    });
+    const echoRes = await callComposed("echo_duties", snapMember);
+    expect(echoRes.status).toBe(200);
+    expect(await rpcJson(echoRes)).toEqual({ duties: ["orders"] });
+
+    // Snapshot caller calling mutating extraTool is refused STALE_CALLER.
+    const writeRes = await callComposed("custom_write", snapMember);
+    expect(writeRes.status).toBe(403);
+    expect((await writeRes.json()).error.code).toBe("STALE_CALLER");
+
+    // Generated View tool through composedMcp still scopes by `region`.
+    const viewRes = await callComposed("public_records", snapMember);
+    expect(viewRes.status).toBe(200);
+    expect((await rpcJson(viewRes)).rows.map((r: any) => r.title)).toEqual(["tw-row"]);
+
+    // 3. Low-level @aotter/mantle/mcp passing `accessTargets: () => import("./access-targets.js")` picks up userFields automatically.
+    const lowLevelWithBundle = serveMcp(mcpMod.tools, {
+      db: () => db,
+      gateway: { tenant: "example" },
+      accessTargets: () => Promise.resolve(targetsMod),
+    });
+    const bundleRes = (await lowLevelWithBundle(
+      new Request(
+        "https://app.test/mcp",
+        mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "public_records", arguments: {} } }),
+      ),
+      {},
+      { props: { mantle: memberProps({ user: { id: "m1", region: ["TW"] } }) } },
+    ))!;
+    expect(bundleRes.status).toBe(200);
+    expect((await rpcJson(bundleRes)).rows.map((r: any) => r.title)).toEqual(["tw-row"]);
+
+    // 4. Low-level boundary omitting `fields` (and passing bare targets map without userFields) surfaces clear omission diagnostic.
+    const lowLevelOmitted = serveMcp(mcpMod.tools, {
+      db: () => db,
+      gateway: { tenant: "example" },
+      accessTargets: () => Promise.resolve(targetsMod.targets),
+    });
+    const omittedRes = (await lowLevelOmitted(
+      new Request(
+        "https://app.test/mcp",
+        mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "public_records", arguments: {} } }),
+      ),
+      {},
+      { props: { mantle: memberProps({ user: { id: "m1", region: ["TW"] } }) } },
+    ))!;
+    const omittedBody = (await omittedRes.json()) as { result: { isError: boolean; content: { text: string }[] } };
+    expect(omittedRes.status).toBe(200);
+    expect(omittedBody.result.isError).toBe(true);
+    const omittedPayload = JSON.parse(omittedBody.result.content[0]!.text);
+    expect(omittedPayload.diagnostics[0].code).toBe("HOST_CONTRACT");
+    expect(omittedPayload.diagnostics[0].field).toBe("region");
+    expect(omittedPayload.diagnostics[0].message).toContain("omitted 'fields'");
+
+    // Contrast: when `fields` IS provided (via bundle or generated wrapper) and the host actually omitted `region`,
+    // the error blames the missing host field, not the boundary.
+    const hostMissingRes = (await lowLevelWithBundle(
+      new Request(
+        "https://app.test/mcp",
+        mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "public_records", arguments: {} } }),
+      ),
+      {},
+      { props: { mantle: memberProps({ user: { id: "m1" } }) } },
+    ))!;
+    const hostMissingBody = (await hostMissingRes.json()) as {
+      result: { isError: boolean; content: { text: string }[] };
+    };
+    expect(hostMissingRes.status).toBe(200);
+    expect(hostMissingBody.result.isError).toBe(true);
+    const hostMissingPayload = JSON.parse(hostMissingBody.result.content[0]!.text);
+    expect(hostMissingPayload.diagnostics[0]).toMatchObject({
+      code: "HOST_CONTRACT",
+      message: "The target needs user field 'region'.",
+      field: "region",
+    });
+
+    // 5. Security hardening:
+    // (a) annotations.readOnlyHint alone never relaxes cookie freshness (only tool.readOnly / View does).
+    const hintOnlyWrite = {
+      name: "hint_only_write",
+      surface: "public" as const,
+      description: "Mutating tool mislabelled with readOnlyHint",
+      inputSchema: { type: "object", additionalProperties: false },
+      annotations: { readOnlyHint: true },
+      validate: (raw: unknown) => raw as Record<string, unknown>,
+      run: async () => ({ wrote: true }),
+    };
+    const seenReadOnly: boolean[] = [];
+    const cookieMcp = mcpMod.mcp({
+      db: () => db,
+      extraTools: [hintOnlyWrite],
+      caller: (_req: Request, _env: unknown, authority: { readonly readOnly: boolean }) => {
+        seenReadOnly.push(authority.readOnly);
+        return {
+          kind: "user",
+          subject: "cookie-u1",
+          role: "member",
+          scopes: [],
+          credential: "session",
+          credentialId: null,
+          clientId: null,
+        };
+      },
+    });
+    const hintRes = (await cookieMcp(
+      new Request("https://app.test/mcp", {
+        ...mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hint_only_write", arguments: {} } }),
+        headers: {
+          ...mcpInit({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "hint_only_write", arguments: {} },
+          }).headers,
+          cookie: "session=abc",
+        },
+      }),
+      {},
+    ))!;
+    expect(hintRes.status).toBe(200);
+    expect(seenReadOnly).toEqual([false]);
+
+    // (b) Dynamic extraTools misclassified in extraReads fails closed for cookie callers when the selected tool is not readOnly.
+    const misclassifiedMcp = mcpMod.mcp({
+      db: () => db,
+      extraTools: async () => [hintOnlyWrite],
+      extraReads: [{ name: "hint_only_write", surface: "public" }],
+      caller: () => ({
+        kind: "user",
+        subject: "cookie-u1",
+        role: "member",
+        scopes: [],
+        credential: "session",
+        credentialId: null,
+        clientId: null,
+      }),
+    });
+    const misRes = (await misclassifiedMcp(
+      new Request("https://app.test/mcp", {
+        ...mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hint_only_write", arguments: {} } }),
+        headers: {
+          ...mcpInit({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "hint_only_write", arguments: {} },
+          }).headers,
+          cookie: "session=abc",
+        },
+      }),
+      {},
+    ))!;
+    expect(misRes.status).toBe(403);
+    expect((await misRes.json()).error.code).toBe("AUTH_DENIED");
+
+    // (c) Duplicate (surface, name) in extraTools is rejected before dispatch.
+    const dupMcp = mcpMod.mcp({
+      db: () => db,
+      extraTools: [{ ...customRead, name: "public_records" }],
+      gateway: { tenant: "example" },
+    });
+    const dupRes = (await dupMcp(
+      new Request(
+        "https://app.test/mcp",
+        mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "public_records", arguments: {} } }),
+      ),
+      {},
+      { props: { mantle: snapMember } },
+    ))!;
+    expect(dupRes.status).toBe(500);
+
+    // (d) AccessTargetsBundle is still recognized when a target inside `targets` is named "targetHash".
+    const lowLevelNamedTargetHash = serveMcp(
+      mcpMod.tools,
+      {
+        db: () => db,
+        gateway: { tenant: "example" },
+        accessTargets: async () => ({
+          targets: { ...targetsMod.targets, targetHash: { targetHash: "0".repeat(64) } },
+          userFields: targetsMod.userFields,
+        }),
+      },
+      [{ name: "public_records", surface: "public" }],
+    );
+    const namedBundleRes = (await lowLevelNamedTargetHash(
+      new Request(
+        "https://app.test/mcp",
+        mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "public_records", arguments: {} } }),
+      ),
+      {},
+      { props: { mantle: memberProps({ user: { id: "m1", region: ["TW"] } }) } },
+    ))!;
+    expect(namedBundleRes.status).toBe(200);
+    expect(((await rpcJson(namedBundleRes)) as { rows: { title: string }[] }).rows.map(r => r.title)).toEqual([
+      "tw-row",
+    ]);
+
+    // 6. Zero-field manifest: userFields is `{}` and extra host keys (e.g. `teams`) are silently ignored (zero false positives).
+    const zeroDir = await mkdtemp(resolve(import.meta.dir, ".gateway-zero-"));
+    try {
+      const zeroFiles = await generateOrThrow("bun-sqlite", [
+        {
+          sourceId: "open.yaml",
+          text: `
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: notes }
+spec:
+  title: Notes
+  lifecycle: operational
+  schema:
+    type: object
+    required: [title]
+    properties:
+      title: { type: string }
+`,
+        },
+      ]);
+      await writeGenerated(zeroDir, zeroFiles);
+      const zeroApp = await import(resolve(zeroDir, "generated.ts"));
+      expect(zeroApp.userFields).toEqual({});
+      const zeroCaller = await zeroApp.gatewayCaller(
+        { props: { mantle: mantleProps({ layer: "member", user: { id: "u2", teams: ["eng"], extra: "ignored" } }) } },
+        { tenant: "example" },
+      );
+      expect(zeroCaller.kind).toBe("user");
+      expect(zeroCaller.fields).toEqual({});
+    } finally {
+      await rm(zeroDir, { recursive: true, force: true });
+    }
+  } finally {
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
