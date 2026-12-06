@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "mantle-app",
+  "name": "mantle-recipes",
   "main": "dist/worker/index.js",
   "compatibility_date": "2026-09-01",
   "compatibility_flags": [
@@ -28,7 +28,7 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "mantle-app"
+      "database_name": "mantle-recipes"
     }
   ],
   // Recipe cover images (docs/handbook/cloudflare/media-r2.md). AGENT: create the bucket, serve its `committed/` prefix

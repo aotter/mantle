@@ -8,6 +8,11 @@ import type { HandlerContext } from "../generated/generated.js";
  * AGENT: use the supplier's real API, auth and payload.
  */
 export async function placeOrder(store: HandlerContext["store"], request: { id: string; title: string; amount: number }) {
+  // One-click deploy has no supplier. The request stays approved; the daily cron retries once a URL is set.
+  if (!env.SUPPLIER_API_URL) {
+    console.log(`[purchasing] SUPPLIER_API_URL unset; request ${request.id} stays approved`);
+    return false;
+  }
   let orderId: string;
   try {
     const response = await fetch(env.SUPPLIER_API_URL, {

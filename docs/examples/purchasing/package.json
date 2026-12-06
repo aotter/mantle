@@ -1,0 +1,58 @@
+{
+  "name": "mantle-purchasing",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "mantle generate cloudflare-d1 generated manifests/*.yaml --auth src/auth.ts --entry src/index.ts --admin",
+    "validate": "mantle generate cloudflare-d1 generated manifests/*.yaml --auth src/auth.ts --entry src/index.ts --admin --check",
+    "types": "wrangler types --include-runtime=false",
+    "db:init": "wrangler d1 migrations apply DB --local",
+    "db:seed": "wrangler d1 execute DB --local --file seed.sql",
+    "build": "pnpm generate && node scripts/check-migrations.mjs && mantle bundle src/index.ts dist",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "test": "node --test generated/admin-mcp-app.check.mjs",
+    "dev": "wrangler dev --local --ip 127.0.0.1 --port 8787",
+    "check": "pnpm validate && wrangler types --include-runtime=false --check && node scripts/check-migrations.mjs && tsc --noEmit",
+    "smoke": "node smoke.mjs"
+  },
+  "cloudflare": {
+    "bindings": {
+      "BETTER_AUTH_SECRET": {
+        "description": "A new random value from `openssl rand -hex 32`. Never the local example."
+      },
+      "ADMIN_EMAIL": {
+        "description": "The first verified sign-in with this email becomes the admin."
+      },
+      "PUBLIC_ORIGIN": {
+        "description": "Leave empty on the first deploy. Then set the workers.dev or custom origin (`https://...`) and deploy again. Sign-in needs it."
+      }
+    }
+  },
+  "dependencies": {
+    "@aotter/mantle": "0.2.2",
+    "@aotter/mantle-ui": "0.2.2",
+    "@better-auth/cimd": "1.7.16",
+    "@better-auth/core": "1.7.16",
+    "@better-auth/mcp": "1.7.16",
+    "@better-auth/oauth-provider": "1.7.16",
+    "@better-auth/utils": "0.5.1",
+    "@modelcontextprotocol/ext-apps": "2.0.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "better-auth": "1.7.16",
+    "@aotter/mantle-admin": "0.2.2",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261027.1",
+    "@types/node": "^26",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "playwright-core": "1.62.1",
+    "typescript": "^6.0.3",
+    "wrangler": "4.153.0"
+  },
+  "engines": {
+    "node": ">=22.22"
+  }
+}

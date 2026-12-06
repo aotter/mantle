@@ -73,7 +73,7 @@ edit(
 );
 edit(
   "wrangler.jsonc",
-  /"d1_databases": \[\s*\{\s*"binding": "DB",\s*"database_name": "mantle-app"\s*\}\s*\]/,
+  /"d1_databases": \[\s*\{\s*"binding": "DB",\s*"database_name": "mantle-recipes"\s*\}\s*\]/,
   '"hyperdrive": [{ "binding": "HYPERDRIVE", "id": "00000000000000000000000000000001" }]',
 );
 writeFileSync(
