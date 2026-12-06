@@ -21,6 +21,7 @@ export {
   canonicalizeLocaleList,
   expandPolicyRequired,
   INPUT_RULE_KEYWORDS,
+  JSON_SCHEMA_KEYWORDS,
   lookupLocalRef,
   rootRefChain,
 } from "./spec/domain/index.js";

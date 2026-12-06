@@ -161,7 +161,7 @@ export function InteractionDialog({
     >
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
-        className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
+        className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-lg"
         closeLabel={t(language, "interaction.close")}
         {...(description ? {} : { "aria-describedby": undefined })}
       >

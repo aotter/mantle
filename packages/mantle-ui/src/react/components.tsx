@@ -243,7 +243,7 @@ export function OperationPanel(
     <form
       data-slot="operation-panel"
       aria-busy={busy || state.reading}
-      className="grid gap-4"
+      className="flex min-h-0 flex-1 flex-col gap-4"
       // Submit from script, never through the browser's form submission:
       // MCP hosts commonly sandbox Apps with `allow-scripts` but without
       // `allow-forms`, where a form submission is blocked outright.
@@ -260,54 +260,56 @@ export function OperationPanel(
         if (canSubmit) void controller.submit();
       }}
     >
-      <header className="grid gap-1">
+      <header className="grid shrink-0 gap-1 pe-6">
         <h2 className="text-base font-semibold">{props.title}</h2>
         {props.description ? <p className="text-muted-foreground text-sm">{props.description}</p> : null}
       </header>
-      {props.previewFields && state.reviewed ? (
-        <EntityPreview
-          entry={state.reviewed}
-          fields={props.previewFields}
+      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto pe-1">
+        {props.previewFields && state.reviewed ? (
+          <EntityPreview
+            entry={state.reviewed}
+            fields={props.previewFields}
+            labels={labels}
+            fieldLabel={props.fieldLabel}
+            fieldValue={props.fieldValue}
+          />
+        ) : null}
+        <fieldset disabled={busy || done} className="grid gap-3">
+          {props.children}
+        </fieldset>
+        {bound.length > 0 ? (
+          <section aria-label={labels.boundInputs} className="text-muted-foreground rounded-md border p-3 text-xs">
+            <p className="text-muted-foreground mb-1">{labels.boundInputs}</p>
+            <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-3">
+              {bound.map(([field, value]) => (
+                <div key={field} className="contents">
+                  <dt className="text-muted-foreground">{label(field)}</dt>
+                  <dd className="min-w-0 break-words">{show(props, field, value, labels.empty)}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ) : null}
+        <ChangeDiff
+          changes={controller.changes()}
           labels={labels}
           fieldLabel={props.fieldLabel}
           fieldValue={props.fieldValue}
         />
-      ) : null}
-      <fieldset disabled={busy || done} className="grid gap-3">
-        {props.children}
-      </fieldset>
-      {bound.length > 0 ? (
-        <section aria-label={labels.boundInputs} className="text-muted-foreground rounded-md border p-3 text-xs">
-          <p className="text-muted-foreground mb-1">{labels.boundInputs}</p>
-          <dl className="grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-3">
-            {bound.map(([field, value]) => (
-              <div key={field} className="contents">
-                <dt className="text-muted-foreground">{label(field)}</dt>
-                <dd className="min-w-0 break-words">{show(props, field, value, labels.empty)}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ) : null}
-      <ChangeDiff
-        changes={controller.changes()}
-        labels={labels}
-        fieldLabel={props.fieldLabel}
-        fieldValue={props.fieldValue}
-      />
-      {/* One live region that stays mounted, so screen readers announce each step. */}
-      <div aria-live="polite" className="grid gap-2">
-        <OperationStatus
-          controller={controller}
-          state={state}
-          labels={labels}
-          renderDiagnostic={props.renderDiagnostic}
-          fieldLabel={props.fieldLabel}
-          fieldValue={props.fieldValue}
-        />
-        <OperationOutcome state={state} labels={labels} renderResult={props.renderResult} />
+        {/* One live region that stays mounted, so screen readers announce each step. */}
+        <div aria-live="polite" className="grid gap-2">
+          <OperationStatus
+            controller={controller}
+            state={state}
+            labels={labels}
+            renderDiagnostic={props.renderDiagnostic}
+            fieldLabel={props.fieldLabel}
+            fieldValue={props.fieldValue}
+          />
+          <OperationOutcome state={state} labels={labels} renderResult={props.renderResult} />
+        </div>
       </div>
-      <footer className="flex justify-end gap-2">
+      <footer className="flex shrink-0 justify-end gap-2 border-t pt-3">
         {done ? (
           <button type="button" onClick={props.onClose} className="rounded-md border px-3 py-2 text-sm font-medium">
             {labels.close}

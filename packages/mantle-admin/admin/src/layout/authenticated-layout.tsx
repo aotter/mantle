@@ -211,7 +211,7 @@ function ShellFrame({
             ) : (
               <Slot name="Sidebar" Default={AppSidebar} props={{ brand, groups: nav }} />
             )}
-            <SidebarInset className="min-h-0 overflow-hidden">
+            <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
               {workspace === "developer" ? (
                 <Header title={pageTitle} />
               ) : (

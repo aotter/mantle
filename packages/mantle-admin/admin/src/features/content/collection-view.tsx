@@ -338,7 +338,7 @@ function CollectionList({
     ) : null;
 
   return (
-    <div>
+    <div className="min-w-0">
       {header}
       {createMutation.isError ? <ErrorBox error={createMutation.error} /> : null}
       {exportFile.isError ? <ErrorBox error={exportFile.error} /> : null}
@@ -506,7 +506,9 @@ function CollectionList({
                   direction={sortDirection}
                   href={sortHref(listPath, listState, "updatedAt", sortField, sortDirection)}
                 />
-                <TableHead>{t(language, "collection.table.actions")}</TableHead>
+                <TableHead className="sticky end-0 bg-[var(--app-base)] shadow-[-1px_0_0_0_var(--border)] rtl:shadow-[1px_0_0_0_var(--border)]">
+                  {t(language, "collection.table.actions")}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1009,6 +1011,8 @@ function EntryRowDisplay({
 
   return (
     <TableRow
+      className="group/row"
+      data-state={selected ? "selected" : undefined}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
       onPointerDown={prefetchEntry}
@@ -1148,7 +1152,7 @@ function EntryRowDisplay({
       <TableCell className="hidden text-muted-foreground md:table-cell">
         {formatTimestampMs(row.updated_at) ?? "-"}
       </TableCell>
-      <TableCell>
+      <TableCell className="sticky end-0 bg-[var(--app-base)] shadow-[-1px_0_0_0_var(--border)] rtl:shadow-[1px_0_0_0_var(--border)] group-hover/row:bg-[color-mix(in_srgb,var(--muted)_50%,var(--app-base))] group-has-aria-expanded/row:bg-[color-mix(in_srgb,var(--muted)_50%,var(--app-base))] group-data-[state=selected]/row:bg-muted">
         <div className="flex items-center gap-1">
           {canEdit ? (
             <Button asChild variant="ghost" size="icon-sm">
