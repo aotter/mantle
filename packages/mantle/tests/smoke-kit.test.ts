@@ -226,6 +226,8 @@ test("#2159: smoke-kit resolves local wrangler via wrangler/package.json before 
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../../../docs/examples/app-shell/smoke-kit.mjs", import.meta.url), "utf8");
   expect(source).toContain('resolve("wrangler/package.json")');
+  expect(source).toContain('join(dir, "node_modules", ".bin")');
+  expect(source).toContain('process.platform === "win32"');
   expect(source).not.toContain('spawnSync("pnpm"');
   expect(source).not.toContain('spawn("pnpm"');
   expect(source).not.toContain('execFile)("pnpm"');

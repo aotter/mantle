@@ -9,7 +9,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -85,8 +85,23 @@ export async function assertMcpDiscovery(endpoint, { tools, headers = {}, capabi
 }
 
 const database = "DB"; // the D1 binding (wrangler.jsonc d1_databases[0].binding), so renaming the database changes nothing here
-const env = { ...process.env, WRANGLER_SEND_METRICS: "false" };
 const appDir = dirname(fileURLToPath(import.meta.url));
+const binDirs = (() => {
+  const dirs = [];
+  for (let dir = appDir; ; dir = dirname(dir)) {
+    const bin = join(dir, "node_modules", ".bin");
+    if (existsSync(bin)) dirs.push(bin);
+    if (dirname(dir) === dir) break;
+  }
+  return dirs;
+})();
+const pathKey = process.platform === "win32" ? (Object.keys(process.env).find(key => key.toLowerCase() === "path") ?? "Path") : "PATH";
+const currentPath = process.env[pathKey];
+const env = {
+  ...process.env,
+  ...(binDirs.length ? { [pathKey]: [...binDirs, currentPath || dirname(process.execPath)].join(delimiter) } : {}),
+  WRANGLER_SEND_METRICS: "false",
+};
 const localWrangler = (() => {
   try {
     const req = createRequire(import.meta.url);
