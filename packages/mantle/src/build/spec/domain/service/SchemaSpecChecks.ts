@@ -7,6 +7,7 @@ import {
   RESERVED_ENTRY_COLUMNS,
   RESERVED_PROCEDURE_INPUT_NAMES,
   type JsonSchema,
+  type LifecycleMode,
   type SchemaManifest,
 } from "../model/ManifestGrammar.js";
 import {
@@ -22,7 +23,11 @@ import { checkSchemaSearchableFields } from "./SchemaSearchChecker.js";
 import { MAX_TTL_SECONDS, isTtlSeconds } from "./SqlTypes.js";
 import { parseRestrict, parseRowTemplate } from "../model/UserFields.js";
 
-export function validateSchemaSpec(m: SchemaManifest, idx: number): SchemaManifest {
+export function validateSchemaSpec(
+  m: SchemaManifest,
+  idx: number,
+  defaultLifecycle: LifecycleMode = "publishing",
+): SchemaManifest {
   const s = m.spec as unknown as Record<string, unknown>;
   rejectUnknownKeys(
     s,
@@ -51,7 +56,7 @@ export function validateSchemaSpec(m: SchemaManifest, idx: number): SchemaManife
   }
   validateLocalizedText(s["title"], idx, "/spec/title", "Schema.spec.title", true);
   validateLocalizedText(s["description"], idx, "/spec/description", "Schema.spec.description", false);
-  const indexProblem = checkSchemaIndexes(m).problems[0];
+  const indexProblem = checkSchemaIndexes(m, defaultLifecycle).problems[0];
   if (indexProblem) {
     throw new ManifestParseError(
       indexProblem.message,
@@ -73,7 +78,7 @@ export function validateSchemaSpec(m: SchemaManifest, idx: number): SchemaManife
           : "SCHEMA_SEARCH_INVALID",
     );
   }
-  const adminUiProblem = checkSchemaAdminUi(m).problem;
+  const adminUiProblem = checkSchemaAdminUi(m, defaultLifecycle).problem;
   if (adminUiProblem) {
     throw new ManifestParseError(adminUiProblem.message, idx, adminUiProblem.pointer, "SCHEMA_UI_INVALID");
   }
@@ -262,7 +267,7 @@ export function validateSchemaSpec(m: SchemaManifest, idx: number): SchemaManife
         "/spec/publishing/liveEdits",
         "SCHEMA_PUBLISHING_INVALID",
       );
-    if (s["lifecycle"] !== "publishing")
+    if ((s["lifecycle"] ?? defaultLifecycle) !== "publishing")
       throw new ManifestParseError(
         "Schema.spec.publishing applies only to lifecycle: publishing; an operational Schema already edits rows in place",
         idx,

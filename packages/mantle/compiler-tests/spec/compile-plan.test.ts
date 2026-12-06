@@ -515,3 +515,73 @@ spec:
     ]);
   });
 });
+
+describe("defaultLifecycle operational alignment (#2137)", () => {
+  const compileOp = (text: string) =>
+    compilePlan({ sources: [{ sourceId: "memory:op", text }] }, undefined, "operational");
+
+  it("accepts operational uiSchema.list (primaryField, columns, filterField) when lifecycle is omitted", async () => {
+    const manifest = `apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: {name: notes}
+spec:
+  title: Notes
+  indexes: [[state]]
+  schema:
+    type: object
+    properties:
+      label: {type: string}
+      state: {type: string, enum: [open, closed]}
+  uiSchema:
+    list:
+      primaryField: label
+      columns: [state]
+      filterField: state
+`;
+    const r = await compileOp(manifest);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.plan.schemas.notes?.publishing).toBe(false);
+  });
+
+  it("refuses indexes on undeclared status when lifecycle is omitted under operational default", async () => {
+    const manifest = `apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: {name: notes}
+spec:
+  title: Notes
+  indexes: [[status]]
+  schema:
+    type: object
+    properties: {label: {type: string}}
+`;
+    const r = await compileOp(manifest);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.diagnostics[0]).toMatchObject({
+        code: "SCHEMA_INDEX_INVALID",
+        path: "/spec/indexes/0/0",
+      });
+    }
+    // Under publishing default, status index remains valid.
+    const pub = await compilePlan({ sources: [{ sourceId: "memory:pub", text: manifest }] });
+    expect(pub.ok).toBe(true);
+  });
+
+  it("checks spec.publishing against effective defaultLifecycle when lifecycle is omitted", async () => {
+    const manifest = `apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: {name: notes}
+spec:
+  title: Notes
+  publishing: {liveEdits: true}
+  schema:
+    type: object
+    properties: {label: {type: string}}
+`;
+    const op = await compileOp(manifest);
+    expect(op.ok).toBe(false);
+    if (!op.ok) expect(op.diagnostics[0]?.code).toBe("SCHEMA_PUBLISHING_INVALID");
+    const pub = await compilePlan({ sources: [{ sourceId: "memory:pub", text: manifest }] });
+    expect(pub.ok).toBe(true);
+  });
+});

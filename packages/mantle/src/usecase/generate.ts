@@ -139,12 +139,8 @@ export function generate(input: GenerateInput): GenerateResult {
   /** A statement as a constant: its text and how to bind it. */
   const step = (s: LoweredStatement, path: string, fields: readonly string[], row = false) => {
     // a row op must change exactly one row; a set op whose step says `onNoRows: conflict` at least one (#1874)
-    const recipes = recipesOf(s, fields, message => refuse(path, message)),
-      probe = row && s.probe ? recipesOf(s.probe, fields, message => refuse(path, message)) : [];
-    for (const r of [...recipes, ...probe]) {
-      if (r.k === "now" || r.k === "cutoff") values.add(r.k);
-      else if (r.k === "input" && r.type) values.add(r.type === "date" ? "date" : "timestamp");
-    }
+    const recipes = recipesOf(s, fields, message => refuse(path, message), values),
+      probe = row && s.probe ? recipesOf(s.probe, fields, message => refuse(path, message), values) : [];
     // #1822: the lock probe the driver reads when this row write changes no row
     const locks = Object.fromEntries(
       (plan.schemas[s.schema ?? ""]?.locks ?? [])

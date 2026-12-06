@@ -1236,3 +1236,69 @@ test("#2198: siteRoutes() enforces authorize on settings, media, and identity re
   const patchWriteOnly = await (await call(denyReads, "PATCH", "/media/m1", {}))!.json();
   expect(patchWriteOnly).toEqual({ id: "m1" });
 });
+
+test("GET /bootstrap synthesizes allCollections fallback matching GET /collections with and without authorize (#2140)", async () => {
+  const { allCollections: _, ...withoutAll } = metadata;
+  const fetch = adminFunction(withoutAll, [], [], { db: () => ({}), caller: () => admin });
+  const bootstrap = await (await fetch(new Request("https://app.test/admin/api/bootstrap"), {}))!.json();
+  const collections = await (await fetch(new Request("https://app.test/admin/api/collections"), {}))!.json();
+  expect(bootstrap.allCollections).toEqual(collections.allCollections);
+  expect(Object.keys(bootstrap.allCollections)).toEqual(metadata.collections.map(c => c.name));
+
+  // With authorize filtering out collections, both endpoints still synthesize and filter identically.
+  const filteredFetch = adminFunction(withoutAll, [], [], {
+    db: () => ({}),
+    caller: () => admin,
+    authorize: target => target.kind !== "schema",
+  });
+  const authBootstrap = await (await filteredFetch(new Request("https://app.test/admin/api/bootstrap"), {}))!.json();
+  const authCollections = await (await filteredFetch(
+    new Request("https://app.test/admin/api/collections"),
+    {},
+  ))!.json();
+  expect(authBootstrap.allCollections).toEqual({});
+  expect(authBootstrap.allCollections).toEqual(authCollections.allCollections);
+});
+
+test("GET /admin and GET /members resolve options.identity.directory once per request (#2141)", async () => {
+  const { siteRoutes } = await import("../../src/server/site.js");
+  let directoryCalls = 0;
+  const opts = {
+    db: () => ({}),
+    caller: () => admin,
+    identity: {
+      directory: () => {
+        directoryCalls++;
+        return {
+          adminRoles: ["owner", "admin"],
+          async listUsers() {
+            expect(this.adminRoles).toEqual(["owner", "admin"]);
+            return [];
+          },
+          async listMembers() {
+            expect(this.adminRoles).toEqual(["owner", "admin"]);
+            return { items: [], previousCursor: null, nextCursor: null };
+          },
+          setUserRole: async () => true,
+          inviteUser: async () => ({ kind: "created" as const, id: "u1" }),
+          revokeInvite: async () => true,
+        };
+      },
+    },
+  };
+  const fetch = adminFunction(metadata, [], [], { ...opts, routes: siteRoutes(opts) });
+  const usersRes = await (await fetch(new Request("https://app.test/admin/api/admin"), {}))!.json();
+  expect(usersRes).toEqual({ users: [], adminRoles: ["owner", "admin"] });
+  expect(directoryCalls).toBe(1);
+
+  const membersRes = await (await fetch(new Request("https://app.test/admin/api/members"), {}))!.json();
+  expect(membersRes).toEqual({ items: [], adminRoles: ["owner", "admin"], previous_cursor: null, next_cursor: null });
+  expect(directoryCalls).toBe(2);
+
+  // Denied authorize rejects before resolving identity.directory.
+  const deniedOpts = { ...opts, authorize: () => false };
+  const deniedFetch = adminFunction(metadata, [], [], { ...deniedOpts, routes: siteRoutes(deniedOpts) });
+  expect((await deniedFetch(new Request("https://app.test/admin/api/admin"), {}))!.status).toBe(403);
+  expect((await deniedFetch(new Request("https://app.test/admin/api/members"), {}))!.status).toBe(403);
+  expect(directoryCalls).toBe(2);
+});

@@ -209,7 +209,7 @@ function parseOneStream(
     if (value == null) continue;
     try {
       entries.push({
-        manifest: normalizeManifest(validateEnvelope(value, docIndex), defaultLifecycle),
+        manifest: normalizeManifest(validateEnvelope(value, docIndex, defaultLifecycle), defaultLifecycle),
         source: sourceLocationForNode(source.sourceId, docIndex, "/", doc, lineCounter),
         sourceSpans: collectSourceSpans(doc.contents, lineCounter),
       });
@@ -258,7 +258,7 @@ function normalizeManifest(manifest: Manifest, defaultLifecycle: LifecycleMode):
   return manifest;
 }
 
-function validateEnvelope(raw: unknown, docIndex: number): Manifest {
+function validateEnvelope(raw: unknown, docIndex: number, defaultLifecycle: LifecycleMode = "publishing"): Manifest {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new ManifestParseError("manifest must be a YAML mapping", docIndex);
   }
@@ -299,7 +299,7 @@ function validateEnvelope(raw: unknown, docIndex: number): Manifest {
 
   switch (kind) {
     case "Schema":
-      return validateSchemaSpec(raw as SchemaManifest, docIndex);
+      return validateSchemaSpec(raw as SchemaManifest, docIndex, defaultLifecycle);
     case "View":
       return validateViewSpec(raw as ViewManifest, docIndex);
     case "Procedure":
