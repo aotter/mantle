@@ -1095,3 +1095,144 @@ test("developer metadata keeps a GET View Trigger only while its View is visible
   const names = (visible.developerConsole as typeof snapshot).logic.triggers.map(t => t.name);
   expect(names).toEqual(["rename-http", "report-get"]);
 });
+
+test("#2198: siteRoutes() enforces authorize on settings, media, and identity reads and mutations", async () => {
+  const { siteRoutes } = await import("../../src/server/site.js");
+  let dbCalls = 0;
+  let mutations = 0;
+  const seen: string[] = [];
+  const item = {
+    id: "m1",
+    purpose: "cover",
+    status: "committed",
+    mimeType: "image/png",
+    bytes: 10,
+    width: 10,
+    height: 10,
+    url: "https://cdn.example.test/m1.png",
+    alt: null,
+    caption: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    variants: [],
+  };
+  const baseOptions = {
+    db: () => {
+      dbCalls++;
+      return {};
+    },
+    caller: () => admin,
+    site: () =>
+      ({
+        read: async () => ({ brand: "B", title: "T", description: "D" }),
+        updateSettings: async () => {
+          mutations++;
+          return { brand: "B2", title: "T2", description: "D2" };
+        },
+        media: () => ({
+          createUpload: async () => {
+            mutations++;
+            return { uploadId: "g1" };
+          },
+          commitUpload: async () => {
+            mutations++;
+            return item;
+          },
+          list: async () => ({ rows: [item], nextCursor: null }),
+          get: async () => item,
+          update: async () => {
+            mutations++;
+            return item;
+          },
+          delete: async () => {
+            mutations++;
+            return { ok: true };
+          },
+        }),
+      }) as never,
+    media: {} as never,
+    identity: {
+      directory: () => ({
+        adminRoles: ["admin"],
+        listUsers: async () => [],
+        listMembers: async () => ({ items: [], previousCursor: null, nextCursor: null }),
+        setUserRole: async () => {
+          mutations++;
+          return true;
+        },
+        inviteUser: async () => {
+          mutations++;
+          return { kind: "created" as const, id: "u2" };
+        },
+        revokeInvite: async () => {
+          mutations++;
+          return true;
+        },
+      }),
+    },
+  };
+  const makeFetch = (authorize?: (target: Target, caller: Caller) => boolean) => {
+    const opts = { ...baseOptions, ...(authorize ? { authorize } : {}) };
+    return adminFunction(metadata, [], [], { ...opts, routes: siteRoutes(opts) });
+  };
+  const readOnly = makeFetch(target => {
+    seen.push(`${target.kind}:${target.name}:${target.action}`);
+    return target.action === "read";
+  });
+  const call = (fetch: ReturnType<typeof makeFetch>, method: string, path: string, body?: object) =>
+    fetch(
+      new Request("https://app.test/admin/api" + path, {
+        method,
+        headers: { origin: "https://app.test", ...(body ? { "content-type": "application/json" } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      }),
+      {},
+    );
+
+  // Read-only role can read settings, media, and identity.
+  for (const [method, path] of [
+    ["GET", "/site-settings"],
+    ["GET", "/media"],
+    ["GET", "/media/m1"],
+    ["GET", "/admin"],
+    ["GET", "/members"],
+  ] as const) {
+    expect((await call(readOnly, method, path))!.status).toBe(200);
+  }
+  const readsDbCalls = dbCalls;
+  seen.length = 0;
+
+  // Read-only role is refused 403 AUTH_DENIED on every siteRoutes() mutation before acquiring db.
+  for (const [method, path, body, expectedTarget] of [
+    ["PATCH", "/site-settings", { title: "New" }, "site:settings:update"],
+    ["POST", "/media/uploads", { purpose: "cover" }, "site:media:create"],
+    ["POST", "/media/uploads/g1/commit", {}, "site:media:create"],
+    ["PATCH", "/media/m1", { alt: "x" }, "site:media:update"],
+    ["DELETE", "/media/m1", undefined, "site:media:delete"],
+    ["PATCH", "/admin/u1/role", { role: "admin" }, "site:identity:update"],
+    ["POST", "/admin/invitations", { email: "a@b.test", role: "admin" }, "site:identity:create"],
+    ["DELETE", "/admin/invitations/i1", undefined, "site:identity:delete"],
+  ] as const) {
+    const res = (await call(readOnly, method, path, body))!;
+    expect(res.status).toBe(403);
+    expect((await res.json()).error.code).toBe("AUTH_DENIED");
+    expect(seen.at(-1)).toBe(expectedTarget);
+  }
+  expect(mutations).toBe(0);
+  expect(dbCalls).toBe(readsDbCalls);
+
+  // Without authorize, mutations remain unchanged.
+  const open = makeFetch();
+  expect((await call(open, "PATCH", "/site-settings", { title: "New" }))!.status).toBe(200);
+  expect((await call(open, "DELETE", "/media/m1"))!.status).toBe(200);
+  expect(mutations).toBe(2);
+
+  // Denied site:*:read hides capabilities on GET /site (and skips site.read()), and write-without-read media PATCH returns only { id }.
+  const dbBeforeDeniedSite = dbCalls;
+  const denyReads = makeFetch(target => target.action !== "read");
+  const siteJson = await (await call(denyReads, "GET", "/site"))!.json();
+  expect(siteJson.capabilities).toMatchObject({ siteSettings: false, media: false, identity: false });
+  expect(dbCalls).toBe(dbBeforeDeniedSite);
+  const patchWriteOnly = await (await call(denyReads, "PATCH", "/media/m1", {}))!.json();
+  expect(patchWriteOnly).toEqual({ id: "m1" });
+});

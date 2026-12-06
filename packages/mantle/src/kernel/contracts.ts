@@ -72,7 +72,7 @@ export type Caller =
 
 /** A selected boundary's application authorization target. */
 export type Target = {
-  kind: "view" | "procedure" | "schema";
+  kind: "view" | "procedure" | "schema" | "site";
   name: string;
   action?: "read" | "create" | "update" | "delete";
 };

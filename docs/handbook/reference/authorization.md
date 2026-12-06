@@ -17,7 +17,7 @@ requires:
 | `ctx.admin` | Caller is in the admin layer |
 | `{ ctx.auth.scope: "scope" }` | User scopes include that scope |
 
-Selected REST, MCP and Admin boundaries accept an optional `authorize(target, caller)` callback. `Target`, exported by `@aotter/mantle/contracts`, contains `kind` (`view`, `procedure` or `schema`) and the manifest `name`; Admin generic entry routes also supply `action` (`read`, `create`, `update` or `delete`). The callback runs after credentials and `requires` pass, before execution and row policy. A false result or rejected promise returns `AUTH_DENIED` (HTTP 403); a rejection with an `AUTH_DENIED` `ContractError` keeps its message (for example the role that may call the target), one with `status: 429` keeps its status and `retryAfter` ([limits and authorize](#limits-and-authorize)), and a synchronous exception is an internal error. MCP tool lists and Admin navigation metadata hide denied targets. Omitting the callback preserves existing behavior; direct generated typed functions do not invoke it.
+Selected REST, MCP and Admin boundaries accept an optional `authorize(target, caller)` callback. `Target`, exported by `@aotter/mantle/contracts`, contains `kind` (`view`, `procedure`, `schema` or `site`) and the target `name`; Admin generic entry routes and `siteRoutes()` (`settings`, `media`, `identity`) also supply `action` (`read`, `create`, `update` or `delete`). The callback runs after credentials and `requires` pass, before execution and row policy. A false result or rejected promise returns `AUTH_DENIED` (HTTP 403); a rejection with an `AUTH_DENIED` `ContractError` keeps its message (for example the role that may call the target), one with `status: 429` keeps its status and `retryAfter` ([limits and authorize](#limits-and-authorize)), and a synchronous exception is an internal error. MCP tool lists and Admin navigation metadata hide denied targets. Omitting the callback preserves existing behavior; direct generated typed functions do not invoke it.
 
 An impersonated session exposes `caller.impersonatedBy`, the real actor’s subject, only on the original branded Caller; applications decide impersonation policy in `authorize(target, caller)` ([caller conditions](#caller-conditions)).
 
@@ -34,8 +34,9 @@ system, which Core cannot verify for a gateway caller, so `requires` stays close
 fields for them (ADR-lite #1937). The application decides them in the `authorize(target, caller)` it passes to `rest`,
 `mcp`, `web` and `admin` (`Authorize` from `@aotter/mantle/contracts`; `true` allows).
 
-- **What it receives.** The target's `kind` (`view`, `procedure` or `schema`), its manifest `name` and, on Admin's
-  generic entry routes, `action`. On the Caller: `kind`, `subject`, `impersonatedBy` (the real actor, only on the
+- **What it receives.** The target's `kind` (`view`, `procedure`, `schema` or `site`), its `name` and, on Admin's
+  generic entry routes and `siteRoutes()` (`settings`, `media`, `identity`), `action`. (Admin media routes send
+  `{ kind: "site", name: "media", action }`, whereas MCP media tools send `{ kind: "procedure", name: "upload_media" | "find_media" }`, so policies that allow only reads or gate media by name should cover both.) On the Caller: `kind`, `subject`, `impersonatedBy` (the real actor, only on the
   original Caller of an impersonated session), `credential` and `credentialId` (for a session, the session id).
 - **Where it runs.** On the selected REST, MCP, web and Admin boundaries, after credentials and `requires`, before any
   database handle. A generated function called directly (`run(db, caller, input)`, or a View or Procedure a handler
