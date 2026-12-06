@@ -19,7 +19,7 @@ export interface UserField {
   readonly enum?: readonly (string | number)[];
 }
 export type UserFields = Readonly<Record<string, UserField>>;
-import { valueFor, isHostCaller, isFieldsOmitted } from "./caller-identity.js";
+import { identities, valueFor, isHostCaller } from "./caller-identity.js";
 import { isAllValues } from "./user-caller.js";
 /** Whether the caller holds `{ all: true }` for a field: its row-template term is dropped. */
 export const isAll = (caller: Caller, field: string): boolean => isAllValues(valueFor(caller, field));
@@ -33,7 +33,7 @@ const missing = (caller: Caller, field: string): never => {
   if (isHostCaller(caller))
     throw new ContractError(
       "HOST_CONTRACT",
-      isFieldsOmitted(caller)
+      identities.get(caller)?.fieldsOmitted
         ? `The target needs user field '${field}', but this gateway boundary omitted 'fields'. Use the generated boundary wrapper or pass userFields.`
         : `The target needs user field '${field}'.`,
       "",

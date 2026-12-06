@@ -206,7 +206,7 @@ export function emitMcp(
   return {
     ...files,
     "mcp.ts": `${[
-      `import { mcp as serve, type Options as McpOptions, type Tool, type Tools } from "@aotter/mantle/mcp";`,
+      `import { mcp as serve, type Options as McpOptions, type Tool } from "@aotter/mantle/mcp";`,
       databaseImport(target),
       ...(media ? ['import type { MediaStorageOption } from "@aotter/mantle/site";'] : []),
       'import type { Handlers } from "./generated.js";',
@@ -214,23 +214,13 @@ export function emitMcp(
       ...imports,
       ...[...shared].map(([schema, name]) => `const ${name} = ${schema};`),
     ].join("\n")}
-export type Options<Env = unknown> = McpOptions<Env, Database> & { handlers${refs ? "" : "?"}: Handlers; extraTools?: Tools<Env, Database, Handlers>; extraReads?: readonly { readonly name: string; readonly surface: string }[] }${media ? " & { media?: (env: Env) => MediaStorageOption }" : ""};
+export type Options<Env = unknown> = McpOptions<Env, Database, Handlers> & { handlers${refs ? "" : "?"}: Handlers }${media ? " & { media?: (env: Env) => MediaStorageOption }" : ""};
 /** The generated tools, exported so an app can compose them with its own tools and MCP Apps. */
 export const tools: readonly Tool<Database, Handlers>[] = [
 ${tools.map(({ fields, schema }) => `  { ${fields.map(field => (field === "inputSchema" ? `inputSchema: ${shared.get(schema) ?? schema}` : field)).join(", ")} },`).join("\n")}
 ];
 export function mcp<Env = unknown>(options: Options<Env>): (request: Request, env: Env, ctx?: import("@aotter/mantle/contracts").RequestContext) => Promise<Response | undefined> {
-  const { extraTools, extraReads, ...serveOptions } = options;
-  const extraReadList = [
-    ...(Array.isArray(extraTools) ? extraTools.filter(tool => tool.readOnly || tool.annotations?.readOnlyHint).map(tool => ({ name: tool.name, surface: tool.surface })) : []),
-    ...(extraReads ?? []),
-  ];
-  const resolvedTools: Tools<Env, Database, Handlers> = ${
-    media
-      ? `async (request, env) => [...tools, ...(serveOptions.media && new URL(request.url).pathname.replace(/\\/+$/, "") === "/mcp/admin" ? (await import("./mcp-media.js")).mediaTools<Handlers>(() => serveOptions.media!(env)) : []), ...(typeof extraTools === "function" ? await extraTools(request, env) : (extraTools ?? []))]`
-      : `typeof extraTools === "function" ? async (request, env) => [...tools, ...(await extraTools(request, env))] : extraTools?.length ? [...tools, ...extraTools] : tools`
-  };
-  return serve<Env, Database, Handlers>(resolvedTools, {...serveOptions, fields: ${q(plan.access?.userFields ?? {})}, accessTargets: () => import("./access-targets.js")}, ${media ? `[...${q(reads)}, ...(serveOptions.media ? ${q(mediaTools.filter(tool => tool.annotations.readOnlyHint).map(tool => ({ name: tool.name, surface: "admin" })))} : []), ...extraReadList]` : `[...${q(reads)}, ...extraReadList]`});
+  return serve<Env, Database, Handlers>(${media ? `async (request, env) => [...tools, ...(options.media && new URL(request.url).pathname.replace(/\\/+$/, "") === "/mcp/admin" ? (await import("./mcp-media.js")).mediaTools<Handlers>(() => options.media!(env)) : [])]` : "tools"}, ${plan.access ? `{...options, fields: ${q(plan.access.userFields)}, accessTargets: () => import("./access-targets.js")}` : `{...options, accessTargets: () => import("./access-targets.js")}`}, ${media ? `[...${q(reads)}, ...(options.media ? ${q(mediaTools.filter(tool => tool.annotations.readOnlyHint).map(tool => ({ name: tool.name, surface: "admin" })))} : [])]` : q(reads)});
 }
 `,
   };

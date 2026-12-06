@@ -15,7 +15,9 @@ import { isHostCaller } from "./caller-identity.js";
 import { checkFresh } from "./caller-mode.js";
 
 const isBundle = (value: AccessTargetMap | AccessTargetsBundle): value is AccessTargetsBundle =>
-  typeof value.targets === "object" && value.targets !== null && !("targetHash" in value.targets);
+  typeof value.targets === "object" &&
+  value.targets !== null &&
+  typeof (value.targets as { targetHash?: unknown }).targetHash !== "string";
 
 const logged = new WeakSet<NonNullable<GatewayOptions["onAccess"]>>();
 export function accessRequest(ctx: RequestContext | undefined, options: GatewayOptions) {

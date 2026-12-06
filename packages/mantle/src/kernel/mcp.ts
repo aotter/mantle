@@ -37,8 +37,12 @@ export interface McpIcon {
 }
 
 /** Options of a generated `mcp(...)`; it adds required `handlers` when the app declares ref Procedures. */
-export interface Options<Env, Database> extends GatewayOptions {
+export interface Options<Env, Database, Handlers = never> extends GatewayOptions {
   apps?: Readonly<Partial<Record<"public" | "admin", McpAppsSource | readonly McpAppsSource[]>>>;
+  /** Additional tools composed alongside generated tools while keeping generated `fields` and `accessTargets`. */
+  extraTools?: Tools<Env, Database, Handlers>;
+  /** Read-only tool descriptors for dynamic `extraTools` functions (static `extraTools` infer read-only automatically). */
+  extraReads?: readonly { readonly name: string; readonly surface: string }[];
   authorize?: Authorize;
   /**
    * With `authorize`: `"authorized"` (default) lists only the tools each caller may call, and resource HTML loaders get
@@ -216,7 +220,7 @@ export type Tools<Env, Database, Handlers = never> =
 /** The selected MCP routes; all request work loads only when an MCP request arrives. */
 export function mcp<Env, Database, Handlers = never>(
   tools: Tools<Env, Database, Handlers>,
-  options: Options<Env, Database> &
+  options: Options<Env, Database, Handlers> &
     Pick<import("./request-pipeline.js").PipelineOptions, "fields"> & { handlers?: Handlers },
   reads: readonly { readonly name: string; readonly surface: string }[] = [],
 ): (request: Request, env: Env, ctx?: RequestContext) => Promise<Response | undefined> {
@@ -224,32 +228,35 @@ export function mcp<Env, Database, Handlers = never>(
   // Check known static App configuration now; factories wait for the request caller gate.
   const linked: Partial<Record<string, ReturnType<typeof linkSurface>>> = {};
   const apps: Partial<Record<"public" | "admin", McpAppsSource | readonly McpAppsSource[]>> = {};
+  const isFn = (value: unknown): value is (...args: never[]) => unknown => typeof value === "function";
+  let all: readonly Tool<Database, Handlers>[] | undefined;
   for (const surface of ["public", "admin"] as const) {
     const declared = options.apps?.[surface];
-    if (declared) {
-      // Read each static contributor's resources getter once, including mixed arrays.
-      const sources = ((Array.isArray(declared) ? declared : [declared]) as readonly McpAppsSource[]).map(source =>
-        typeof source === "function" ? source : resourcesOf(source),
+    if (!declared) continue;
+    // Read each static contributor's resources getter once, including mixed arrays.
+    const sources = ((Array.isArray(declared) ? declared : [declared]) as readonly McpAppsSource[]).map(source =>
+      isFn(source) ? source : resourcesOf(source),
+    );
+    const fixed = resourcesOf(
+      sources.filter((source): source is Exclude<typeof source, (...args: never[]) => unknown> => !isFn(source)),
+    );
+    const dynamic = sources.some(isFn);
+    apps[surface] = dynamic ? sources : fixed;
+    // Known static conflicts still fail before any request or dynamic factory runs.
+    all ??= isFn(tools) || isFn(options.extraTools) ? undefined : [...tools, ...(options.extraTools ?? [])];
+    if (!all) linkApps(fixed);
+    else {
+      const current = linkSurface(
+        fixed,
+        all.filter(tool => tool.surface === surface),
       );
-      const fixed = resourcesOf(sources.filter(source => typeof source !== "function"));
-      const dynamic = sources.some(source => typeof source === "function");
-      apps[surface] = dynamic ? sources : fixed;
-      // Known static conflicts still fail before any request or dynamic factory runs.
-      if (typeof tools === "function") linkApps(fixed);
-      else {
-        const current = linkSurface(
-          fixed,
-          tools.filter(tool => tool.surface === surface),
-        );
-        if (!dynamic) linked[surface] = current;
-      }
+      if (!dynamic) linked[surface] = current;
     }
   }
   options = { ...options, apps, allowedOrigins: originHostnames(options.allowedOrigins) };
   return async (request, env, ctx) => {
     if (!/^\/mcp(?:\/admin)?\/*$/.test(new URL(request.url).pathname)) return;
-    const { handler } = await import("./mcp-handler.js");
-    serve ??= handler(tools, options, linked, reads);
+    serve ??= (await import("./mcp-handler.js")).handler(tools, options, linked, reads);
     return serve(request, env, ctx);
   };
 }

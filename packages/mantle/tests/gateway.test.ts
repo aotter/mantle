@@ -975,7 +975,128 @@ spec:
       field: "region",
     });
 
-    // 5. Zero-field manifest: userFields is `{}` and extra host keys (e.g. `teams`) are silently ignored (zero false positives).
+    // 5. Security hardening:
+    // (a) annotations.readOnlyHint alone never relaxes cookie freshness (only tool.readOnly / View does).
+    const hintOnlyWrite = {
+      name: "hint_only_write",
+      surface: "public" as const,
+      description: "Mutating tool mislabelled with readOnlyHint",
+      inputSchema: { type: "object", additionalProperties: false },
+      annotations: { readOnlyHint: true },
+      validate: (raw: unknown) => raw as Record<string, unknown>,
+      run: async () => ({ wrote: true }),
+    };
+    const seenReadOnly: boolean[] = [];
+    const cookieMcp = mcpMod.mcp({
+      db: () => db,
+      extraTools: [hintOnlyWrite],
+      caller: (_req: Request, _env: unknown, authority: { readonly readOnly: boolean }) => {
+        seenReadOnly.push(authority.readOnly);
+        return {
+          kind: "user",
+          subject: "cookie-u1",
+          role: "member",
+          scopes: [],
+          credential: "session",
+          credentialId: null,
+          clientId: null,
+        };
+      },
+    });
+    const hintRes = (await cookieMcp(
+      new Request("https://app.test/mcp", {
+        ...mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hint_only_write", arguments: {} } }),
+        headers: {
+          ...mcpInit({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "hint_only_write", arguments: {} },
+          }).headers,
+          cookie: "session=abc",
+        },
+      }),
+      {},
+    ))!;
+    expect(hintRes.status).toBe(200);
+    expect(seenReadOnly).toEqual([false]);
+
+    // (b) Dynamic extraTools misclassified in extraReads fails closed for cookie callers when the selected tool is not readOnly.
+    const misclassifiedMcp = mcpMod.mcp({
+      db: () => db,
+      extraTools: async () => [hintOnlyWrite],
+      extraReads: [{ name: "hint_only_write", surface: "public" }],
+      caller: () => ({
+        kind: "user",
+        subject: "cookie-u1",
+        role: "member",
+        scopes: [],
+        credential: "session",
+        credentialId: null,
+        clientId: null,
+      }),
+    });
+    const misRes = (await misclassifiedMcp(
+      new Request("https://app.test/mcp", {
+        ...mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hint_only_write", arguments: {} } }),
+        headers: {
+          ...mcpInit({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "hint_only_write", arguments: {} },
+          }).headers,
+          cookie: "session=abc",
+        },
+      }),
+      {},
+    ))!;
+    expect(misRes.status).toBe(403);
+    expect((await misRes.json()).error.code).toBe("AUTH_DENIED");
+
+    // (c) Duplicate (surface, name) in extraTools is rejected before dispatch.
+    const dupMcp = mcpMod.mcp({
+      db: () => db,
+      extraTools: [{ ...customRead, name: "public_records" }],
+      gateway: { tenant: "example" },
+    });
+    const dupRes = (await dupMcp(
+      new Request(
+        "https://app.test/mcp",
+        mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "public_records", arguments: {} } }),
+      ),
+      {},
+      { props: { mantle: snapMember } },
+    ))!;
+    expect(dupRes.status).toBe(500);
+
+    // (d) AccessTargetsBundle is still recognized when a target inside `targets` is named "targetHash".
+    const lowLevelNamedTargetHash = serveMcp(
+      mcpMod.tools,
+      {
+        db: () => db,
+        gateway: { tenant: "example" },
+        accessTargets: async () => ({
+          targets: { ...targetsMod.targets, targetHash: { targetHash: "0".repeat(64) } },
+          userFields: targetsMod.userFields,
+        }),
+      },
+      [{ name: "public_records", surface: "public" }],
+    );
+    const namedBundleRes = (await lowLevelNamedTargetHash(
+      new Request(
+        "https://app.test/mcp",
+        mcpInit({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "public_records", arguments: {} } }),
+      ),
+      {},
+      { props: { mantle: memberProps({ user: { id: "m1", region: ["TW"] } }) } },
+    ))!;
+    expect(namedBundleRes.status).toBe(200);
+    expect(((await rpcJson(namedBundleRes)) as { rows: { title: string }[] }).rows.map(r => r.title)).toEqual([
+      "tw-row",
+    ]);
+
+    // 6. Zero-field manifest: userFields is `{}` and extra host keys (e.g. `teams`) are silently ignored (zero false positives).
     const zeroDir = await mkdtemp(resolve(import.meta.dir, ".gateway-zero-"));
     try {
       const zeroFiles = await generateOrThrow("bun-sqlite", [
