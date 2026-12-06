@@ -68,7 +68,7 @@ See [agent setup](docs/handbook/guides/agent-setup.md) for supported editors and
 
 #### Start an application yourself
 
-Use Node.js **22.22+** and pnpm **9+**, and pin the SDK version:
+Use Node.js **22.22+** and pnpm **9+**, and pin the SDK version (pass a new directory name such as `my-app`, or `.` inside an already empty directory):
 
 ```sh
 npx @aotter/mantle@0.2.2 init my-app

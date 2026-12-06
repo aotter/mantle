@@ -69,6 +69,14 @@ for the deploy.
    away and [promotes the first admin](sign-in-methods.md#the-first-admin). Then verify the checklist below on the
    deployed host.
 
+### Deploy to Cloudflare buttons for examples
+
+When an example or template offers a "Deploy to Cloudflare" button (or any automated first-deploy flow from a repository subdirectory), the same Cloudflare and Mantle boundaries apply — an example is not a zero-setup app with authentication preconfigured:
+
+- **Self-contained subdirectory.** A monorepo subdirectory used as the deploy root must be self-contained, with its own `wrangler.jsonc`, `package.json`, and lockfile/dependencies rather than workspace-only references.
+- **D1 migrations target the binding name.** Run schema installation and D1 migrations against the Worker's binding name (`DB`) rather than a guessed database name, because automated provisioning may create a database with a different name.
+- **Secrets and `PUBLIC_ORIGIN` require an explicit configuration step.** Any secret listed in `secrets.required` blocks `wrangler deploy` until set (either before deploy or during the button's secret prompt). Because a new `workers.dev` origin is only known after the first upload, a one-click template must either leave `PUBLIC_ORIGIN` out of `secrets.required` for the initial upload and require setting `PUBLIC_ORIGIN` (plus redeploying) as a second step, or collect the target origin up front. In every case, configure `BETTER_AUTH_SECRET`, `PUBLIC_ORIGIN`, `ADMIN_EMAIL`, plus the chosen sign-in method's secrets and production email/sign-in delivery before relying on authentication.
+
 ## Production checklist
 
 1. Migrations are reviewed, rehearsed on a copy and applied in the order they need: additive ones before traffic reaches

@@ -28,13 +28,13 @@ For package README or package-local docs changes, prefer the matching area label
 
 | Label | Meaning |
 |---|---|
-| `area:runtime` | Core (`packages/mantle/src/core`): runtime, Store, ports, dispatcher; and the MCP and REST surfaces. |
-| `area:spec` | `packages/mantle/src/spec` and `src/cli`: manifest parsing, SQL compilation, validation, diagnostics, the CLI, spec types. |
-| `area:cf` | `packages/mantle/src/cloudflare` and `src/d1`: Workers host, D1/Hyperdrive/ASSETS wiring, Cloudflare deploy behavior. |
+| `area:runtime` | `@aotter/mantle` runtime (`packages/mantle/src/kernel`, `packages/mantle/src/auth`): Store, authorization, auth/OAuth, REST, MCP, and web surfaces. |
+| `area:spec` | `packages/mantle/src/build` (`packages/mantle/src/build/spec`, `packages/mantle/src/build/core`), `packages/mantle/src/domain`, `packages/mantle/src/usecase`, and `packages/mantle/src/infrastructure`: manifest parsing, SQL compilation, validation, diagnostics, codegen, and the CLI. |
+| `area:cf` | Cloudflare Workers host behavior, D1 driver (`packages/mantle/src/kernel/driver/d1.ts`, `packages/mantle/src/build/d1`), Hyperdrive, R2/ASSETS wiring, and deploy behavior. |
 | `area:skills` | `skills/*` agent briefs and install/extend/provision workflows. |
-| `area:admin-ui` | `packages/mantle-ui` (Admin SPA, components, kit, MCP App) and `packages/mantle/src/admin`. |
+| `area:admin-ui` | `packages/mantle-admin` (Admin server, SPA, developer workspace, MCP App) and `packages/mantle-ui` (pure UI components, kit, framework-free controller). |
 | `area:docs` | Repo-wide human docs, governance docs, ADR text, release docs, root README content, and cross-cutting documentation work. |
-| `area:adapter` | Host and dialect boundary work (`src/bun`, `src/postgres`, the dialect interface) and future adapters. |
+| `area:adapter` | Host and dialect boundary work (`packages/mantle/src/bun`, `packages/mantle/src/kernel/driver/postgres.ts`, `packages/mantle/src/kernel/dialect`, `packages/mantle/src/build/postgres`) and future adapters. |
 | `area:ci` | GitHub Actions, dependency automation, and repository checks. |
 | `area:starters` | **Legacy only.** Retired `aotter/mantle-starters` source and migration notes. Do not use for new Core work. |
 
@@ -55,13 +55,13 @@ For package README or package-local docs changes, prefer the matching area label
 Use these commands from a checked-out repo:
 
 ```bash
-gh label create "area:runtime" --description "Runtime package, ports, use cases, dispatcher, render, MCP runtime" --color "1d76db"
-gh label create "area:spec" --description "Spec package, manifest parsing, validation, diagnostics, CLI, types" --color "1d76db"
-gh label create "area:cf" --description "Cloudflare Workers adapter and bindings" --color "1d76db"
+gh label create "area:runtime" --description "Runtime kernel, auth, Store, REST, MCP, and web surfaces (packages/mantle)" --color "1d76db"
+gh label create "area:spec" --description "Manifest parsing, SQL compilation, validation, codegen, and CLI (packages/mantle)" --color "1d76db"
+gh label create "area:cf" --description "Cloudflare Workers, D1 driver, Hyperdrive, R2/ASSETS wiring, and deploy behavior" --color "1d76db"
 gh label create "area:skills" --description "Agent Skills and install/extend/provision workflows" --color "1d76db"
-gh label create "area:admin-ui" --description "React admin UI" --color "1d76db"
+gh label create "area:admin-ui" --description "Admin server, SPA, MCP App, and UI kit (packages/mantle-admin, packages/mantle-ui)" --color "1d76db"
 gh label create "area:docs" --description "Documentation and governance" --color "1d76db"
-gh label create "area:adapter" --description "Adapter boundary and future adapter work" --color "1d76db"
+gh label create "area:adapter" --description "Bun, PostgreSQL, and dialect boundary work (packages/mantle)" --color "1d76db"
 gh label create "area:ci" --description "CI, dependency automation, and repository checks" --color "1d76db"
 gh label create "area:starters" --description "Legacy only: retired mantle-starters source and migration" --color "cfd3d7"
 gh label create "breaking-change" --description "Semver-relevant breaking change" --color "b60205"
