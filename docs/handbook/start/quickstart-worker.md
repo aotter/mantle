@@ -3,10 +3,11 @@ description: Scaffold an app with `mantle init`, run it on a local D1, sign in a
 ---
 # Quickstart: an app on Workers
 
-Use Node.js 22.22 or newer and pnpm 9 or newer. In an empty directory:
+Use Node.js 22.22 or newer and pnpm 9 or newer. Pass a new directory name such as `my-app` (or `.` inside an already empty directory):
 
 ```sh
-npx @aotter/mantle@0.2.2 init .
+npx @aotter/mantle@0.2.2 init my-app
+cd my-app
 pnpm install
 ```
 
