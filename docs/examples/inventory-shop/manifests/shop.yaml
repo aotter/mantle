@@ -1,0 +1,206 @@
+# Harbor Supplies: items, stock, orders and order lines. Fake catalog only.
+# Placing an order decrements stock in this Procedure. Cancelling restores it.
+# No ledger, tax, or payments. References are model metadata, not database foreign keys.
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: items }
+spec:
+  title: Items
+  lifecycle: operational
+  checks: ["stock >= 0"]
+  uniqueIndexes: [[sku]]
+  indexes: [[name, id]]
+  searchableFields: [name, sku]
+  uiSchema: { list: { primaryField: name, columns: [sku, stock] } }
+  schema:
+    type: object
+    required: [sku, name, stock]
+    properties:
+      sku: { type: string, minLength: 1, maxLength: 40, title: SKU }
+      name: { type: string, minLength: 1, maxLength: 120, title: Name }
+      stock: { type: integer, minimum: 0, title: Stock }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: orders }
+spec:
+  title: Orders
+  lifecycle: operational
+  checks: ["matchedLines = lineCount", "orderStatus IN ('placed', 'cancelled')"]
+  indexes: [[authorId, createdAt, id], [orderStatus, createdAt, id]]
+  searchableFields: [orderStatus]
+  uiSchema: { list: { primaryField: orderStatus, columns: [lineCount] } }
+  schema:
+    type: object
+    readOnly: true
+    required: [orderStatus, lineCount, matchedLines]
+    properties:
+      orderStatus: { type: string, title: Status }
+      lineCount: { type: integer, minimum: 0 }
+      matchedLines: { type: integer, minimum: 0 }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: order_lines }
+spec:
+  title: Order lines
+  lifecycle: operational
+  indexes: [[orderId, id]]
+  searchableFields: [sku]
+  uiSchema: { list: { primaryField: sku, columns: [qty] }, nav: { parentField: orderId } }
+  schema:
+    type: object
+    readOnly: true
+    required: [orderId, itemId, sku, qty]
+    properties:
+      orderId: { type: string, x-mantle-ref: orders, title: Order }
+      itemId: { type: string, x-mantle-ref: items, title: Item }
+      sku: { type: string }
+      qty: { type: integer, minimum: 1, title: Qty }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: catalog }
+spec:
+  title: Catalog
+  surface: public
+  description: Harbor Supplies items and the stock on hand.
+  requires: { auth: { all: [ctx.user] } }
+  sql: |
+    SELECT id, sku, name, stock FROM items ORDER BY name, id
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: my-orders }
+spec:
+  title: My orders
+  surface: public
+  description: The signed-in caller's orders, newest first, each with its lines.
+  requires: { auth: { all: [ctx.user] } }
+  restrict: { orders: "author_id = auth.uid()" }
+  sql: |
+    SELECT o.id, o.orderStatus AS "orderStatus", o.created_at AS "createdAt",
+      (SELECT json_group_array(json_set('{}', '$.sku', l.sku, '$.qty', l.qty))
+       FROM order_lines l WHERE l.orderId = o.id) AS lines
+    FROM orders o ORDER BY o.created_at DESC, o.id DESC
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: place-order }
+spec:
+  title: Place an order
+  description: Sell one or more catalog lines and decrement stock in the same program. An unknown SKU or a line that would oversell refuses the whole order.
+  requires: { auth: { all: [ctx.user] } }
+  input:
+    type: object
+    additionalProperties: false
+    required: [lines]
+    properties:
+      lines:
+        type: array
+        minItems: 1
+        maxItems: 20
+        items:
+          type: object
+          additionalProperties: false
+          required: [sku, qty]
+          properties:
+            sku: { type: string, minLength: 1 }
+            qty: { type: integer, minimum: 1 }
+  output: { type: object }
+  handler:
+    sql: |
+      INSERT INTO orders (orderStatus, lineCount, matchedLines)
+      VALUES ('placed',
+        (SELECT COUNT(*) FROM json_each(input.lines) j),
+        (SELECT COUNT(*) FROM json_each(input.lines) j JOIN items i ON i.sku = j.value ->> 'sku'
+          WHERE i.stock >= (SELECT SUM(k.value ->> 'qty') FROM json_each(input.lines) k WHERE k.value ->> 'sku' = i.sku)));
+      UPDATE items SET stock = stock - (SELECT SUM(j.value ->> 'qty') FROM json_each(input.lines) j WHERE j.value ->> 'sku' = items.sku)
+        WHERE sku IN (SELECT j.value ->> 'sku' FROM json_each(input.lines) j)
+          AND stock >= (SELECT SUM(j.value ->> 'qty') FROM json_each(input.lines) j WHERE j.value ->> 'sku' = items.sku);
+      INSERT INTO order_lines (orderId, itemId, sku, qty)
+        SELECT o.id, i.id, i.sku, j.value ->> 'qty'
+        FROM json_each(input.lines) j
+        JOIN items i ON i.sku = j.value ->> 'sku'
+        JOIN orders o ON o.created_at = now() AND o.author_id = auth.uid() AND o.orderStatus = 'placed'
+        RETURNING orderId AS "orderId", sku, qty
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: cancel-order }
+spec:
+  title: Cancel an order
+  description: Cancel one of your placed orders and put the stock back. A stale version or an order that is not placed is CONFLICT.
+  requires: { auth: { all: [ctx.user] } }
+  input:
+    type: object
+    additionalProperties: false
+    required: [id, expectedVersion]
+    properties:
+      id: { type: string }
+      expectedVersion: { type: integer }
+  output: { type: object }
+  handler:
+    sql: |
+      UPDATE orders SET orderStatus = 'cancelled'
+        WHERE id = input.id AND version = input.expectedVersion AND orderStatus = 'placed' AND author_id = auth.uid()
+        RETURNING id;
+      UPDATE items SET stock = stock + (SELECT SUM(l.qty) FROM order_lines l WHERE l.orderId = input.id AND l.itemId = items.id)
+        WHERE id IN (SELECT l.itemId FROM order_lines l WHERE l.orderId = input.id)
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: add-item }
+spec:
+  title: Add an item
+  description: Add a catalog item with a starting stock.
+  requires: { auth: { all: [ctx.admin] } }
+  uiSchema: { collectionAction: items }
+  input:
+    type: object
+    additionalProperties: false
+    required: [sku, name, stock]
+    properties:
+      sku: { type: string, minLength: 1, maxLength: 40 }
+      name: { type: string, minLength: 1, maxLength: 120 }
+      stock: { type: integer, minimum: 0 }
+  output: { type: object }
+  handler:
+    sql: |
+      INSERT INTO items (sku, name, stock) VALUES (input.sku, input.name, input.stock)
+      RETURNING id, sku, stock
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: place-order-http }
+spec:
+  source: { kind: http, method: POST, path: /api/orders }
+  target: { procedure: place-order }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: place-order-mcp }
+spec:
+  source: { kind: mcp, surface: public }
+  target: { procedure: place-order }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: cancel-order-http }
+spec:
+  source: { kind: http, method: POST, path: /api/orders/cancel }
+  target: { procedure: cancel-order }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: cancel-order-mcp }
+spec:
+  source: { kind: mcp, surface: public }
+  target: { procedure: cancel-order }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: add-item-mcp }
+spec:
+  source: { kind: mcp, surface: admin }
+  target: { procedure: add-item }
