@@ -222,9 +222,17 @@ export function admin<Env, Database, Handlers = never>(
     };
   };
   const site = async (c: Context<Env, Database>) => {
+    const can = (name: "settings" | "media" | "identity") =>
+      c.authorize ? c.authorize({ kind: "site", name, action: "read" }) : Promise.resolve(true);
+    const siteSettings = !!options.site && (await can("settings"));
+    const media = !!options.site && !!options.media && (await can("media"));
+    const identity =
+      !!options.identity?.directory &&
+      !(await import("@aotter/mantle/host-caller")).isHostCaller(c.caller) &&
+      (await can("identity"));
     const info = siteInfo(
-      options.site
-        ? await options.site(c.db, c.caller).read()
+      siteSettings
+        ? await options.site!(c.db, c.caller).read()
         : {
             brand: "AotterMantle",
             title: "CMS",
@@ -240,8 +248,8 @@ export function admin<Env, Database, Handlers = never>(
           },
       {
         origin: c.url.origin,
-        siteSettings: !!options.site,
-        media: !!options.site && !!options.media,
+        siteSettings,
+        media,
         invitationEmail: !!options.identity?.roles?.sendAdminInvitation,
         mcpEndpoints: options.mcpEndpoints,
       },
@@ -252,7 +260,7 @@ export function admin<Env, Database, Handlers = never>(
         ...info.capabilities,
         statistics: !!options.routes?.some(route => route.path === "/collections/{name}/statistics"),
         // Members and Admins manage identities: only when a directory is configured and the caller is not a host (whose identities are managed by the host)
-        identity: !!options.identity?.directory && !(await import("@aotter/mantle/host-caller")).isHostCaller(c.caller),
+        identity,
       },
     };
   };

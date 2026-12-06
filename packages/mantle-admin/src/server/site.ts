@@ -63,11 +63,22 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       });
     return method.bind(directory) as IdentityMethods[K];
   };
+  const target = (name: "settings" | "media" | "identity", action: "read" | "create" | "update" | "delete") => () => ({
+    kind: "site" as const,
+    name,
+    action,
+  });
   return [
-    { method: "GET", path: "/site-settings", run: async c => settings(await site(c).read()) },
+    {
+      method: "GET",
+      path: "/site-settings",
+      target: target("settings", "read"),
+      run: async c => settings(await site(c).read()),
+    },
     {
       method: "PATCH",
       path: "/site-settings",
+      target: target("settings", "update"),
       run: async c => {
         const s = site(c);
         return settings(await s.updateSettings(await json(c)));
@@ -76,6 +87,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
     {
       method: "POST",
       path: "/media/uploads",
+      target: target("media", "create"),
       run: async c => {
         const m = media(c);
         return m.createUpload(await json(c));
@@ -84,6 +96,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
     {
       method: "POST",
       path: "/media/uploads/{groupId}/commit",
+      target: target("media", "create"),
       run: async c => {
         const m = media(c);
         return m.commitUpload(c.params.groupId!, await json(c));
@@ -92,6 +105,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
     {
       method: "GET",
       path: "/media",
+      target: target("media", "read"),
       run: async c => {
         const m = media(c),
           q = c.url.searchParams,
@@ -107,19 +121,34 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
         return { items: result.rows.map(mediaItem), next_cursor: result.nextCursor ?? null };
       },
     },
-    { method: "GET", path: "/media/{id}", run: async c => mediaItem(await media(c).get(c.params.id!)) },
+    {
+      method: "GET",
+      path: "/media/{id}",
+      target: target("media", "read"),
+      run: async c => mediaItem(await media(c).get(c.params.id!)),
+    },
     {
       method: "PATCH",
       path: "/media/{id}",
+      target: target("media", "update"),
       run: async c => {
         const m = media(c);
-        return mediaItem(await m.update(c.params.id!, await json(c)));
+        const updated = await m.update(c.params.id!, await json(c));
+        if (c.authorize && !(await c.authorize({ kind: "site", name: "media", action: "read" })))
+          return { id: updated.id };
+        return mediaItem(updated);
       },
     },
-    { method: "DELETE", path: "/media/{id}", run: c => media(c).delete(c.params.id!) },
+    {
+      method: "DELETE",
+      path: "/media/{id}",
+      target: target("media", "delete"),
+      run: c => media(c).delete(c.params.id!),
+    },
     {
       method: "GET",
       path: "/admin",
+      target: target("identity", "read"),
       run: async c => {
         const list = await identity(c, "listUsers");
         return {
@@ -131,6 +160,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
     {
       method: "GET",
       path: "/members",
+      target: target("identity", "read"),
       run: async c => {
         const list = await identity(c, "listMembers"),
           q = c.url.searchParams,
@@ -159,6 +189,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
     {
       method: "PATCH",
       path: "/admin/{id}/role",
+      target: target("identity", "update"),
       run: async c => {
         const id = c.params.id!,
           set = await identity(c, "setUserRole"),
@@ -172,6 +203,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
     {
       method: "POST",
       path: "/admin/invitations",
+      target: target("identity", "create"),
       run: async c => {
         const invite = await identity(c, "inviteUser"),
           input = await json(c),
@@ -191,6 +223,7 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
     {
       method: "DELETE",
       path: "/admin/invitations/{id}",
+      target: target("identity", "delete"),
       run: async c => {
         const id = c.params.id!,
           revoke = await identity(c, "revokeInvite");

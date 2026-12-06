@@ -5440,7 +5440,7 @@ gateway=off authorize=allow caller=admin-session shape=same-origin route=operati
   event=none
 gateway=off authorize=allow caller=admin-session shape=same-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  db=1 resolver=1 authorize=[site:settings:update]
   event=none
 gateway=off authorize=allow caller=admin-session shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED path=rest message} keys=error cache=private, no-store
@@ -5448,11 +5448,11 @@ gateway=off authorize=allow caller=admin-session shape=same-origin route=site-se
   event=none
 gateway=off authorize=allow caller=admin-session shape=same-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  db=1 resolver=1 authorize=[site:media:read]
   event=none
 gateway=off authorize=allow caller=admin-session shape=same-origin route=identity
   200 keys=adminRoles,items,next_cursor,previous_cursor cache=private, no-store
-  db=0 resolver=1 authorize=[]
+  db=0 resolver=1 authorize=[site:identity:read]
   event=none
 gateway=off authorize=allow caller=admin-session shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -5548,11 +5548,11 @@ gateway=off authorize=allow caller=admin-session shape=cross-origin route=site-s
   event=none
 gateway=off authorize=allow caller=admin-session shape=cross-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  db=1 resolver=1 authorize=[site:media:read]
   event=none
 gateway=off authorize=allow caller=admin-session shape=cross-origin route=identity
   200 keys=adminRoles,items,next_cursor,previous_cursor cache=private, no-store
-  db=0 resolver=1 authorize=[]
+  db=0 resolver=1 authorize=[site:identity:read]
   event=none
 gateway=off authorize=allow caller=admin-session shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -5648,11 +5648,11 @@ gateway=off authorize=allow caller=admin-session shape=no-origin route=site-sett
   event=none
 gateway=off authorize=allow caller=admin-session shape=no-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  db=1 resolver=1 authorize=[site:media:read]
   event=none
 gateway=off authorize=allow caller=admin-session shape=no-origin route=identity
   200 keys=adminRoles,items,next_cursor,previous_cursor cache=private, no-store
-  db=0 resolver=1 authorize=[]
+  db=0 resolver=1 authorize=[site:identity:read]
   event=none
 gateway=off authorize=allow caller=admin-session shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -7240,7 +7240,7 @@ gateway=on authorize=allow caller=host-admin shape=same-origin route=operation-r
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=same-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:settings:update]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
@@ -7248,11 +7248,11 @@ gateway=on authorize=allow caller=host-admin shape=same-origin route=site-settin
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=same-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=same-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -7340,7 +7340,7 @@ gateway=on authorize=allow caller=host-admin shape=cross-origin route=operation-
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=cross-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:settings:update]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=cross-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
@@ -7348,11 +7348,11 @@ gateway=on authorize=allow caller=host-admin shape=cross-origin route=site-setti
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=cross-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=cross-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -7440,7 +7440,7 @@ gateway=on authorize=allow caller=host-admin shape=no-origin route=operation-ref
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=no-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:settings:update]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=no-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
@@ -7448,11 +7448,11 @@ gateway=on authorize=allow caller=host-admin shape=no-origin route=site-settings
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=no-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=no-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -7840,7 +7840,7 @@ gateway=on authorize=allow caller=host-admin-session shape=same-origin route=ope
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=same-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:settings:update]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
@@ -7848,11 +7848,11 @@ gateway=on authorize=allow caller=host-admin-session shape=same-origin route=sit
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=same-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=same-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -7948,11 +7948,11 @@ gateway=on authorize=allow caller=host-admin-session shape=cross-origin route=si
   event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=cross-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=cross-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -8048,11 +8048,11 @@ gateway=on authorize=allow caller=host-admin-session shape=no-origin route=site-
   event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=no-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=no-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -8448,11 +8448,11 @@ gateway=on authorize=allow caller=host-admin-snapshot shape=same-origin route=si
   event=deny:STALE_CALLER@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=same-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=same-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -8548,11 +8548,11 @@ gateway=on authorize=allow caller=host-admin-snapshot shape=cross-origin route=s
   event=deny:STALE_CALLER@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=cross-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=cross-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -8648,11 +8648,11 @@ gateway=on authorize=allow caller=host-admin-snapshot shape=no-origin route=site
   event=deny:STALE_CALLER@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=no-origin route=media
   200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
+  db=1 resolver=0 authorize=[site:media:read]
   event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=no-origin route=identity
   403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-snapshot shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -9939,20 +9939,20 @@ gateway=off authorize=deny caller=admin-session shape=same-origin route=operatio
   db=0 resolver=1 authorize=[procedure:touch]
   event=none
 gateway=off authorize=deny caller=admin-session shape=same-origin route=site-settings-write
-  200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  403 error{code=AUTH_DENIED path=site/settings message} keys=error cache=private, no-store
+  db=0 resolver=1 authorize=[site:settings:update]
   event=none
 gateway=off authorize=deny caller=admin-session shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED path=rest message} keys=error cache=private, no-store
   db=0 resolver=1 authorize=[]
   event=none
 gateway=off authorize=deny caller=admin-session shape=same-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  403 error{code=AUTH_DENIED path=site/media message} keys=error cache=private, no-store
+  db=0 resolver=1 authorize=[site:media:read]
   event=none
 gateway=off authorize=deny caller=admin-session shape=same-origin route=identity
-  200 keys=adminRoles,items,next_cursor,previous_cursor cache=private, no-store
-  db=0 resolver=1 authorize=[]
+  403 error{code=AUTH_DENIED path=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=1 authorize=[site:identity:read]
   event=none
 gateway=off authorize=deny caller=admin-session shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -10047,12 +10047,12 @@ gateway=off authorize=deny caller=admin-session shape=cross-origin route=site-se
   db=0 resolver=1 authorize=[]
   event=none
 gateway=off authorize=deny caller=admin-session shape=cross-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  403 error{code=AUTH_DENIED path=site/media message} keys=error cache=private, no-store
+  db=0 resolver=1 authorize=[site:media:read]
   event=none
 gateway=off authorize=deny caller=admin-session shape=cross-origin route=identity
-  200 keys=adminRoles,items,next_cursor,previous_cursor cache=private, no-store
-  db=0 resolver=1 authorize=[]
+  403 error{code=AUTH_DENIED path=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=1 authorize=[site:identity:read]
   event=none
 gateway=off authorize=deny caller=admin-session shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -10147,12 +10147,12 @@ gateway=off authorize=deny caller=admin-session shape=no-origin route=site-setti
   db=0 resolver=1 authorize=[]
   event=none
 gateway=off authorize=deny caller=admin-session shape=no-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=1 authorize=[]
+  403 error{code=AUTH_DENIED path=site/media message} keys=error cache=private, no-store
+  db=0 resolver=1 authorize=[site:media:read]
   event=none
 gateway=off authorize=deny caller=admin-session shape=no-origin route=identity
-  200 keys=adminRoles,items,next_cursor,previous_cursor cache=private, no-store
-  db=0 resolver=1 authorize=[]
+  403 error{code=AUTH_DENIED path=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=1 authorize=[site:identity:read]
   event=none
 gateway=off authorize=deny caller=admin-session shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -11739,20 +11739,20 @@ gateway=on authorize=deny caller=host-admin shape=same-origin route=operation-re
   db=0 resolver=0 authorize=[procedure:touch]
   event=deny:AUTH_DENIED@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=same-origin route=site-settings-write
-  200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/settings message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:settings:update]
+  event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
   db=0 resolver=0 authorize=[]
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=same-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=same-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -11839,20 +11839,20 @@ gateway=on authorize=deny caller=host-admin shape=cross-origin route=operation-r
   db=0 resolver=0 authorize=[procedure:touch]
   event=deny:AUTH_DENIED@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=cross-origin route=site-settings-write
-  200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/settings message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:settings:update]
+  event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=cross-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
   db=0 resolver=0 authorize=[]
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=cross-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=cross-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -11939,20 +11939,20 @@ gateway=on authorize=deny caller=host-admin shape=no-origin route=operation-ref
   db=0 resolver=0 authorize=[procedure:touch]
   event=deny:AUTH_DENIED@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=no-origin route=site-settings-write
-  200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/settings message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:settings:update]
+  event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=no-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
   db=0 resolver=0 authorize=[]
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=no-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=no-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -12339,20 +12339,20 @@ gateway=on authorize=deny caller=host-admin-session shape=same-origin route=oper
   db=0 resolver=0 authorize=[procedure:touch]
   event=deny:AUTH_DENIED@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=same-origin route=site-settings-write
-  200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/settings message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:settings:update]
+  event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
   db=0 resolver=0 authorize=[]
   event=error:INPUT_VALIDATION_FAILED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=same-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=same-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -12447,12 +12447,12 @@ gateway=on authorize=deny caller=host-admin-session shape=cross-origin route=sit
   db=0 resolver=0 authorize=[]
   event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=cross-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=cross-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -12547,12 +12547,12 @@ gateway=on authorize=deny caller=host-admin-session shape=no-origin route=site-s
   db=0 resolver=0 authorize=[]
   event=deny:AUTH_DENIED@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=no-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=no-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-session shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -12947,12 +12947,12 @@ gateway=on authorize=deny caller=host-admin-snapshot shape=same-origin route=sit
   db=0 resolver=0 authorize=[]
   event=deny:STALE_CALLER@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=same-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=same-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=same-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -13047,12 +13047,12 @@ gateway=on authorize=deny caller=host-admin-snapshot shape=cross-origin route=si
   db=0 resolver=0 authorize=[]
   event=deny:STALE_CALLER@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=cross-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=cross-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=cross-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
@@ -13147,12 +13147,12 @@ gateway=on authorize=deny caller=host-admin-snapshot shape=no-origin route=site-
   db=0 resolver=0 authorize=[]
   event=deny:STALE_CALLER@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=no-origin route=media
-  200 keys=items,next_cursor cache=private, no-store
-  db=1 resolver=0 authorize=[]
-  event=allow@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
+  403 error{code=AUTH_DENIED target=site/media message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:media:read]
+  event=deny:AUTH_DENIED@admin:GET /media hash=<hash:admin:GET /media> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=no-origin route=identity
-  403 error{code=AUTH_DENIED target=admin message} keys=error cache=private, no-store
-  db=0 resolver=0 authorize=[]
+  403 error{code=AUTH_DENIED target=site/identity message} keys=error cache=private, no-store
+  db=0 resolver=0 authorize=[site:identity:read]
   event=deny:AUTH_DENIED@admin:GET /members hash=<hash:admin:GET /members> caller=host/admin/host:person
 gateway=on authorize=deny caller=host-admin-snapshot shape=no-origin route=me
   200 keys=admin,image,login,role,userId cache=private, no-store
