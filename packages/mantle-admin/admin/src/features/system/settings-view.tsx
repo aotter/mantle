@@ -29,11 +29,15 @@ export function SettingsView(): React.ReactElement {
   }, [query.data]);
 
   const save = useMutation({
-    mutationFn: (next: SiteSettings) => api.patch<SiteSettings>("/site-settings", next),
+    mutationFn: (next: SiteSettings) => api.patch<SiteSettings | { ok: true }>("/site-settings", next),
     onSuccess: data => {
-      queryClient.setQueryData(["site-settings"], data);
       void queryClient.invalidateQueries({ queryKey: ["site"] });
-      setForm(data);
+      if ("ok" in data) {
+        void queryClient.invalidateQueries({ queryKey: ["site-settings"] });
+      } else {
+        queryClient.setQueryData(["site-settings"], data);
+        setForm(data);
+      }
     },
   });
 

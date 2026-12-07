@@ -80,8 +80,9 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       path: "/site-settings",
       target: target("settings", "update"),
       run: async c => {
-        const s = site(c);
-        return settings(await s.updateSettings(await json(c)));
+        const canRead = await (c.authorize?.({ kind: "site", name: "settings", action: "read" }) ?? true);
+        const updated = await site(c).updateSettings(await json(c));
+        return canRead ? settings(updated) : { ok: true };
       },
     },
     {
@@ -132,11 +133,9 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       path: "/media/{id}",
       target: target("media", "update"),
       run: async c => {
-        const m = media(c);
-        const updated = await m.update(c.params.id!, await json(c));
-        if (c.authorize && !(await c.authorize({ kind: "site", name: "media", action: "read" })))
-          return { id: updated.id };
-        return mediaItem(updated);
+        const canRead = await (c.authorize?.({ kind: "site", name: "media", action: "read" }) ?? true);
+        const updated = await media(c).update(c.params.id!, await json(c));
+        return canRead ? mediaItem(updated) : { id: updated.id };
       },
     },
     {
