@@ -16,13 +16,15 @@
  * closed, fix, fixes, fixed, resolve, resolves, resolved (any case), an optional colon, then ONE reference:
  * `#N`, `OWNER/REPO#N` or `https://github.com/OWNER/REPO/issues/N`. Every issue needs its own keyword
  * ("Fixes #1, #2" closes only #1). Other repositories, code (fenced, in a list item or in backticks) and HTML
- * comments never count.
+ * comments never count. Unlike GitHub, a keyword right after a negation ("Does not close #N", "won't fix #N",
+ * "never resolves #N") does not count either, so a Non-goals line cannot close the issue it excludes.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const LABEL = { name: "pending-release", color: "ededed", description: "Merged into develop; not in a release yet" };
-const KEYWORD = "(?<![\\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+";
+const KEYWORD =
+  "(?<![\\w-])(?<!(?:\\bnot|\\bnever|n['\u2019]t)[ \\t]+)(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+";
 const REFERENCE =
   "(?:https://github\\.com/([\\w.-]+)/([\\w.-]+)/issues/(\\d+)|([\\w.-]+)/([\\w.-]+)#(\\d+)|#(\\d+))(?![\\w/#-])";
 
@@ -71,6 +73,9 @@ function selfTest() {
   assert.deepEqual(refs("``Closes #12 ` still code`` Closes #13"), [13]);
   assert.deepEqual(refs("- item\n\n    ```\n    Closes #12\n    ```\nCloses #13"), [13]);
   assert.deepEqual(refs("a stray ` backtick, Closes #12"), [12]);
+  assert.deepEqual(refs("- Does not close #12.\nCloses #13"), [13], "a negated keyword never closes");
+  assert.deepEqual(refs("Won't fix #12, doesn\u2019t resolve #13, never closes #14, Not closed #15"), []);
+  assert.deepEqual(refs("Notes: closes #12\nknot fixes #13\nAnnotated, closes #14"), [12, 13, 14]);
   assert.deepEqual(refs(null), []);
   console.log("issue-status self-test passed");
 }
