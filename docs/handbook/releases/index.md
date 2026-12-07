@@ -34,6 +34,27 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.5
+
+Pin the three Mantle packages to `0.2.3-alpha.5`, upgrade Better Auth with them, and regenerate. Review the generated
+MCP caller wiring if your host forwards user fields. Re-run the application's Admin authorization and sign-in checks.
+
+- **Breaking: Admin site authorization (#2240, #2245, #2246).** Admin settings, media and identity routes previously
+  bypassed app-level `authorize` → they now send `kind: "site"` targets. Handle `site` in exhaustive switches and
+  grant each intended `read`, `create`, `update` or `delete` action
+  ([Admin site targets](../reference/authorization.md#caller-conditions)).
+  A settings update with write-only permission returns `{ "ok": true }` in place of the settings DTO; treat it as
+  an acknowledgement. Media update and upload commit return `{ id }` for write-only callers.
+- **Breaking: unknown schema keywords (#2241).** Unknown keywords in property schemas, View and Procedure inputs,
+  and Procedure outputs were silently accepted → generation now rejects them at their manifest path. Correct typos
+  to supported keywords and remove unsupported custom keywords.
+- **Breaking: Better Auth peers (#2245).** `better-auth`, `@better-auth/core` and `@better-auth/oauth-provider`
+  `1.7.20` → exact `1.7.27`. Upgrade installed `@better-auth/mcp`, `@better-auth/cimd` and `@better-auth/test-utils`
+  together; keep `@better-auth/utils` at `0.5.1`. The auth schema is unchanged.
+
+The release checks cover local PostgreSQL and D1, including packaged Worker consumers. Production upgrades,
+Hyperdrive pooling and a production soak remain unverified.
+
 ### Upgrading to 0.2.3-alpha.4
 
 Pin the three Mantle packages to `0.2.3-alpha.4` and regenerate. Without the new manifests and options below, generated
