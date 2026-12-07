@@ -9,6 +9,7 @@ const packageRoot = process.cwd();
 if (packageRoot !== resolve(repoRoot, "packages/mantle"))
   throw new Error("sync-package-docs must run from packages/mantle");
 const target = resolve(packageRoot, "docs");
+const DEPLOY_EXAMPLES = ["purchasing", "mcp-backoffice", "inventory-shop"];
 const SHIPPED = [
   "handbook",
   "examples/README.md",
@@ -16,9 +17,7 @@ const SHIPPED = [
   "examples/app-shell",
   "examples/recipes",
   "examples/club-events",
-  "examples/purchasing",
-  "examples/mcp-backoffice",
-  "examples/inventory-shop",
+  ...DEPLOY_EXAMPLES.map(name => `examples/${name}`),
   "examples/frontend-mcp-app",
 ];
 // Runnable docs may have been installed or run locally; never publish that state.
@@ -32,6 +31,15 @@ if (!process.argv.includes("--clean")) {
       recursive: true,
       filter: p => !LOCAL.includes(basename(p)),
     });
+  }
+  const { version } = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
+  for (const name of DEPLOY_EXAMPLES) {
+    const path = `docs/examples/${name}`;
+    const readme = resolve(target, "examples", name, "README.md");
+    const repo = "https://github.com/aotter/mantle";
+    const button = `[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=${repo}/tree/main/${path})`;
+    const source = `[Open the Cloudflare deploy instructions](${repo}/blob/v${version}/${path}/README.md)`;
+    writeFileSync(readme, readFileSync(readme, "utf8").replace(button, source));
   }
   cpSync(resolve(repoRoot, "skills"), resolve(packageRoot, "skills"), {
     recursive: true,

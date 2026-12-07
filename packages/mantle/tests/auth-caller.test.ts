@@ -863,6 +863,7 @@ describe("OAuth grant revocation and consent routes", () => {
     const claims = (token: string) =>
       JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()) as { scope: string; sid?: string };
     expect(claims(accessToken).scope).toBe("mcp offline_access");
+    expect(claims(accessToken).sid).toBeString();
     const use = (token: string) =>
       resolveCaller(new Request(url, { headers: { authorization: `Bearer ${token}` } }), app.loader, {
         audience: AUDIENCE,
@@ -888,7 +889,8 @@ describe("OAuth grant revocation and consent routes", () => {
     expect(await use(accessToken)).toMatchObject({ subject: userId, credential: "oauth" });
     const expired = await refresh(refreshToken!);
     expect(expired.status).toBe(200);
-    expect(claims(expired.body.access_token).sid).toBeString();
+    // Better Auth omits sid when the session is no longer live. The offline grant still needs its refresh lineage.
+    expect(claims(expired.body.access_token).sid).toBeUndefined();
     expect(await use(expired.body.access_token)).toMatchObject({ subject: userId });
     expect(await refresh(expired.body.refresh_token, "mcp")).toMatchObject({
       status: 400,
@@ -897,7 +899,7 @@ describe("OAuth grant revocation and consent routes", () => {
     app.sqlite.run("DELETE FROM session WHERE userId = ?", [userId]);
     const deleted = await refresh(expired.body.refresh_token);
     expect(deleted.status).toBe(200);
-    expect(claims(deleted.body.access_token).sid).toBeNull();
+    expect(claims(deleted.body.access_token).sid).toBeUndefined();
     expect(await use(deleted.body.access_token)).toMatchObject({ subject: userId });
     expect(await use(expired.body.access_token)).toMatchObject({ subject: userId });
     app.sqlite.run("UPDATE user SET banned = 1 WHERE id = ?", [userId]);
@@ -1150,7 +1152,7 @@ describe("OAuth grant revocation and consent routes", () => {
         expect((await refresh(own)).status, name).toBe(200);
       }
     }
-  });
+  }, 30_000); // Real password hashing under parallel workspace load.
   test("a proof whose grant ending fails leaves the user unverified, so the retry still ends the pre-registrant's grants", async () => {
     const app = await makeApp();
     const cookieOf = (response: Response) =>

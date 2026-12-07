@@ -13,7 +13,7 @@ the acceptance smoke turned on.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/aotter/mantle/tree/main/docs/examples/purchasing)
 
-The button deploys this directory. It starts working once this path is on `main`; until then the URL has nothing to clone.
+The repository's deploy button becomes available once this directory is on `main`.
 The same directory is the full reference below. There is no second manifest tree. Worker name and D1 database name are
 `mantle-purchasing`.
 

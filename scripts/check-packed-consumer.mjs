@@ -36,6 +36,8 @@ if (pm !== null && pm !== "npm" && !/^pnpm@\d+\.\d+\.\d+$/.test(pm ?? ""))
 const npm = pm === "npm";
 // pnpm's `minimumReleaseAge` for the consumer install, in minutes (see `before`).
 const MIN_RELEASE_AGE_MINUTES = "120";
+// Wrangler 4.171.0 fixes the scaffold's npm audit blocker. The default 14-day cutoff supersedes this date as it advances.
+const NPM_SECURITY_FIX_CUTOFF = Date.UTC(2026, 11, 5);
 const command = separator < 0 ? [] : process.argv.slice(separator + 1);
 const help = args.some(arg => arg === "-h" || arg === "--help");
 
@@ -49,6 +51,12 @@ if (args.length === 1 && args[0] === "--self-test" && command.length === 0) {
   if (!rejected) throw new Error("packed-consumer provenance self-test accepted a registry install");
   if (before(0).length !== 0 || before(14, Date.UTC(2026, 0, 15))[0] !== "--before=2026-01-01T00:00:00.000Z") {
     throw new Error("packed-consumer release-age self-test failed");
+  }
+  if (
+    before(14, Date.UTC(2026, 11, 7), NPM_SECURITY_FIX_CUTOFF)[0] !== "--before=2026-12-05T00:00:00.000Z" ||
+    before(14, Date.UTC(2026, 11, 20), NPM_SECURITY_FIX_CUTOFF)[0] !== "--before=2026-12-06T00:00:00.000Z"
+  ) {
+    throw new Error("packed-consumer security fix cutoff self-test failed");
   }
   const tarball404 =
     " ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/@tiptap/core/-/core-3.35.0.tgz: Not Found - 404";
@@ -145,6 +153,7 @@ try {
     writeFileSync(join(tool, "package.json"), '{"private":true}\n');
     run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", pm], tool, true, env);
     env.PATH = `${join(tool, "node_modules", ".bin")}${delimiter}${process.env.PATH}`;
+    env.npm_config_manage_package_manager_versions = "false"; // keep the requested pnpm when the example pins a different version
   }
   if (npm) {
     addNpmOverrides(join(consumer, "package.json"), tarballs);
@@ -310,10 +319,15 @@ function addIfDirectory(found, name, path) {
  * ponytail: the repository's pnpm 9 has no release-age setting, so on that path only the retry guards; the setting
  * takes effect there by itself once the repository's pnpm is 10.16 or newer.
  */
-function before(days = Number(process.env.MANTLE_CONSUMER_MIN_RELEASE_AGE_DAYS ?? 14), now = Date.now()) {
+function before(
+  days = Number(process.env.MANTLE_CONSUMER_MIN_RELEASE_AGE_DAYS ?? 14),
+  now = Date.now(),
+  floor = process.env.MANTLE_CONSUMER_MIN_RELEASE_AGE_DAYS === undefined ? NPM_SECURITY_FIX_CUTOFF : 0,
+) {
   if (!Number.isFinite(days) || days < 0)
     throw new Error("MANTLE_CONSUMER_MIN_RELEASE_AGE_DAYS takes a number of days");
-  return days === 0 ? [] : [`--before=${new Date(now - days * 86_400_000).toISOString()}`];
+  const cutoff = Math.max(now - days * 86_400_000, floor <= now ? floor : 0);
+  return days === 0 ? [] : [`--before=${new Date(cutoff).toISOString()}`];
 }
 
 async function install(command, args, cwd, env) {

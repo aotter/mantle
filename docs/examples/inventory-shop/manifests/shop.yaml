@@ -109,9 +109,24 @@ spec:
             qty: { type: integer, minimum: 1 }
   output: { type: object }
   handler:
+    ref: place-order
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: place-order-write }
+spec:
+  requires: { auth: { all: [ctx.user] } }
+  input:
+    type: object
+    required: [orderId, lines]
+    properties:
+      orderId: { type: string }
+      lines: { type: array, items: { type: object, properties: { sku: { type: string }, qty: { type: integer } } } }
+  output: { type: object }
+  handler:
     sql: |
-      INSERT INTO orders (orderStatus, lineCount, matchedLines)
-      VALUES ('placed',
+      INSERT INTO orders (id, orderStatus, lineCount, matchedLines)
+      VALUES (input.orderId, 'placed',
         (SELECT COUNT(*) FROM json_each(input.lines) j),
         (SELECT COUNT(*) FROM json_each(input.lines) j JOIN items i ON i.sku = j.value ->> 'sku'
           WHERE i.stock >= (SELECT SUM(k.value ->> 'qty') FROM json_each(input.lines) k WHERE k.value ->> 'sku' = i.sku)));
@@ -119,10 +134,9 @@ spec:
         WHERE sku IN (SELECT j.value ->> 'sku' FROM json_each(input.lines) j)
           AND stock >= (SELECT SUM(j.value ->> 'qty') FROM json_each(input.lines) j WHERE j.value ->> 'sku' = items.sku);
       INSERT INTO order_lines (orderId, itemId, sku, qty)
-        SELECT o.id, i.id, i.sku, j.value ->> 'qty'
+        SELECT input.orderId, i.id, i.sku, j.value ->> 'qty'
         FROM json_each(input.lines) j
         JOIN items i ON i.sku = j.value ->> 'sku'
-        JOIN orders o ON o.created_at = now() AND o.author_id = auth.uid() AND o.orderStatus = 'placed'
         RETURNING orderId AS "orderId", sku, qty
 ---
 apiVersion: cms.mantle.aotter.net/v2

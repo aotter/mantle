@@ -1223,18 +1223,37 @@ test("#2198: siteRoutes() enforces authorize on settings, media, and identity re
 
   // Without authorize, mutations remain unchanged.
   const open = makeFetch();
-  expect((await call(open, "PATCH", "/site-settings", { title: "New" }))!.status).toBe(200);
+  const patchSettings = (await call(open, "PATCH", "/site-settings", { title: "New" }))!;
+  expect(patchSettings.status).toBe(200);
+  expect(await patchSettings.json()).toEqual({ brand: "B2", title: "T2", description: "D2" });
   expect((await call(open, "DELETE", "/media/m1"))!.status).toBe(200);
   expect(mutations).toBe(2);
 
-  // Denied site:*:read hides capabilities on GET /site (and skips site.read()), and write-without-read media PATCH returns only { id }.
+  // Denied reads hide capabilities and omit settings and media details from mutation responses.
   const dbBeforeDeniedSite = dbCalls;
   const denyReads = makeFetch(target => target.action !== "read");
   const siteJson = await (await call(denyReads, "GET", "/site"))!.json();
   expect(siteJson.capabilities).toMatchObject({ siteSettings: false, media: false, identity: false });
   expect(dbCalls).toBe(dbBeforeDeniedSite);
-  const patchWriteOnly = await (await call(denyReads, "PATCH", "/media/m1", {}))!.json();
-  expect(patchWriteOnly).toEqual({ id: "m1" });
+  for (const [path, body] of [
+    ["/site-settings", { ok: true }],
+    ["/media/m1", { id: "m1" }],
+  ] as const) {
+    const response = (await call(denyReads, "PATCH", path, {}))!;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(body);
+  }
+  expect(mutations).toBe(4);
+
+  const dbBeforePolicyError = dbCalls;
+  const brokenReadPolicy = makeFetch(target => {
+    if (target.action === "read") throw new Error("Policy unavailable");
+    return true;
+  });
+  for (const path of ["/site-settings", "/media/m1"])
+    expect((await call(brokenReadPolicy, "PATCH", path, {}))!.status).toBe(500);
+  expect(mutations).toBe(4);
+  expect(dbCalls).toBe(dbBeforePolicyError);
 });
 
 test("GET /bootstrap synthesizes allCollections fallback matching GET /collections with and without authorize (#2140)", async () => {
