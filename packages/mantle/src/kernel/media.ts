@@ -251,12 +251,16 @@ export function mediaLibrary(
   const tag = async () => {
     const found = await ownTag();
     if (found) return found;
-    await driver.write([
-      {
-        sql: `INSERT INTO site_config (key, value) VALUES (${p(1)}, ${p(2)}) ON CONFLICT(key) DO NOTHING`,
-        binds: [TAG_KEY, crypto.randomUUID().slice(0, 13).replace("-", "")],
-      },
-    ]);
+    // read committed: a serializable server default fails concurrent first uploads on this ON CONFLICT
+    await driver.write(
+      [
+        {
+          sql: `INSERT INTO site_config (key, value) VALUES (${p(1)}, ${p(2)}) ON CONFLICT(key) DO NOTHING`,
+          binds: [TAG_KEY, crypto.randomUUID().slice(0, 13).replace("-", "")],
+        },
+      ],
+      READ_COMMITTED,
+    );
     return (await ownTag())!;
   };
   /** A miss: an id tagged by another server is refused as not ours, saying nothing about that server. */
@@ -340,14 +344,17 @@ export function mediaLibrary(
           maxBytes: specs[i]!.maxBytes,
         })),
       };
-      // separate single statements: a sweep shared by concurrent uploads must not make them conflict
-      await driver.write([{ sql: `DELETE FROM pending_media_uploads WHERE expires_at <= ${p(1)}`, binds: [at] }]);
-      await driver.write([
-        {
-          sql: `INSERT INTO pending_media_uploads (id, record, expires_at) VALUES (${p(1)}, ${p(2)}, ${p(3)})`,
-          binds: [uploadGroupId, JSON.stringify(record), expiresAt],
-        },
-      ]);
+      // a sweep shared by concurrent uploads must not make them conflict: read committed, like the commit write
+      await driver.write(
+        [
+          { sql: `DELETE FROM pending_media_uploads WHERE expires_at <= ${p(1)}`, binds: [at] },
+          {
+            sql: `INSERT INTO pending_media_uploads (id, record, expires_at) VALUES (${p(1)}, ${p(2)}, ${p(3)})`,
+            binds: [uploadGroupId, JSON.stringify(record), expiresAt],
+          },
+        ],
+        READ_COMMITTED,
+      );
       return {
         uploadGroupId,
         capabilities: capabilities.map(({ mimeType, role, method, uploadUrl, requiredHeaders }) => ({

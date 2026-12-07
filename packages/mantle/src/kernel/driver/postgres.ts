@@ -80,8 +80,8 @@ export function postgresOutcome(error: unknown, path: string): unknown {
 /**
  * One statement is atomic on its own (a row statement touches at most one row, and a `"some"` one fails only when it wrote
  * none, so a failed count check changes nothing)
- * and runs in autocommit. Several run in `begin(serializable)`, or `options.isolation`: a failure before the callback
- * returns was rolled back; only a failed COMMIT can leave the outcome unknown.
+ * and runs in autocommit. Several, or any with `options.isolation`, run in `begin` at that level (default serializable):
+ * a failure before the callback returns was rolled back; only a failed COMMIT can leave the outcome unknown.
  */
 export async function procedure(
   db: Postgres,
@@ -118,7 +118,7 @@ export async function procedure(
         joined.failure = { error };
       throw error;
     }
-  if (steps.length === 1) {
+  if (steps.length === 1 && !options?.isolation) {
     try {
       return await execute(db);
     } catch (error) {

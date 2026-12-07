@@ -328,9 +328,12 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const)
           await setup.unsafe("INSERT INTO pending_media_uploads (id, record, expires_at) VALUES ($1, '{}', 0)", [
             `old${i}`,
           ]);
-        // small tables are scanned sequentially, which is when serializable predicate locks cover the whole table
+        // small tables are scanned sequentially, which is when serializable predicate locks cover the whole table;
+        // a serializable server default must not reach the media writes either
         for (const sql of handles)
-          await sql.unsafe(`SET search_path TO ${schema}; SET enable_indexscan = off; SET enable_bitmapscan = off`);
+          await sql.unsafe(
+            `SET search_path TO ${schema}; SET enable_indexscan = off; SET enable_bitmapscan = off; SET default_transaction_isolation = serializable`,
+          );
         const results = await Promise.allSettled(
           handles.map(async sql => {
             const media = site(sql, admin).media({ public: b.storage, private: bucket(null).storage });
