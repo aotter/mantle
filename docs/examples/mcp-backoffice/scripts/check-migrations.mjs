@@ -1,5 +1,5 @@
-// The button applies migrations/ before generate runs. On the pinned 0.2.2 install they must match
-// generated/schema.sql and seed.sql. A newer SDK (the repo's example check) generates its own schema and skips this.
+// The deploy button builds the committed migrations/ into D1, not generated/schema.sql, so on the pinned 0.2.2 install
+// the two must match (and migrations/0002 must match seed.sql). A newer SDK (the repo's example check) generates its own schema and skips this.
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 

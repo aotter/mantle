@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [recipes, club-events, purchasing]
+        example: [recipes, club-events, purchasing, mcp-backoffice, inventory-shop]
     services:
       postgres:
         image: postgres:16

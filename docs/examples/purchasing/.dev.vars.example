@@ -7,6 +7,6 @@ PUBLIC_ORIGIN=http://127.0.0.1:8787
 ADMIN_EMAIL=you@example.com
 BETTER_AUTH_SECRET=replace-with-a-random-32-byte-secret
 
-# Optional full reference. Leave unset (the wrangler vars default to empty) to skip the supplier.
+# Optional full reference. Leave unset to skip the supplier.
 # SUPPLIER_API_URL=http://127.0.0.1:9999/orders
 # SUPPLIER_WEBHOOK_SECRET=replace-with-the-secret-the-supplier-signs-with
