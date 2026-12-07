@@ -130,9 +130,9 @@
   },
   "peerDependencies": {
     "@aotter/mantle": "0.2.3-alpha.4",
-    "playwright-core": ">=1.40 <2",
     "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "react-dom": "^19.3.0",
+    "playwright-core": ">=1.40 <2"
   },
   "peerDependenciesMeta": {
     "playwright-core": {

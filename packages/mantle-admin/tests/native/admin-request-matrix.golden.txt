@@ -5440,7 +5440,7 @@ gateway=off authorize=allow caller=admin-session shape=same-origin route=operati
   event=none
 gateway=off authorize=allow caller=admin-session shape=same-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=1 authorize=[site:settings:update]
+  db=1 resolver=1 authorize=[site:settings:update,site:settings:read]
   event=none
 gateway=off authorize=allow caller=admin-session shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED path=rest message} keys=error cache=private, no-store
@@ -7240,7 +7240,7 @@ gateway=on authorize=allow caller=host-admin shape=same-origin route=operation-r
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=same-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[site:settings:update]
+  db=1 resolver=0 authorize=[site:settings:update,site:settings:read]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
@@ -7340,7 +7340,7 @@ gateway=on authorize=allow caller=host-admin shape=cross-origin route=operation-
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=cross-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[site:settings:update]
+  db=1 resolver=0 authorize=[site:settings:update,site:settings:read]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=cross-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
@@ -7440,7 +7440,7 @@ gateway=on authorize=allow caller=host-admin shape=no-origin route=operation-ref
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=no-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[site:settings:update]
+  db=1 resolver=0 authorize=[site:settings:update,site:settings:read]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin shape=no-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
@@ -7840,7 +7840,7 @@ gateway=on authorize=allow caller=host-admin-session shape=same-origin route=ope
   event=allow@admin:POST /operations/:name hash=<hash:admin:POST /operations/:name> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=same-origin route=site-settings-write
   200 keys=brand,description,title cache=private, no-store
-  db=1 resolver=0 authorize=[site:settings:update]
+  db=1 resolver=0 authorize=[site:settings:update,site:settings:read]
   event=allow@admin:PATCH /site-settings hash=<hash:admin:PATCH /site-settings> caller=host/admin/host:person
 gateway=on authorize=allow caller=host-admin-session shape=same-origin route=site-settings-malformed-json
   400 error{code=INPUT_VALIDATION_FAILED target=rest message} keys=error cache=private, no-store
