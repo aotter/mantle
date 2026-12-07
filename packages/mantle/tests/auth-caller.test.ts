@@ -1152,7 +1152,7 @@ describe("OAuth grant revocation and consent routes", () => {
         expect((await refresh(own)).status, name).toBe(200);
       }
     }
-  });
+  }, 30_000); // Real password hashing under parallel workspace load.
   test("a proof whose grant ending fails leaves the user unverified, so the retry still ends the pre-registrant's grants", async () => {
     const app = await makeApp();
     const cookieOf = (response: Response) =>

@@ -33,7 +33,10 @@ The packed-consumer checks (`scripts/check-packed-consumer.mjs`, behind
 and `scripts/check-admin-build.mjs`) install without a lockfile, as a user
 copying an example would, so a dependency published minutes earlier could
 otherwise fail them. npm resolves only versions published at least
-`MANTLE_CONSUMER_MIN_RELEASE_AGE_DAYS` ago (`--before`, default 14). pnpm 10.16
+`MANTLE_CONSUMER_MIN_RELEASE_AGE_DAYS` ago (`--before`, default 14). The
+default npm cutoff includes the Wrangler 4.171.0 security update by using
+2026-12-05 UTC as its earliest date until the 14-day window catches up. An
+explicit age setting uses that age directly. pnpm 10.16
 and newer resolve only versions published at least 120 minutes ago
 (`minimumReleaseAge`, through `npm_config_minimum_release_age`, which overrides
 it). The Mantle tarballs are local files with no publish time, so neither
