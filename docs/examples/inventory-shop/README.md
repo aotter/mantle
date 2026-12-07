@@ -1,7 +1,8 @@
 # Inventory shop
 
 A stock and sales slice for the fictional company Harbor Supplies. Items carry stock. An order has order lines.
-Placing an order decrements stock in the same Procedure and cannot oversell: the order row records that every line
+Placing an order generates one order ID in the handler, then writes the order, decrements stock and inserts its lines in
+one SQL Procedure. The order row records that every line
 matched an item with enough stock (`matchedLines = lineCount`), the update subtracts only when `stock` still covers the
 quantity, and `stock >= 0` rolls the program back otherwise. Cancelling a placed order puts the stock back. There is no
 ledger, tax, or payments. The seed catalog is fake.

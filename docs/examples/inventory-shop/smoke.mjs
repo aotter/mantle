@@ -32,12 +32,22 @@ await smoke(async ({ origin, owner, call, signIn, sql, step }) => {
   assert.equal(missing.status, 409, JSON.stringify(missing.body));
   step("an oversell or an unknown SKU is refused and stock is unchanged");
 
+  const second = await call("POST", "/api/orders", { cookie: clerk, body: { lines: [{ sku: "HS-ROPE", qty: 3 }] } });
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  const secondId = second.body.results.flat().find(record => record?.orderId)?.orderId;
+  assert.ok(secondId, JSON.stringify(second.body));
+  assert.notEqual(secondId, orderId);
+  assert.deepEqual(await sql(`SELECT orderid, qty FROM order_lines WHERE sku = 'HS-ROPE' ORDER BY qty`), [
+    { orderid: orderId, qty: 2 }, { orderid: secondId, qty: 3 },
+  ]);
+  assert.equal(await stock("HS-ROPE"), 35);
+
   const version = (await sql(`SELECT version FROM orders WHERE id = '${orderId}'`))[0].version;
   const cancelled = await call("POST", "/api/orders/cancel", { cookie: clerk, body: { id: orderId, expectedVersion: version } });
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
-  assert.equal(await stock("HS-ROPE"), 40);
+  assert.equal(await stock("HS-ROPE"), 37);
   assert.equal(await stock("HS-LAMP"), 12);
   assert.equal((await sql(`SELECT orderstatus AS status FROM orders WHERE id = '${orderId}'`))[0].status, "cancelled");
   assert.equal((await call("POST", "/api/orders/cancel", { cookie: clerk, body: { id: orderId, expectedVersion: version } })).status, 409);
-  step("cancel-order restores stock and a second cancel is 409");
+  step("cancel-order restores only the selected order's stock and a second cancel is 409");
 });
