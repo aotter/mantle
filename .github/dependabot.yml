@@ -43,6 +43,9 @@ updates:
           - "vite-plugin-singlefile"
           - "@vitejs/plugin-react"
           - "@tailwindcss/vite"
+      tiptap:
+        patterns:
+          - "@tiptap/*"
       hono:
         patterns:
           - "hono"
