@@ -32,7 +32,9 @@ jobs:
           INTEGRATIONS: ${{ needs.integrations.result }}
           BROWSER: ${{ needs.browser.result }}
         run: |
-          test "$EXAMPLES" = success && test "$INTEGRATIONS" = success && test "$BROWSER" = success
+          test "$EXAMPLES" = success
+          test "$INTEGRATIONS" = success
+          test "$BROWSER" = success
           test "$EVENT" != pull_request || test "$PR_CI" = success
 
   pr-ci:

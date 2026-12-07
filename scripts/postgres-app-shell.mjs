@@ -107,11 +107,12 @@ export async function createDatabase(files) {
 );
 edit(
   "smoke-kit.mjs",
-  /  for \(const file of \["generated\/schema\.sql".*\n.*\n.*\n  \}\n/,
-  `  const postgres = await (await import("./postgres-database.mjs")).createDatabase(["generated/schema.sql", ...(existsSync("seed.sql") ? ["seed.sql"] : [])]);
+  /^  for \(const file of \["generated\/schema\.sql"[^\n]*\n(?:    [^\n]*\n)+  \}\n/m,
+  `  const files = [join(appDir, "generated/schema.sql"), ...(existsSync(join(appDir, "seed.sql")) ? [join(appDir, "seed.sql")] : [])];
+  const postgres = await (await import("./postgres-database.mjs")).createDatabase(files);
   env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE = postgres.url;
 `,
-  /  const sql = async command => \{\n.*\n.*\n  \};\n/,
+  /^  const sql = async command => \{\n(?:    [^\n]*\n)+  \};\n/m,
   "  const sql = command => postgres.sql(command);\n",
   "    rmSync(state, { recursive: true, force: true });\n",
   "    rmSync(state, { recursive: true, force: true });\n    await postgres.drop();\n",
