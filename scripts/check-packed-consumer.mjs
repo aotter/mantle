@@ -153,6 +153,7 @@ try {
     writeFileSync(join(tool, "package.json"), '{"private":true}\n');
     run("npm", ["install", "--no-audit", "--no-fund", "--ignore-scripts", pm], tool, true, env);
     env.PATH = `${join(tool, "node_modules", ".bin")}${delimiter}${process.env.PATH}`;
+    env.npm_config_manage_package_manager_versions = "false"; // keep the requested pnpm when the example pins a different version
   }
   if (npm) {
     addNpmOverrides(join(consumer, "package.json"), tarballs);
