@@ -11,7 +11,7 @@ Worker name and D1 database name: `mantle-mcp-backoffice`. Pins `@aotter/mantle`
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/aotter/mantle/tree/main/docs/examples/mcp-backoffice)
 
-The button deploys this directory. It starts working once this path is on `main`.
+The repository's deploy button becomes available once this directory is on `main`.
 
 **`PUBLIC_ORIGIN` is a second step.** Deploy first with `BETTER_AUTH_SECRET` and `ADMIN_EMAIL` set and `PUBLIC_ORIGIN`
 empty (it is not a required secret, so the first upload is not refused). Then set `PUBLIC_ORIGIN` to the `workers.dev`
