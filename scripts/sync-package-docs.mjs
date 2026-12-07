@@ -39,7 +39,12 @@ if (!process.argv.includes("--clean")) {
     const repo = "https://github.com/aotter/mantle";
     const button = `[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=${repo}/tree/main/${path})`;
     const source = `[Open the Cloudflare deploy instructions](${repo}/blob/v${version}/${path}/README.md)`;
-    writeFileSync(readme, readFileSync(readme, "utf8").replace(button, source));
+    const note = "\n\nThe repository's deploy button becomes available once this directory is on `main`.";
+    const text = readFileSync(readme, "utf8");
+    // a README whose button no longer matches would otherwise ship the untagged `tree/main` button silently
+    if (text.split(button).length !== 2)
+      throw new Error(`sync-package-docs: ${name}/README.md has no single deploy button`);
+    writeFileSync(readme, text.replace(button, source).replace(note, ""));
   }
   cpSync(resolve(repoRoot, "skills"), resolve(packageRoot, "skills"), {
     recursive: true,
