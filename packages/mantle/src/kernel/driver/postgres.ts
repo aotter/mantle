@@ -80,10 +80,15 @@ export function postgresOutcome(error: unknown, path: string): unknown {
 /**
  * One statement is atomic on its own (a row statement touches at most one row, and a `"some"` one fails only when it wrote
  * none, so a failed count check changes nothing)
- * and runs in autocommit. Several run in `begin(serializable)`: a failure before the callback returns was rolled back;
- * only a failed COMMIT can leave the outcome unknown.
+ * and runs in autocommit. Several run in `begin(serializable)`, or `options.isolation`: a failure before the callback
+ * returns was rolled back; only a failed COMMIT can leave the outcome unknown.
  */
-export async function procedure(db: Postgres, steps: readonly Bound[], path: string): Promise<Row[][]> {
+export async function procedure(
+  db: Postgres,
+  steps: readonly Bound[],
+  path: string,
+  options?: TransactionOptions,
+): Promise<Row[][]> {
   const execute = async (handle: Unsafe) => {
     const results: Row[][] = [];
     for (const s of steps) {
@@ -120,7 +125,7 @@ export async function procedure(db: Postgres, steps: readonly Bound[], path: str
       throw error instanceof ContractError ? error : postgresOutcome(error, path);
     }
   }
-  return transaction(db, execute, undefined, path);
+  return transaction(db, execute, options, path);
 }
 
 /** Shared BEGIN/COMMIT outcome handling for Procedures and interactive Store transactions. */

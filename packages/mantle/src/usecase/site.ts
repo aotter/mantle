@@ -52,7 +52,7 @@ import { param, escapeLike, likeEscape, like } from "${root}/internal/dialect/${
 export const siteDefaults = ${q(defaults)} as const;
 /** The site's media purposes, expanded; the library and upload_media check against them. */
 export const policies = ${q(policies)} as const;
-export function site(db: Database, caller: Caller) { return createSite({read:(sql,values)=>DRIVER.read(db,sql,values),write:steps=>DRIVER.procedure(db,steps,"site"),definitive:DRIVER.definitive},{param,escapeLike,likeEscape,like},caller,siteDefaults,policies); }
+export function site(db: Database, caller: Caller) { return createSite({read:(sql,values)=>DRIVER.read(db,sql,values),write:${pg ? `(steps,options)=>DRIVER.procedure(db,steps,"site",options)` : `steps=>DRIVER.procedure(db,steps,"site")`},definitive:DRIVER.definitive},{param,escapeLike,likeEscape,like},caller,siteDefaults,policies); }
 `,
     "site-seed.sql": seed + "\n",
     "site-schema.sql": `CREATE TABLE site_config (key TEXT PRIMARY KEY, value TEXT NOT NULL);

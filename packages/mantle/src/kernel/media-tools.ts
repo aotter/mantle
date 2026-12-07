@@ -78,7 +78,12 @@ export async function uploadMedia(
           `storage did not accept the upload${status ? ` (${status})` : ""}; call upload_media again`,
         );
     }
-    return library.commitUpload(created.uploadGroupId);
+    // this call never returns the upload id, so it retries a serialization conflict once itself
+    return library.commitUpload(created.uploadGroupId).catch(error => {
+      if (error instanceof ContractError && error.code === "CONFLICT" && error.fields?.kind === "serialization")
+        return library.commitUpload(created.uploadGroupId);
+      throw error;
+    });
   }
   if (variants !== undefined) {
     const created = await library.createUpload(input);
