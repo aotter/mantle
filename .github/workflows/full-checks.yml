@@ -1,7 +1,7 @@
 name: Full checks
 
 # Gate on `main` (and manual pre-release run): runs only what PR CI does not already cover, in parallel:
-# - Packed examples (recipes on D1 + PostgreSQL, club-events, purchasing)
+# - Packed examples (recipes on D1 + PostgreSQL, club-events, purchasing, mcp-backoffice, inventory-shop)
 # - Wrangler / D1 integrations
 # - Admin browser tests (Chrome, sharded across 2 runners)
 # On a PR into `main`, it also calls ci.yml (`PR CI`) and reports the shared required status `Typecheck + tests`.
@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        example: [recipes, club-events, purchasing]
+        example: [recipes, club-events, purchasing, mcp-backoffice, inventory-shop]
     services:
       postgres:
         image: postgres:16

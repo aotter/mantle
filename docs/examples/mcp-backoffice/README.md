@@ -39,4 +39,4 @@ pnpm smoke                  # OTP from the log, file-ticket, MCP tools/list
 Seed rows are fake tickets. `pnpm db:seed` loads `seed.sql` again; use it only when the database was created from
 `generated/schema.sql` without the seed migration.
 
-[#2222](https://github.com/aotter/mantle/issues/2222) records the button constraints this directory follows.
+[Deploy to Cloudflare buttons for examples](../../handbook/cloudflare/deploy-and-operate.md#deploy-to-cloudflare-buttons-for-examples) records the button constraints this directory follows.

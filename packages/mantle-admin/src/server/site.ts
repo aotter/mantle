@@ -99,8 +99,10 @@ export function siteRoutes<Env, Database>(options: Options<Env, Database>): Rout
       path: "/media/uploads/{groupId}/commit",
       target: target("media", "create"),
       run: async c => {
-        const m = media(c);
-        return m.commitUpload(c.params.groupId!, await json(c));
+        // committing an id that is already committed returns that asset: a caller who may not read media gets only its id
+        const canRead = await (c.authorize?.({ kind: "site", name: "media", action: "read" }) ?? true);
+        const committed = await media(c).commitUpload(c.params.groupId!, await json(c));
+        return canRead ? committed : { id: committed.id };
       },
     },
     {

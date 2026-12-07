@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const examples = join(root, "docs/examples");
-const EXAMPLES = ["recipes", "club-events", "purchasing"];
+const EXAMPLES = ["recipes", "club-events", "purchasing", "mcp-backoffice", "inventory-shop"];
 // Also checked on cloudflare-postgres when MANTLE_NEXT_WORKER_PG_URL names a disposable database (pnpm with-pg sets it),
 // with the postgres.js version Core tests with.
 const POSTGRES = ["recipes"];

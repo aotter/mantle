@@ -18,6 +18,14 @@ Include:
 - whether credentials, tokens, user data, content data, or deployment resources are involved,
 - any temporary mitigation you already applied.
 
+### Unreleased code
+
+A flaw that exists only on `develop` and in no published npm version (stable or prerelease) affects no installed
+application. Do not open an advisory for it: fix it in an ordinary pull request before the next release, and describe
+the fix as a correctness change without an exploit recipe. To check, find the commit that introduced the flaw and test
+it against the newest release tag, e.g. `git merge-base --is-ancestor <commit> v<version>`; a published prerelease
+(`-alpha.N`, `-rc.N`) counts as released.
+
 ## Response expectations
 
 - Acknowledgement target: 3 business days.
@@ -29,7 +37,8 @@ These are targets, not contractual SLAs.
 ## Supported versions
 
 While Mantle is 0.x, only the latest patch of the latest minor line receives
-security fixes. Fixes ship as a new version; a published version is never
+security fixes. Prereleases receive no separate fixes: a fix ships in the next
+prerelease or stable version. Fixes ship as a new version; a published version is never
 overwritten. 0.1.x receives no fixes once 0.2.0 is published as stable.
 
 ## Scope
@@ -52,6 +61,5 @@ Manifest authoring is not itself a trust boundary. A consumer-provided manifest 
 Once a fix is available, the maintainer may publish:
 
 - a GitHub Security Advisory,
-- release notes,
-- a changelog entry,
+- release notes (GitHub Releases; `CHANGELOG.md` takes no version entries),
 - follow-up hardening issues without exploit detail.

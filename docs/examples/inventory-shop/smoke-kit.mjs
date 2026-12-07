@@ -7,8 +7,10 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 /** The MCP protocol revision this kit speaks. Mantle also serves the 2025 revisions older clients open with. */
@@ -83,7 +85,35 @@ export async function assertMcpDiscovery(endpoint, { tools, headers = {}, capabi
 }
 
 const database = "DB"; // the D1 binding (wrangler.jsonc d1_databases[0].binding), so renaming the database changes nothing here
-const env = { ...process.env, WRANGLER_SEND_METRICS: "false" };
+const appDir = dirname(fileURLToPath(import.meta.url));
+const binDirs = (() => {
+  const dirs = [];
+  for (let dir = appDir; ; dir = dirname(dir)) {
+    const bin = join(dir, "node_modules", ".bin");
+    if (existsSync(bin)) dirs.push(bin);
+    if (dirname(dir) === dir) break;
+  }
+  return dirs;
+})();
+const pathKey = process.platform === "win32" ? (Object.keys(process.env).find(key => key.toLowerCase() === "path") ?? "Path") : "PATH";
+const currentPath = process.env[pathKey];
+const env = {
+  ...process.env,
+  ...(binDirs.length ? { [pathKey]: [...binDirs, currentPath || dirname(process.execPath)].join(delimiter) } : {}),
+  WRANGLER_SEND_METRICS: "false",
+};
+const localWrangler = (() => {
+  try {
+    const req = createRequire(import.meta.url);
+    const pkgPath = req.resolve("wrangler/package.json");
+    const pkg = req(pkgPath);
+    const bin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.wrangler;
+    return typeof bin === "string" ? join(dirname(pkgPath), bin) : null;
+  } catch {
+    return null;
+  }
+})();
+const wranglerCommand = args => (localWrangler ? [process.execPath, [localWrangler, ...args]] : ["pnpm", ["exec", "wrangler", ...args]]);
 
 export async function smoke(scenario, options) {
   const app = await startApp(options);
@@ -103,14 +133,16 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
   const origin = `http://127.0.0.1:${port}`, owner = "owner@example.test";
   const state = mkdtempSync(join(tmpdir(), "mantle-smoke-"));
   // Deployment DDL is explicit: nothing at runtime creates tables.
-  for (const file of ["generated/schema.sql", ...(existsSync("seed.sql") ? ["seed.sql"] : [])]) {
-    const applied = spawnSync("pnpm", ["exec", "wrangler", "d1", "execute", database, "--local", "--persist-to", state, "--file", file], { encoding: "utf8", env });
+  for (const file of ["generated/schema.sql", ...(existsSync(join(appDir, "seed.sql")) ? ["seed.sql"] : [])]) {
+    const [cmd, args] = wranglerCommand(["d1", "execute", database, "--local", "--persist-to", state, "--file", file]);
+    const applied = spawnSync(cmd, args, { cwd: appDir, encoding: "utf8", env });
     assert.equal(applied.status, 0, applied.stdout + applied.stderr);
   }
-  const wrangler = spawn("pnpm", ["exec", "wrangler", "dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", "0", "--persist-to", state, "--test-scheduled",
-    "--var", `PUBLIC_ORIGIN:${origin}`, "--var", `ADMIN_EMAIL:${owner}`, "--var", "BETTER_AUTH_SECRET:local-smoke-secret-0123456789abcdef", ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])],
-  // its own process group: pnpm does not pass a signal on to wrangler and workerd
-  { env: { ...env, CI: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const [devCmd, devArgs] = wranglerCommand(["dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", "0", "--persist-to", state, "--test-scheduled",
+    "--var", `PUBLIC_ORIGIN:${origin}`, "--var", `ADMIN_EMAIL:${owner}`, "--var", "BETTER_AUTH_SECRET:local-smoke-secret-0123456789abcdef", ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])]);
+  const wrangler = spawn(devCmd, devArgs,
+  // its own process group: a parent wrapper does not pass a signal on to wrangler and workerd
+  { cwd: appDir, env: { ...env, CI: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let logs = "";
   wrangler.stdout.on("data", chunk => { logs += chunk; });
   wrangler.stderr.on("data", chunk => { logs += chunk; });
@@ -151,7 +183,8 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
   };
   /** Run SQL against the local D1 (inspect state or inject a failure). Async, so the server's sockets stay serviced. */
   const sql = async command => {
-    const { stdout } = await promisify(execFile)("pnpm", ["exec", "wrangler", "d1", "execute", database, "--local", "--persist-to", state, "--command", command, "--json"], { encoding: "utf8", env });
+    const [cmd, args] = wranglerCommand(["d1", "execute", database, "--local", "--persist-to", state, "--command", command, "--json"]);
+    const { stdout } = await promisify(execFile)(cmd, args, { cwd: appDir, encoding: "utf8", env });
     return JSON.parse(stdout)[0].results;
   };
   /** Fire the Worker's scheduled() handler (wrangler dev --test-scheduled). */

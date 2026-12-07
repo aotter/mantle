@@ -276,10 +276,9 @@ export function admin<Env, Database, Handlers = never>(
   // only the developer-console route resolves and filters the snapshot
   const visibleMetadata = async (c: Context<Env, Database>, developer = false) => {
     if (!options.authorize) {
-      const copy = { ...metadata };
       return {
-        ...copy,
-        allCollections: allCollectionsOf(copy),
+        ...metadata,
+        allCollections: allCollectionsOf(metadata),
         views: sees(metadata.views, views, c.caller),
         operations: sees(metadata.operations, operations, c.caller),
         webmcp: catalogue,

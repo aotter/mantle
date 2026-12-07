@@ -232,3 +232,13 @@ test("#2159: smoke-kit resolves local wrangler via wrangler/package.json before 
   expect(source).not.toContain('spawn("pnpm"');
   expect(source).not.toContain('execFile)("pnpm"');
 });
+
+test("deploy templates ship app-shell's smoke kit and auth files unchanged", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (path: string) => readFile(new URL(`../../../docs/examples/${path}`, import.meta.url), "utf8");
+  for (const file of ["smoke-kit.mjs", "src/auth.ts", "src/service.ts", "src/sign-in.ts"]) {
+    const shell = await read(`app-shell/${file}`);
+    for (const template of ["purchasing", "mcp-backoffice", "inventory-shop"])
+      expect([template, file, (await read(`${template}/${file}`)) === shell]).toEqual([template, file, true]);
+  }
+});
