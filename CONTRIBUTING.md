@@ -237,9 +237,9 @@ kernel request pipeline or generator output, or when an Admin UI change may beha
 what neither the PR CI nor local `pnpm check` runs, in two parallel jobs: the six example runs from packed packages
 (`node scripts/check-examples.mjs recipes club-events purchasing mcp-backoffice inventory-shop`: recipes on
 `cloudflare-d1` and on `cloudflare-postgres`, club-events, purchasing, mcp-backoffice, inventory-shop; lockfile-free
-installs that skip versions published minutes ago, [release process](docs/release-process.md)); and the Wrangler/D1 integrations, the Wrangler CLI and Admin D1
-integrations and the Admin browser tests, including the two Chrome sandbox boundaries (design preview and MCP App host
-bridge). A manual run does not repeat the PR CI, which already ran on the PR, and reports `Full checks` rather than
+installs that skip versions published minutes ago, [release process](docs/release-process.md)); and the Wrangler/D1
+integrations, the Wrangler CLI and Admin D1 integrations and the Admin browser tests, including the two Chrome sandbox
+boundaries (design preview and MCP App host bridge). A manual run does not repeat the PR CI, which already ran on the PR, and reports `Full checks` rather than
 `Typecheck + tests`. The fresh-install matrix (`check-examples.mjs --fresh`, npm and pnpm 10) and the Admin build under
 `npm ci --ignore-scripts` (`check-admin-build.mjs`) run only in the release workflow, so a failure there shows first at
 release; the packed worker-consumer smoke, doc examples, OSS plugin validation and size reports run in `pnpm check`,
