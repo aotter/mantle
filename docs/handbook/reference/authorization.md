@@ -47,8 +47,9 @@ fields for them (ADR-lite #1937). The application decides them in the `authorize
   `Target is not authorized.`
 - **Cost.** For `tools/list`, MCP calls it once per tool to leave out what the caller may not call (unless
   `discovery: "all"`), so keep it cheap.
-- **Site update responses.** Admin checks read permission before writing settings or media metadata. With update
-  permission alone, `PATCH /site-settings` returns `{ "ok": true }` and `PATCH /media/{id}` returns the item ID.
+- **Site write responses.** Admin checks read permission before writing settings or media. With update or create
+  permission alone, `PATCH /site-settings` returns `{ "ok": true }`, and `PATCH /media/{id}` and
+  `POST /media/uploads/{groupId}/commit` return only the item ID (committing an already committed ID returns it).
 - **Gateway callers** carry no identity record, whether `kind: "host"` (admin layer) or `kind: "user"` (member
   layer): gateway mode never resolves the application's own Caller. The host checks such conditions before it forwards.
 

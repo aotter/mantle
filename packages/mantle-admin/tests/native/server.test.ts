@@ -1235,24 +1235,30 @@ test("#2198: siteRoutes() enforces authorize on settings, media, and identity re
   const siteJson = await (await call(denyReads, "GET", "/site"))!.json();
   expect(siteJson.capabilities).toMatchObject({ siteSettings: false, media: false, identity: false });
   expect(dbCalls).toBe(dbBeforeDeniedSite);
-  for (const [path, body] of [
-    ["/site-settings", { ok: true }],
-    ["/media/m1", { id: "m1" }],
+  for (const [method, path, body] of [
+    ["PATCH", "/site-settings", { ok: true }],
+    ["PATCH", "/media/m1", { id: "m1" }],
+    // an already committed id returns its asset: write-only callers get just the id
+    ["POST", "/media/uploads/m1/commit", { id: "m1" }],
   ] as const) {
-    const response = (await call(denyReads, "PATCH", path, {}))!;
+    const response = (await call(denyReads, method, path, {}))!;
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(body);
   }
-  expect(mutations).toBe(4);
+  expect(mutations).toBe(5);
 
   const dbBeforePolicyError = dbCalls;
   const brokenReadPolicy = makeFetch(target => {
     if (target.action === "read") throw new Error("Policy unavailable");
     return true;
   });
-  for (const path of ["/site-settings", "/media/m1"])
-    expect((await call(brokenReadPolicy, "PATCH", path, {}))!.status).toBe(500);
-  expect(mutations).toBe(4);
+  for (const [method, path] of [
+    ["PATCH", "/site-settings"],
+    ["PATCH", "/media/m1"],
+    ["POST", "/media/uploads/m1/commit"],
+  ] as const)
+    expect((await call(brokenReadPolicy, method, path, {}))!.status).toBe(500);
+  expect(mutations).toBe(5);
   expect(dbCalls).toBe(dbBeforePolicyError);
 });
 
