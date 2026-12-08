@@ -50,6 +50,7 @@ import {
 import {
   dbTriggerIdent,
   directRowColumnRef,
+  nonDecimalLiteralProblem,
   stripLocations,
   transitionCheckIdent,
   validateBooleanTriggerExpr,
@@ -1236,10 +1237,7 @@ export async function compileLinkedPlan(
           const refSchema = Object.hasOwn(schemas, refSchemaKey) ? schemas[refSchemaKey] : undefined;
           const directRef = directRowColumnRef(expr);
           const refsSourceDirectly =
-            refSchemaKey === sourceKey &&
-            directRef !== undefined &&
-            directRef.qualifier === expectedQual &&
-            directRef.column === mref.field.toLowerCase();
+            refSchemaKey === sourceKey && directRef !== undefined && directRef.column === mref.field.toLowerCase();
           const unscopedRef =
             refSchema !== undefined && targetIsUnscoped && !refSchema.scope && !(refSchema.userScopes?.length ?? 0);
           if (!refsSourceDirectly && !unscopedRef) {
@@ -1447,6 +1445,8 @@ export async function compileLinkedPlan(
 async function parseTriggerWhen(
   text: string,
 ): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
+  const litProblem = nonDecimalLiteralProblem(text);
+  if (litProblem) return { ok: false, message: litProblem };
   try {
     const { stmts } = await parsePgSql(`SELECT 1 WHERE ${text}`);
     if (stmts.length !== 1) return { ok: false, message: "must be a single SQL boolean expression" };
@@ -1470,6 +1470,8 @@ async function parseTriggerWhen(
 async function parseTriggerScalarExpr(
   text: string,
 ): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
+  const litProblem = nonDecimalLiteralProblem(text);
+  if (litProblem) return { ok: false, message: litProblem };
   try {
     const { stmts } = await parsePgSql(`SELECT ${text}`);
     if (stmts.length !== 1) return { ok: false, message: "must be a single scalar SQL expression" };

@@ -154,8 +154,16 @@ function commonType(a: ExprTypeInfo, b: ExprTypeInfo): string {
   if (a.type === b.type) return a.type;
   if (parseNumeric(a.type)) return a.type;
   if (parseNumeric(b.type)) return b.type;
-  if ((a.type === "integer" && b.type === "real") || (a.type === "real" && b.type === "integer")) return "real";
   return a.type;
+}
+
+/** Reject PG-only numeric literal spellings (`0b..`, `0o..`, `0x..`, `1_000`) consistently regardless of magnitude. */
+export function nonDecimalLiteralProblem(sql: string): string | undefined {
+  const stripped = sql.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
+  const m = /(?<![A-Za-z0-9_])(0[bBoOxX][0-9A-Fa-f_]+|\d[\d_]*_\d[\d_]*)/.exec(stripped);
+  return m
+    ? `unsupported numeric literal '${m[1]}' (use plain decimal digits without base prefixes or underscores)`
+    : undefined;
 }
 
 const INT64_MIN = -(1n << 63n);
@@ -195,6 +203,10 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         }
         const num = Number(raw);
         if (!Number.isFinite(num)) return fail(`numeric literal '${raw}' is not finite`);
+        const mantissa = raw.split(/[eE]/)[0] ?? "";
+        if (num === 0 && /[1-9]/.test(mantissa)) {
+          return fail(`numeric literal '${raw}' underflows float8`);
+        }
         return { ok: true, info: { type: "real", nullable: false, isZeroLiteral: num === 0 } };
       }
       if (c.boolval !== undefined) return { ok: true, info: { type: "bool", nullable: false } };

@@ -188,14 +188,30 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
     expect(mixedNum.ok).toBe(false);
     if (!mixedNum.ok) expect(mixedNum.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
 
-    // Non-decimal PG literals (0b/0o/0x) refused so SQLite DDL never rejects them
-    const binLit = await compile([
-      ordersSchema({
-        transitionChecks: [{ name: "bin", when: "NEW.amount >= 0b10000000000000000000000000000000", message: "m" }],
-      }),
-    ]);
-    expect(binLit.ok).toBe(false);
-    if (!binLit.ok) expect(binLit.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+    // Non-decimal PG literals (0b/0o/0x/underscore) refused consistently at any magnitude, and underflowing float8 refused
+    for (const expr of [
+      "NEW.amount >= 0b10",
+      "NEW.amount >= 0o10",
+      "NEW.amount >= 0x10",
+      "NEW.amount >= 1_000",
+      "NEW.amount >= 0b10000000000000000000000000000000",
+      "NEW.ratio = 1e-999",
+    ]) {
+      const bad = await compile([
+        doc("Schema", "items", {
+          title: "Items",
+          lifecycle: "operational",
+          schema: {
+            type: "object",
+            required: ["amount", "ratio"],
+            properties: { amount: { type: "integer" }, ratio: { type: "number" } },
+          },
+          transitionChecks: [{ name: "bad-lit", when: expr, message: "m" }],
+        }),
+      ]);
+      expect(bad.ok).toBe(false);
+      if (!bad.ok) expect(bad.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+    }
   });
 
   it("produces collision-free <= 63-byte physical names for tricky (schema, name) pairs", () => {
@@ -675,15 +691,15 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     expect(badScopeVal.ok).toBe(false);
     if (!badScopeVal.ok) expect(badScopeVal.diagnostics[0]?.code).toBe("TRIGGER_DB_SCOPE_MISMATCH");
 
-    // Direct projection of NEW.owner + NEW.id into matching scoped target succeeds
+    // Direct projection of NEW.owner + NEW.id into matching scoped target succeeds, and UPDATE may reference OLD.id
     const goodScope = await compile([
       scopedOrders,
       scopedLedger,
       doc("Trigger", "t", {
-        on: { schema: "orders", events: ["insert"] },
+        on: { schema: "orders", events: ["update"] },
         insert: {
           schema: "order_ledger",
-          values: { owner: "NEW.owner", orderId: "NEW.id", state: "NEW.orderState" },
+          values: { owner: "NEW.owner", orderId: "OLD.id", state: "NEW.orderState" },
         },
       }),
     ]);
