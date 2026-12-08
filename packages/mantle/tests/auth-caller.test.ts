@@ -13,7 +13,15 @@ import type { BetterAuthOptions } from "better-auth/types";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { betterAuth } from "better-auth/minimal";
-import { admin as adminFunction, bearer, customSession, emailOTP, jwt, magicLink, phoneNumber } from "better-auth/plugins";
+import {
+  admin as adminFunction,
+  bearer,
+  customSession,
+  emailOTP,
+  jwt,
+  magicLink,
+  phoneNumber,
+} from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 import { oauthProvider } from "@better-auth/oauth-provider";

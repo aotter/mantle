@@ -346,7 +346,8 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
             // Told in the before hook, or a password change that signed out other devices, whose user Better Auth resolved.
             const userId =
               told ??
-              (path === "/change-password" && (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
+              (path === "/change-password" &&
+              (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
                 ? (ctx.context.session?.user.id ?? (returned as { user?: { id?: unknown } } | null)?.user?.id)
                 : undefined);
             if (typeof userId !== "string" || !userId) return;
@@ -364,7 +365,12 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
 }
 
 /** The user an ending action names before it runs, or none (an update that does not ban). */
-async function endingUser(ctx: { path?: string; body?: unknown; query?: unknown; context: AuthContext }): Promise<unknown> {
+async function endingUser(ctx: {
+  path?: string;
+  body?: unknown;
+  query?: unknown;
+  context: AuthContext;
+}): Promise<unknown> {
   const path = ctx.path ?? "";
   const body = ctx.body as
     | {
