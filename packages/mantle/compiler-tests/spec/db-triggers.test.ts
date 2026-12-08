@@ -106,7 +106,7 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
     expect(pgDdl).toContain(
       "RAISE check_violation USING MESSAGE = 'MANTLE_CHECK orders: closed-is-terminal', CONSTRAINT = 'closed-is-terminal', TABLE = 'orders'",
     );
-    expect(pgDdl).toContain('pg_catalog.lower(NEW."orderstate")');
+    expect(pgDdl).toContain('pg_catalog.lower(CAST((NEW."orderstate") AS pg_catalog.text) COLLATE pg_catalog."C")');
   });
 
   it("handles 64-bit integer and float8 literals safely on PostgreSQL, rejects json equality, qualified operators, and ':' schema names", async () => {
@@ -125,7 +125,7 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
       transitionChecks: [
         {
           name: "big-int-and-float",
-          when: "NEW.qty <= 3000000000 AND (NEW.ratio + 0.1) >= 0.0 AND (OLD.meta IS NULL OR NEW.meta IS NOT NULL)",
+          when: "NEW.qty <= 3000000000 AND NEW.ratio >= 0.1 AND (OLD.meta IS NULL OR NEW.meta IS NOT NULL)",
           message: "Numeric bounds and JSON nullability.",
         },
       ],
@@ -136,6 +136,24 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
     const pgDdl = postgresSchema(pg.plan.schemas, pg.plan.dbTriggers).join(";\n");
     expect(pgDdl).toContain("CAST(3000000000 AS pg_catalog.int8)");
     expect(pgDdl).toContain("CAST(0.1 AS pg_catalog.float8)");
+
+    // lower()/upper() pin COLLATE pg_catalog."C" on PostgreSQL so ASCII folding matches SQLite regardless of DB locale
+    const caseFold = await compile(
+      [
+        ordersSchema({
+          transitionChecks: [
+            { name: "ascii-fold", when: "lower(NEW.orderState) <> 'blocked' AND upper('é') = 'é'", message: "m" },
+          ],
+        }),
+      ],
+      "postgres",
+    );
+    expect(caseFold.ok).toBe(true);
+    if (caseFold.ok) {
+      const foldDdl = postgresSchema(caseFold.plan.schemas, caseFold.plan.dbTriggers).join(";\n");
+      expect(foldDdl).toContain('pg_catalog.lower(CAST((NEW."orderstate") AS pg_catalog.text) COLLATE pg_catalog."C")');
+      expect(foldDdl).toContain("pg_catalog.upper(CAST(('é') AS pg_catalog.text) COLLATE pg_catalog.\"C\")");
+    }
 
     const jsonEq = await compile([
       doc("Schema", "items", {
@@ -188,7 +206,8 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
     expect(mixedNum.ok).toBe(false);
     if (!mixedNum.ok) expect(mixedNum.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
 
-    // Non-decimal PG literals (0b/0o/0x/underscore) refused consistently at any magnitude, and underflowing float8 refused
+    // Non-decimal PG literals (0b/0o/0x/underscore), underflowing float8, float arithmetic,
+    // and untyped NULL in simple CASE / IN / BETWEEN are all refused.
     for (const expr of [
       "NEW.amount >= 0b10",
       "NEW.amount >= 0o10",
@@ -197,6 +216,11 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
       "NEW.amount >= 0b10000000000000000000000000000000",
       "NEW.amount >= 1 /* outer /* inner */ -- */ + 0b10",
       "NEW.ratio = 1e-999",
+      "(NEW.ratio + NEW.ratio) >= 0.0",
+      "CASE NULL WHEN NEW.flag THEN true ELSE false END",
+      "NULL IN (NEW.flag, true)",
+      "NULL BETWEEN NEW.amount AND 10",
+      "NEW.amount BETWEEN NULL AND 10",
     ]) {
       const bad = await compile([
         doc("Schema", "items", {
@@ -204,8 +228,12 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
           lifecycle: "operational",
           schema: {
             type: "object",
-            required: ["amount", "ratio"],
-            properties: { amount: { type: "integer" }, ratio: { type: "number" } },
+            required: ["amount", "ratio", "flag"],
+            properties: {
+              amount: { type: "integer" },
+              ratio: { type: "number" },
+              flag: { type: "boolean" },
+            },
           },
           transitionChecks: [{ name: "bad-lit", when: expr, message: "m" }],
         }),
@@ -213,6 +241,26 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
       expect(bad.ok).toBe(false);
       if (!bad.ok) expect(bad.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
     }
+
+    // Float arithmetic also refused in DB trigger insert.values (prevents SQLite Inf vs PG overflow divergence)
+    const floatArithValue = await compile([
+      doc("Schema", "metrics", {
+        title: "Metrics",
+        lifecycle: "operational",
+        schema: { type: "object", required: ["ratio"], properties: { ratio: { type: "number" } } },
+      }),
+      doc("Schema", "metrics_log", {
+        title: "Metrics log",
+        lifecycle: "operational",
+        schema: { type: "object", required: ["doubled"], properties: { doubled: { type: "number" } } },
+      }),
+      doc("Trigger", "log-metrics", {
+        on: { schema: "metrics", events: ["insert"] },
+        insert: { schema: "metrics_log", values: { doubled: "NEW.ratio + NEW.ratio" } },
+      }),
+    ]);
+    expect(floatArithValue.ok).toBe(false);
+    if (!floatArithValue.ok) expect(floatArithValue.diagnostics[0]?.code).toBe("TRIGGER_DB_VALUE_INVALID");
 
     // Dollar-quoted strings containing hex/underscore lookalikes are valid string literals in both `when` and `insert.values`,
     // while non-decimal literals following nested comments are still refused in `insert.values`.

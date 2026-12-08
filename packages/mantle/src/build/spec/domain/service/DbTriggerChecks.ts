@@ -306,6 +306,9 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
       if (e.kind === "AEXPR_IN") {
         const left = visit(e.lexpr, false);
         if (!left.ok) return left;
+        if (left.info.type === "null") {
+          return fail("left operand of IN cannot be untyped NULL");
+        }
         const items: SqlNode[] = e.rexpr?.List?.items ?? [];
         if (!items.length) return fail("IN requires a non-empty list of expressions");
         let nullable = left.info.nullable;
@@ -322,12 +325,18 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
       if (e.kind === "AEXPR_BETWEEN" || e.kind === "AEXPR_NOT_BETWEEN") {
         const left = visit(e.lexpr, false);
         if (!left.ok) return left;
+        if (left.info.type === "null") {
+          return fail("left operand of BETWEEN cannot be untyped NULL");
+        }
         const items: SqlNode[] = e.rexpr?.List?.items ?? [];
         if (items.length !== 2) return fail("BETWEEN requires lower and upper bounds");
         let nullable = left.info.nullable;
         for (const bound of items) {
           const r = visit(bound, false);
           if (!r.ok) return r;
+          if (r.info.type === "null") {
+            return fail("BETWEEN bounds cannot be untyped NULL");
+          }
           const problem = typesCompatible(left.info, r.info, true);
           if (problem) return fail(problem);
           nullable ||= r.info.nullable;
@@ -365,15 +374,15 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
           if (!left.ok) return left;
           const right = visit(e.rexpr, false);
           if (!right.ok) return right;
-          if (!isNumericFamily(left.info.type) || !isNumericFamily(right.info.type)) {
-            return fail(`operator '${op}' requires numeric operands, got '${left.info.type}' and '${right.info.type}'`);
+          if (left.info.type !== "integer" || right.info.type !== "integer") {
+            return fail(
+              `operator '${op}' requires integer operands in trigger expressions, got '${left.info.type}' and '${right.info.type}'`,
+            );
           }
-          const problem = typesCompatible(left.info, right.info, true);
-          if (problem) return fail(problem);
           return {
             ok: true,
             info: {
-              type: commonType(left.info, right.info),
+              type: "integer",
               nullable: left.info.nullable || right.info.nullable,
             },
           };
@@ -416,6 +425,9 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
       const c = n.CaseExpr;
       const argRes = c.arg ? visit(c.arg, false) : undefined;
       if (argRes && !argRes.ok) return argRes;
+      if (argRes && argRes.info.type === "null") {
+        return fail("simple CASE selector cannot be untyped NULL; use searched CASE WHEN ... instead");
+      }
       const whens: SqlNode[] = c.args ?? [];
       if (!whens.length) return fail("CASE requires at least one WHEN branch");
       let resultType: ExprTypeInfo | undefined;

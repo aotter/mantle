@@ -61,8 +61,11 @@ class PgTriggerDeparser extends NativeDeparser {
   override FuncCall(n: SqlNode, ctx: any) {
     if (n.funcname?.length === 1 && n.funcname[0]?.String?.sval) {
       const fn = String(n.funcname[0].String.sval).toLowerCase();
-      const args = (n.args ?? []).map((a: SqlNode) => this.visit(a as never, ctx)).join(", ");
-      return `pg_catalog.${fn}(${args})`;
+      const rawArgs = (n.args ?? []).map((a: SqlNode) => this.visit(a as never, ctx));
+      if ((fn === "lower" || fn === "upper") && rawArgs.length === 1) {
+        return `pg_catalog.${fn}(CAST((${rawArgs[0]}) AS pg_catalog.text) COLLATE pg_catalog."C")`;
+      }
+      return `pg_catalog.${fn}(${rawArgs.join(", ")})`;
     }
     return super.FuncCall(n, ctx);
   }

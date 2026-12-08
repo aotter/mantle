@@ -32,6 +32,9 @@ spec:
     - name: tag-cannot-become-null
       when: "OLD.noteTag IS NULL OR NEW.noteTag = OLD.noteTag"
       message: "Once tagged, noteTag cannot change or clear to NULL."
+    - name: ascii-case-parity
+      when: "lower(NEW.orderCode) <> 'ord-blocked' AND lower('É') = 'É' AND upper('é') = 'é'"
+      message: "ASCII case folding must stay identical across SQLite and PostgreSQL."
 ---
 apiVersion: cms.mantle.aotter.net/v2
 kind: Schema
