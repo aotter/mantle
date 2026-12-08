@@ -221,6 +221,14 @@ token inactive once its original session has expired, while Mantle's resource
 check accepts it; Mantle does not use introspection.
 Database failures remain server errors, rather than silently authenticating.
 
+`oauthGrantRevocation({ onGrantEnded })` calls `onGrantEnded(userId, clientId?)`
+before any of these events, or a disconnect (which names its client), ends a
+user's grants. If it throws, the request fails and nothing ends. It can run more
+than once, and before an action that then fails, so treat it as a reason to check
+the stored grant again, never as proof that the grant ended. A host that answers
+from its own record of live grants, such as a copy kept close to its requests,
+uses it to stop answering from that record.
+
 For app-owned API keys/personal tokens, supply `resolveCredential(request)` in
 `resolveCaller` options. It runs before OAuth/cookies; return a verified user
 Caller (credential `api-key` or `personal-token`) or null when absent, and throw when

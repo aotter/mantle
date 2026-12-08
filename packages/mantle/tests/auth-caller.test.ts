@@ -65,6 +65,8 @@ async function makeApp(
     jwtOptions?: (baseURL: string) => Parameters<typeof jwt>[0];
     /** `oauthGrantRevocation({ managedGrants: true })`. */
     managedGrants?: boolean;
+    /** `oauthGrantRevocation({ onGrantEnded })`. */
+    onGrantEnded?: (userId: string, clientId?: string) => void;
     /** Adds the test extension grants (tests/apps/managed-grant.ts). */
     extensionGrants?: boolean;
     allowPublicClientPrelogin?: boolean;
@@ -160,7 +162,7 @@ async function makeApp(
         ? adminFunction({ adminRoles: ["admin"], ac, roles: { admin: ac.newRole(defaultStatements) } })
         : adminFunction(),
       jwt({ disableSettingJwtHeader: true, ...options.jwtOptions?.(baseURL) }),
-      options.managedGrants ? oauthGrantRevocation({ managedGrants: true }) : oauthGrantRevocation(),
+      oauthGrantRevocation({ managedGrants: options.managedGrants, onGrantEnded: options.onGrantEnded }),
       oauthProvider({
         loginPage: "/sign-in",
         consentPage: "/oauth/consent",
@@ -1076,6 +1078,46 @@ describe("OAuth grant revocation and consent routes", () => {
       expect((await authorize(app, again, grant.clientId, "mcp offline_access")).location, name).toStartWith(REDIRECT);
     }
   }, 30_000); // Real password hashing and all grant-ending paths also run under parallel workspace load.
+  test("onGrantEnded hears of an ending before anything ends; when it throws nothing ends", async () => {
+    const told: [string, string | undefined, number][] = [];
+    let down = false;
+    const app = await makeApp({
+      onGrantEnded: (userId, clientId) => {
+        if (down) throw new Error("host down");
+        const { n } = app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId) as {
+          n: number;
+        };
+        told.push([userId, clientId, n]);
+      },
+    });
+    const root = await app.signIn("root@example.test");
+    app.sqlite.run("UPDATE user SET role = 'admin' WHERE id = ?", [root.userId]);
+    const use = (token: string) =>
+      resolveCaller(app.request({ authorization: `Bearer ${token}` }), app.loader, { audience: AUDIENCE });
+    const { cookie, userId } = await app.signIn();
+    const grant = await oauthAccessToken(app, cookie, "mcp offline_access");
+    down = true;
+    expect((await app.post("/admin/ban-user", { userId }, { cookie: root.cookie })).ok).toBe(false);
+    expect(await use(grant.accessToken)).toMatchObject({ subject: userId });
+    expect(app.sqlite.query("SELECT banned FROM user WHERE id = ?").get(userId)).toEqual({ banned: 0 });
+    down = false;
+    expect((await app.post("/admin/ban-user", { userId }, { cookie: root.cookie })).status).toBe(200);
+    // Told before the consent went (it was still there), perhaps more than once.
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.every(([user, client, n]) => user === userId && client === undefined && n === 1)).toBe(true);
+    const before = told.length;
+    await expect(use(grant.accessToken)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    expect((await app.post("/admin/unban-user", { userId }, { cookie: root.cookie })).status).toBe(200);
+    // A disconnect names its client.
+    const again = await oauthAccessToken(app, (await app.signIn()).cookie);
+    const consents = oauthConsents(
+      app.auth as unknown as AuthInstance & { handler(request: Request): Promise<Response> },
+    );
+    const [consent] = await consents.listOAuthConsents(userId);
+    expect(await consents.revokeOAuthConsent(userId, consent!.id)).toBe(true);
+    expect(told.slice(before)).toEqual([[userId, again.clientId, 1]]);
+  });
+
   test("an email OTP or magic-link sign-in that proves an unverified address ends the grants of whoever signed it up first", async () => {
     for (const store of ["plain", "hashed"] as const) {
       const app = await makeApp({ magicLinkStore: store });
