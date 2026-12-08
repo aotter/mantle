@@ -1065,6 +1065,17 @@ describe("OAuth grant revocation and consent routes", () => {
         async ({ email }) =>
           app.post("/email-otp/reset-password", { email, otp: await resetOtp(email), password: "short" }),
       ],
+      [
+        // Past the allowed attempts Better Auth deletes the OTP row before refusing.
+        "wrong-otp",
+        async ({ email }) => {
+          await resetOtp(email);
+          let last!: Response;
+          for (let i = 0; i < 4; i++)
+            last = await app.post("/email-otp/reset-password", { email, otp: "000000", password });
+          return last;
+        },
+      ],
       ["rename", ({ userId }) => asAdmin("/admin/update-user", { userId, data: { name: "renamed" } })],
       ["sign-out", ({ cookie }) => app.post("/sign-out", {}, { cookie })],
       ["revoke-sessions", ({ cookie }) => app.post("/revoke-sessions", {}, { cookie })],
@@ -1079,7 +1090,10 @@ describe("OAuth grant revocation and consent routes", () => {
       const email = `${name}@example.test`,
         { cookie, userId } = name === "keep-change" ? await signUp(email) : await app.signIn(email);
       const grant = await oauthAccessToken(app, cookie, "mcp offline_access");
-      expect((await end({ userId, email, cookie })).status, name).toBe(name.startsWith("short") ? 400 : 200);
+      expect((await end({ userId, email, cookie })).status, name).toBe(
+        name.startsWith("short") ? 400 : name === "wrong-otp" ? 403 : 200,
+      );
+      expect(told, name).not.toContain(userId);
       expect((await refresh(grant)).status, name).toBe(200);
       app.sqlite.run("DELETE FROM session WHERE userId = ?", [userId]);
       expect(await use(grant.accessToken), name).toMatchObject({ subject: userId });

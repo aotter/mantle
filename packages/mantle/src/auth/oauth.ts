@@ -343,7 +343,15 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
             user: { update: { before } },
             session: { delete: { before } },
             account: { create: { before }, update: { before } },
-            verification: { delete: { before } },
+            // A reset link is checked before its row is deleted; an OTP row is deleted before its code is checked, so OTP
+            // resets are told at the credential write instead.
+            verification: {
+              delete: {
+                before: async (data: unknown, ctx: EndingContext | null) => {
+                  if (ctx?.path === "/reset-password") await before(data, ctx);
+                },
+              },
+            },
           },
         },
       };
