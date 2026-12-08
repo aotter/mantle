@@ -1,4 +1,5 @@
 import type { Diagnostic, SourceLocation } from "../../kernel/diagnostic.js";
+import { isDbTriggerSpec } from "../model/ManifestGrammar.js";
 import type { ManifestFilePaths } from "./ManifestPathDiagnoser.js";
 import {
   sourceLocationAt,
@@ -31,8 +32,13 @@ export interface LinkedProcedure extends ResolvedManifestReference<ParsedProcedu
 }
 
 export interface LinkedTrigger extends ResolvedManifestReference<ParsedTrigger> {
-  /** The Procedure it invokes, or the public View a GET Trigger reads (ADR-0047). */
-  readonly target: ResolvedManifestReference<ParsedProcedure> | ResolvedManifestReference<ParsedView>;
+  /** The Procedure it invokes, the public View a GET Trigger reads (ADR-0047), or the target Schema a database-event Trigger inserts into (ADR-0048). */
+  readonly target:
+    | ResolvedManifestReference<ParsedProcedure>
+    | ResolvedManifestReference<ParsedView>
+    | ResolvedManifestReference<ParsedSchema>;
+  /** Source Schema for a database-event Trigger (ADR-0048). */
+  readonly sourceSchema?: ResolvedManifestReference<ParsedSchema>;
 }
 
 declare const linkedManifestSetBrand: unique symbol;
@@ -89,15 +95,20 @@ export function linkManifestSet(parsed: ParsedManifestSet): LinkResult<LinkedMan
         : {}),
     }),
   );
-  const triggers = graph.triggers.map(manifest =>
-    Object.freeze({
+  const triggers = graph.triggers.map(manifest => {
+    const spec = manifest.spec;
+    return Object.freeze({
       ...resolve(manifest as ParsedTrigger),
-      target:
-        "view" in manifest.spec.target
-          ? resolveView(manifest.spec.target.view)
-          : resolveProcedure(manifest.spec.target.procedure),
-    }),
-  );
+      ...(isDbTriggerSpec(spec)
+        ? {
+            sourceSchema: resolveSchema(spec.on.schema),
+            target: resolveSchema(spec.insert.schema),
+          }
+        : {
+            target: "view" in spec.target ? resolveView(spec.target.view) : resolveProcedure(spec.target.procedure),
+          }),
+    });
+  });
 
   return {
     ok: true,

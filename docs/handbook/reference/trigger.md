@@ -49,7 +49,9 @@ spec:
   target: { view: ticket-detail }
 ```
 
-`spec.target` names exactly one of a declared Procedure (`procedure`) or a public View (`view`, see [GET Triggers for a View](#get-triggers-for-a-view)). For a Procedure, `http` sources use POST/PUT/PATCH/DELETE and an `/api/` path. Path parameters bind to corresponding declared input fields and override JSON-body values. The generated REST module retains the Procedure's authorization and validates boundary input.
+`Trigger.spec` has two mutually exclusive shapes: a **transport Trigger** (`source` + `target`, binding HTTP or MCP to a Procedure or public View) and a **database-event Trigger** (`on` + optional `when` + `insert`, compiling a native `AFTER -> INSERT` trigger in `generated/schema.sql`; see [Database-event Triggers](#database-event-triggers)). Mixing keys from both branches is refused (`INVALID_MANIFEST_ENVELOPE`).
+
+For a transport Trigger, `spec.target` names exactly one of a declared Procedure (`procedure`) or a public View (`view`, see [GET Triggers for a View](#get-triggers-for-a-view)). For a Procedure, `http` sources use POST/PUT/PATCH/DELETE and an `/api/` path. Path parameters bind to corresponding declared input fields and override JSON-body values. The generated REST module retains the Procedure's authorization and validates boundary input.
 
 A path parameter is a whole `{name}` segment. Other segments are literal and may not start with `:` or contain braces, since [describe](describe.md) writes `{name}` as `:name` (`TRIGGER_PATH_INVALID`). Two Triggers with the same method and the same path apart from parameter names are refused (`TRIGGER_PATH_COLLISION`).
 
@@ -118,3 +120,65 @@ spec:
 ```
 
 See [surfaces](surface.md) for mounted paths, error mapping and origin checks.
+
+## Database-event Triggers
+
+A Trigger with `on`, optional `when`, and `insert` compiles to a native `AFTER` database trigger (SQLite/D1 `CREATE TRIGGER` and PostgreSQL `SECURITY INVOKER` `SET search_path = ''` PL/pgSQL function + trigger) that inserts one row into another declared `operational` Schema in the same transaction (ADR-0048). Use it for multi-writer audit ledgers and claim-check transactional outbox rows that must hold across Admin edits, Store writes, and SQL Procedures.
+
+```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: equipment }
+spec:
+  title: Equipment
+  lifecycle: operational
+  schema:
+    type: object
+    additionalProperties: false
+    required: [name, stock]
+    properties:
+      name: { type: string }
+      stock: { type: integer, minimum: 0 }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: stock_ledger }
+spec:
+  title: Stock ledger
+  lifecycle: operational
+  schema:
+    type: object
+    additionalProperties: false
+    required: [equipmentId, prevStock, nextStock, delta, sourceVersion]
+    properties:
+      equipmentId: { type: string, x-mantle-ref: equipment }
+      prevStock: { type: integer }
+      nextStock: { type: integer }
+      delta: { type: integer }
+      sourceVersion: { type: integer }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: record-stock-ledger }
+spec:
+  on:
+    schema: equipment
+    events: [update]
+    of: [stock]
+  when: "OLD.stock IS DISTINCT FROM NEW.stock"
+  insert:
+    schema: stock_ledger
+    values:
+      equipmentId: NEW.id
+      prevStock: OLD.stock
+      nextStock: NEW.stock
+      delta: "NEW.stock - OLD.stock"
+      sourceVersion: NEW.version
+```
+
+- **Events and columns.** `on.events` is a non-empty list of distinct events from `insert`, `update`, `delete`. `on.of` is allowed only when `on.events` is `[update]`; pair it with `OLD.<col> IS DISTINCT FROM NEW.<col>` in `when` to skip no-op writes. `OLD.*` is refused whenever `insert` is in `events`; `NEW.*` is refused whenever `delete` is in `events`.
+- **Optional `when`.** Must be a statically boolean expression over `OLD`/`NEW` columns. Evaluating to `FALSE` or `NULL` skips the insert (`(<when>) IS TRUE`).
+- **Target constraints (single-hop `AFTER -> INSERT` only).** `insert.schema` must be a declared `operational` Schema distinct from `on.schema`, and may not itself be `on.schema` of another database-event Trigger (`TRIGGER_DB_MULTI_HOP`). Every non-nullable `required` property of `insert.schema` must be supplied with a non-null expression (wrap nullable source columns in `COALESCE(..., <fallback>)`). The compiler fills `id`, `created_at`, `updated_at`, `version` (`1`), and `author_id` (`NULL`); supplying them in `insert.values` is refused.
+- **Scope and references.** `insert.schema` must be unscoped, or declare the exact same scope (`owner` and/or `userField` terms) as `on.schema` and project the source scope column directly (`NEW.<scopeCol>`, or `OLD.<scopeCol>` on delete). `x-mantle-ref` columns on `insert.schema` are permitted only when referencing `on.schema` via `NEW.<field>` / `OLD.<field>` or when both Schemas are unscoped.
+- **No transport exposure.** Database-event Triggers do not create REST routes or MCP tools. In [describe](describe.md), they appear under top-level structural `dbTriggers` metadata (no raw SQL) and update only the `targetHash` of writer targets that mutate `on.schema` (read-only Views keep their existing hash).
+- **Outbox draining & counters.** Delivery of outbox rows remains application-owned via `scheduled()` or platform queues. Denormalized parent-row counters (`AFTER -> UPDATE`) stay out of Core ([what Core does not do](../concepts/core-boundary.md)).

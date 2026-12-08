@@ -1,11 +1,20 @@
 /** Build-time dialect checks, policy lowering and SQL printing. */
-import type { SqlContext, SqlDiagnostic, SqlNode, SqlPlan, SqlSchemaDef } from "../spec/domain/index.js";
+import type {
+  SqlContext,
+  SqlDiagnostic,
+  SqlNode,
+  SqlPlan,
+  SqlSchemaDef,
+  SqlTransitionCheck,
+} from "../spec/domain/index.js";
 import type { PolicyLowering } from "./sql/policy.js";
 
 /** A Schema as storage and the policy rewriter read it from the plan. */
 export interface StorageSchema extends SqlSchemaDef {
   /** Boolean expressions over the row's own columns (IR), enforced by the engine on every write. */
   readonly checks?: readonly SqlNode[];
+  /** Named BEFORE UPDATE transition checks (ADR-0048), enforced by the engine on every UPDATE. */
+  readonly transitionChecks?: readonly SqlTransitionCheck[];
   /** Fields `search` matches. */
   readonly search?: readonly string[];
   /** Unique constraints; on a scoped Schema the scope column is added. */

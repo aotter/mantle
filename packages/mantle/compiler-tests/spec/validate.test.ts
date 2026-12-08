@@ -1160,7 +1160,9 @@ spec:
       manifests: parseManifests(app).manifests,
     });
     expect(diagnostics).toEqual([]);
-    expect(linked?.triggers.map(t => t.manifest.spec.target)).toEqual([{ view: "order-detail" }]);
+    expect(linked?.triggers.map(t => ("target" in t.manifest.spec ? t.manifest.spec.target : undefined))).toEqual([
+      { view: "order-detail" },
+    ]);
   });
 
   it("reports the path when a GET View Trigger fails another check", () => {

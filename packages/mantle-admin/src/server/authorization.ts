@@ -71,9 +71,14 @@ export async function visibleMetadata<Database, Handlers>(
     );
     const names = new Set(procedures.map(item => item.name));
     const viewNames = new Set(devViews.map(item => item.name));
-    const triggers = (d.logic?.triggers ?? []).filter(item =>
-      (item.targetKind === "view" ? viewNames : names).has(item.target),
-    );
+    const schemaNames = new Set(schemas.map(item => item.name));
+    const triggers = (d.logic?.triggers ?? []).filter(item => {
+      if (item.targetKind === "schema") {
+        const src = (item.source as { schema?: string } | undefined)?.schema;
+        return schemaNames.has(item.target) && (!src || schemaNames.has(src));
+      }
+      return (item.targetKind === "view" ? viewNames : names).has(item.target);
+    });
     const atoms = new Set([
       ...schemas.map(item => "Schema:" + item.name),
       ...devViews.map(item => "View:" + item.name),

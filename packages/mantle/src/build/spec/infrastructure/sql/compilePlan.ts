@@ -5,7 +5,10 @@
  */
 import { validateDiagnostic, type Diagnostic, type SourceLocation } from "../../kernel/diagnostic.js";
 import {
+  isDbTriggerSpec,
+  resolveMantleRef,
   stepProgram,
+  type DbTriggerManifestSpec,
   type HttpViewSource,
   type JsonSchema,
   type LocalizedText,
@@ -14,6 +17,7 @@ import {
 } from "../../domain/model/ManifestGrammar.js";
 import {
   NATIVE_OUTPUT_TYPES,
+  type PlanDbTrigger,
   type PlanProcedure,
   type PlanSchema,
   type PlanTrigger,
@@ -41,7 +45,18 @@ import {
   type SqlDiagnostic,
   type SqlNode,
   type SqlPlan,
+  type SqlTransitionCheck,
 } from "../../domain/model/SqlIr.js";
+import {
+  dbTriggerIdent,
+  directRowColumnRef,
+  stripLocations,
+  transitionCheckIdent,
+  validateBooleanTriggerExpr,
+  validateDbTriggerValueExpr,
+} from "../../domain/service/DbTriggerChecks.js";
+import { escapeJsonPointerSegment } from "../../domain/service/ManifestFieldChecks.js";
+import { parsePgSql } from "./PgQueryParser.js";
 import { parseManifestSources, type ManifestSourceSet } from "../../domain/service/ManifestParser.js";
 import { linkManifestSet, type LinkedManifestSet } from "../../domain/service/ManifestLinker.js";
 import { d1Dialect as d1 } from "../../../d1/dialect.js";
@@ -483,6 +498,43 @@ export async function compileLinkedPlan(
       checks.push(where!);
     }
     if (checks.length) schemas[name] = { ...schemas[name]!, checks };
+    // Named BEFORE UPDATE transition checks (ADR-0048)
+    const transitionChecks: SqlTransitionCheck[] = [];
+    for (const [i, tc] of (m.spec.transitionChecks ?? []).entries()) {
+      const pointer = `/spec/transitionChecks/${i}/when`;
+      const parsed = await parseTriggerWhen(tc.when);
+      if (!parsed.ok) {
+        diagnostics.push(
+          validateDiagnostic({
+            code: "SCHEMA_TRANSITION_CHECK_INVALID",
+            severity: "error",
+            ...atSource(source, pointer),
+            message: `Schema '${m.metadata.name}' transitionCheck '${tc.name}': ${parsed.message}`,
+          }),
+        );
+        continue;
+      }
+      const problem = validateBooleanTriggerExpr(parsed.expr, {
+        sourceSchemaName: m.metadata.name,
+        sourceSchema: schemas[name]!,
+        allowOld: true,
+        allowNew: true,
+        contextLabel: `Schema '${m.metadata.name}' transitionCheck '${tc.name}'`,
+      });
+      if (problem) {
+        diagnostics.push(
+          validateDiagnostic({
+            code: "SCHEMA_TRANSITION_CHECK_INVALID",
+            severity: "error",
+            ...atSource(source, pointer),
+            message: problem,
+          }),
+        );
+        continue;
+      }
+      transitionChecks.push({ name: tc.name, when: parsed.expr, source: tc.when, message: tc.message });
+    }
+    if (transitionChecks.length) schemas[name] = { ...schemas[name]!, transitionChecks };
   }
   // a lock (#1822) compiles like a check, as the WHERE of a read of its own Schema; its subqueries read stored rows (no reader
   // scope), or a referencing row the caller cannot see would let the write through. Indexes are all known by now.
@@ -1001,14 +1053,294 @@ export async function compileLinkedPlan(
         ...(trustedOnly ? { trustedOnly: true as const } : {}),
       };
   }
+  const transportTriggers = linked.triggers.filter(
+    (
+      entry,
+    ): entry is typeof entry & {
+      readonly manifest: { readonly spec: Exclude<typeof entry.manifest.spec, DbTriggerManifestSpec> };
+    } => !isDbTriggerSpec(entry.manifest.spec),
+  );
   const triggers: Record<string, PlanTrigger> = Object.fromEntries(
-    linked.triggers.map(({ manifest: { metadata, spec } }): [string, PlanTrigger] => [
+    transportTriggers.map(({ manifest: { metadata, spec } }): [string, PlanTrigger] => [
       metadata.name,
       "view" in spec.target
         ? { source: spec.source as HttpViewSource, view: spec.target.view }
         : { source: spec.source as TriggerSource, procedure: spec.target.procedure },
     ]),
   );
+  // Compile database-event Triggers (ADR-0048: AFTER -> single INSERT)
+  const dbTriggers: Record<string, PlanDbTrigger> = {};
+  for (const entry of linked.triggers) {
+    const spec = entry.manifest.spec;
+    if (!isDbTriggerSpec(spec)) continue;
+    const { manifest: t, source } = entry;
+    const sourceKey = spec.on.schema.toLowerCase();
+    const targetKey = spec.insert.schema.toLowerCase();
+    const sourceSchema = schemas[sourceKey];
+    const targetSchema = schemas[targetKey];
+    if (!sourceSchema || !targetSchema) continue; // graph validation already reported missing Schema
+
+    const allowOld = !spec.on.events.includes("insert");
+    const allowNew = !spec.on.events.includes("delete");
+    let compiledWhen: SqlNode | undefined;
+    let triggerFailed = false;
+
+    if (spec.when !== undefined) {
+      const parsed = await parseTriggerWhen(spec.when);
+      if (!parsed.ok) {
+        diagnostics.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_VALUE_INVALID",
+            severity: "error",
+            ...atSource(source, "/spec/when"),
+            message: `Trigger '${t.metadata.name}' when: ${parsed.message}`,
+          }),
+        );
+        triggerFailed = true;
+      } else {
+        const problem = validateBooleanTriggerExpr(parsed.expr, {
+          sourceSchemaName: sourceSchema.name,
+          sourceSchema,
+          allowOld,
+          allowNew,
+          contextLabel: `Trigger '${t.metadata.name}' when`,
+        });
+        if (problem) {
+          diagnostics.push(
+            validateDiagnostic({
+              code: "TRIGGER_DB_VALUE_INVALID",
+              severity: "error",
+              ...atSource(source, "/spec/when"),
+              message: problem,
+            }),
+          );
+          triggerFailed = true;
+        } else {
+          compiledWhen = parsed.expr;
+        }
+      }
+    }
+
+    const requiredLower = new Set((targetSchema.schema.required ?? []).map(r => r.toLowerCase()));
+    const targetScopeCols = new Set([
+      ...(targetSchema.scope ? [targetSchema.scope] : []),
+      ...(targetSchema.userScopes ?? []).map(u => u.column),
+    ]);
+    const compiledValues: { readonly column: string; readonly expr: SqlNode; readonly source: string }[] = [];
+    const valueByLower = new Map<string, { rawKey: string; expr: SqlNode }>();
+
+    for (const [rawKey, exprText] of Object.entries(spec.insert.values)) {
+      const col = rawKey.toLowerCase();
+      const targetType = targetSchema.fields[col];
+      if (!targetType || targetType === "geo") continue; // graph validation already reported
+      const ptr = `/spec/insert/values/${escapeJsonPointerSegment(rawKey)}`;
+      const parsed = await parseTriggerScalarExpr(exprText);
+      if (!parsed.ok) {
+        diagnostics.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_VALUE_INVALID",
+            severity: "error",
+            ...atSource(source, ptr),
+            message: `Trigger '${t.metadata.name}' insert.values.${rawKey}: ${parsed.message}`,
+          }),
+        );
+        triggerFailed = true;
+        continue;
+      }
+      const authoredProp = targetSchema.names[col] ?? rawKey;
+      const propSchema = targetSchema.schema.properties?.[authoredProp];
+      const allowsNull =
+        propSchema?.nullable === true || (Array.isArray(propSchema?.type) && propSchema.type.includes("null"));
+      const targetRequired = (requiredLower.has(col) && !allowsNull) || targetScopeCols.has(col);
+      const problem = validateDbTriggerValueExpr(parsed.expr, {
+        sourceSchemaName: sourceSchema.name,
+        sourceSchema,
+        allowOld,
+        allowNew,
+        contextLabel: `Trigger '${t.metadata.name}' insert.values.${rawKey}`,
+        targetSchemaName: targetSchema.name,
+        targetColumn: rawKey,
+        targetType,
+        targetRequired,
+      });
+      if (problem) {
+        diagnostics.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_VALUE_INVALID",
+            severity: "error",
+            ...atSource(source, ptr),
+            message: problem,
+          }),
+        );
+        triggerFailed = true;
+        continue;
+      }
+      compiledValues.push({ column: col, expr: parsed.expr, source: exprText });
+      valueByLower.set(col, { rawKey, expr: parsed.expr });
+    }
+
+    if (!triggerFailed) {
+      const expectedQual: "old" | "new" = spec.on.events.includes("delete") ? "old" : "new";
+      // Verify direct scope column projection from source row into target scope columns
+      if (targetSchema.scope) {
+        const entryVal = valueByLower.get(targetSchema.scope);
+        const ref = directRowColumnRef(entryVal?.expr);
+        if (!ref || ref.qualifier !== expectedQual || ref.column !== sourceSchema.scope) {
+          diagnostics.push(
+            validateDiagnostic({
+              code: "TRIGGER_DB_SCOPE_MISMATCH",
+              severity: "error",
+              ...atSource(
+                source,
+                entryVal ? `/spec/insert/values/${escapeJsonPointerSegment(entryVal.rawKey)}` : "/spec/insert/values",
+              ),
+              message: `Trigger '${t.metadata.name}' must project '${expectedQual.toUpperCase()}.${sourceSchema.scope}' directly into owner scope column '${targetSchema.scope}'.`,
+            }),
+          );
+          triggerFailed = true;
+        }
+      }
+      for (const tu of targetSchema.userScopes ?? []) {
+        const su = (sourceSchema.userScopes ?? []).find(u => u.field === tu.field);
+        const entryVal = valueByLower.get(tu.column);
+        const ref = directRowColumnRef(entryVal?.expr);
+        if (!su || !ref || ref.qualifier !== expectedQual || ref.column !== su.column) {
+          diagnostics.push(
+            validateDiagnostic({
+              code: "TRIGGER_DB_SCOPE_MISMATCH",
+              severity: "error",
+              ...atSource(
+                source,
+                entryVal ? `/spec/insert/values/${escapeJsonPointerSegment(entryVal.rawKey)}` : "/spec/insert/values",
+              ),
+              message: `Trigger '${t.metadata.name}' must project '${expectedQual.toUpperCase()}.${su?.column ?? tu.column}' directly into scope column '${tu.column}' (auth.user('${tu.field}')).`,
+            }),
+          );
+          triggerFailed = true;
+        }
+      }
+      // Verify x-mantle-ref rule (ADR-0048 §2.2): allowed only when referencing on.schema via NEW/OLD.<field>
+      // or when both insert.schema and the referenced Schema are unscoped.
+      const targetIsUnscoped = !targetSchema.scope && !(targetSchema.userScopes?.length ?? 0);
+      for (const { column, expr } of compiledValues) {
+        const authoredProp = targetSchema.names[column] ?? column;
+        const prop = targetSchema.schema.properties?.[authoredProp];
+        const mref = prop ? resolveMantleRef(prop) : undefined;
+        if (!mref) continue;
+        const refSchemaKey = mref.schema.toLowerCase();
+        const refSchema = schemas[refSchemaKey];
+        const directRef = directRowColumnRef(expr);
+        const refsSourceDirectly =
+          refSchemaKey === sourceKey &&
+          directRef !== undefined &&
+          directRef.qualifier === expectedQual &&
+          directRef.column === mref.field.toLowerCase();
+        const unscopedRef = targetIsUnscoped && !refSchema?.scope && !(refSchema?.userScopes?.length ?? 0);
+        if (!refsSourceDirectly && !unscopedRef) {
+          const rawKey = valueByLower.get(column)?.rawKey ?? column;
+          diagnostics.push(
+            validateDiagnostic({
+              code: "TRIGGER_DB_SCOPE_MISMATCH",
+              severity: "error",
+              ...atSource(source, `/spec/insert/values/${escapeJsonPointerSegment(rawKey)}`),
+              message: `Trigger '${t.metadata.name}' writes x-mantle-ref column '${rawKey}' (referencing '${mref.schema}.${mref.field}'); v1 permits x-mantle-ref writes only via ${expectedQual.toUpperCase()}.${mref.field} to source Schema '${sourceSchema.name}' or between unscoped Schemas.`,
+            }),
+          );
+          triggerFailed = true;
+        }
+      }
+    }
+
+    if (!triggerFailed) {
+      const ofCols = spec.on.of
+        ? [
+            ...new Set(
+              spec.on.of.flatMap(c => {
+                const lower = c.toLowerCase();
+                return sourceSchema.fields[lower] === "geo" ? [`${lower}_lat`, `${lower}_lng`] : [lower];
+              }),
+            ),
+          ]
+        : undefined;
+      dbTriggers[t.metadata.name] = {
+        on: {
+          schema: sourceSchema.name,
+          events: [...spec.on.events],
+          ...(ofCols ? { of: ofCols } : {}),
+        },
+        ...(compiledWhen ? { when: compiledWhen, whenSource: spec.when } : {}),
+        insert: {
+          schema: targetSchema.name,
+          values: compiledValues,
+        },
+      };
+    }
+  }
+
+  // Physical DDL name collision detection across all transitionChecks and dbTriggers (PG 63-byte ident limit)
+  const seenFunctions = new Map<string, string>();
+  const seenTableTriggers = new Map<string, string>();
+  const claimIdent = (
+    table: string,
+    trigName: string,
+    fnName: string,
+    label: string,
+    source: SourceLocation,
+    pointer: string,
+  ) => {
+    const prevFn = seenFunctions.get(fnName);
+    if (prevFn && prevFn !== label) {
+      diagnostics.push(
+        validateDiagnostic({
+          code: "DDL_NAME_COLLISION",
+          severity: "error",
+          ...atSource(source, pointer),
+          message: `${label} physical DDL function name '${fnName}' collides with ${prevFn}. Rename one.`,
+        }),
+      );
+      return;
+    }
+    seenFunctions.set(fnName, label);
+    const tableKey = `${table}\0${trigName}`;
+    const prevTrg = seenTableTriggers.get(tableKey);
+    if (prevTrg && prevTrg !== label) {
+      diagnostics.push(
+        validateDiagnostic({
+          code: "DDL_NAME_COLLISION",
+          severity: "error",
+          ...atSource(source, pointer),
+          message: `${label} physical DDL trigger name '${trigName}' on '${table}' collides with ${prevTrg}. Rename one.`,
+        }),
+      );
+      return;
+    }
+    seenTableTriggers.set(tableKey, label);
+  };
+  for (const { manifest: m, source } of linked.schemas) {
+    const sKey = m.metadata.name.toLowerCase();
+    for (const [i, tc] of (schemas[sKey]?.transitionChecks ?? []).entries()) {
+      const id = transitionCheckIdent(sKey, tc.name);
+      claimIdent(
+        sKey,
+        id.trigger,
+        id.fn,
+        `Schema '${m.metadata.name}' transitionCheck '${tc.name}'`,
+        source,
+        `/spec/transitionChecks/${i}/name`,
+      );
+    }
+  }
+  for (const { manifest: t, source } of linked.triggers) {
+    const dbt = dbTriggers[t.metadata.name];
+    if (!dbt) continue;
+    const sKey = dbt.on.schema.toLowerCase();
+    const pgId = dbTriggerIdent(t.metadata.name, sKey);
+    claimIdent(sKey, pgId.trigger, pgId.fn, `Trigger '${t.metadata.name}'`, source, "/metadata/name");
+    for (const ev of dbt.on.events) {
+      const evId = dbTriggerIdent(t.metadata.name, sKey, ev);
+      claimIdent(sKey, evId.trigger, pgId.fn, `Trigger '${t.metadata.name}'`, source, "/metadata/name");
+    }
+  }
   // Declarations merge last, so each is checked against every use (ADR-0046, 2026-12-01 amendment).
   const descriptions: Record<string, LocalizedText> = Object.create(null);
   for (const { manifest: m, source } of linked.userFields) {
@@ -1087,11 +1419,61 @@ export async function compileLinkedPlan(
       views,
       procedures,
       triggers,
+      ...(Object.keys(dbTriggers).length ? { dbTriggers } : {}),
       ...(Object.keys(userFields).length
         ? { access: { userFields, warnings, ...(Object.keys(descriptions).length ? { descriptions } : {}) } }
         : {}),
     },
   };
+}
+
+/** Parse a standalone trigger `when` SQL expression without allowing trailing SELECT clauses. */
+async function parseTriggerWhen(
+  text: string,
+): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
+  try {
+    const { stmts } = await parsePgSql(`SELECT 1 WHERE ${text}`);
+    if (stmts.length !== 1) return { ok: false, message: "must be a single SQL boolean expression" };
+    const sel = stmts[0]?.SelectStmt;
+    const tail = Object.keys(sel ?? {}).find(k => !["targetList", "whereClause", "op", "limitOption"].includes(k));
+    if (!sel || sel.op !== "SETOP_NONE" || tail || !sel.whereClause) {
+      return {
+        ok: false,
+        message: tail
+          ? `disallowed SQL clause '${tail}' in boolean expression`
+          : "must be a single SQL boolean expression",
+      };
+    }
+    return { ok: true, expr: stripLocations(sel.whereClause) };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Parse a standalone scalar SQL expression for `insert.values.<col>` with no trailing clauses or alias. */
+async function parseTriggerScalarExpr(
+  text: string,
+): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
+  try {
+    const { stmts } = await parsePgSql(`SELECT ${text}`);
+    if (stmts.length !== 1) return { ok: false, message: "must be a single scalar SQL expression" };
+    const sel = stmts[0]?.SelectStmt;
+    const tail = Object.keys(sel ?? {}).find(k => !["targetList", "op", "limitOption"].includes(k));
+    const target = sel?.targetList?.length === 1 ? sel.targetList[0]?.ResTarget : undefined;
+    if (!sel || sel.op !== "SETOP_NONE" || tail || !target?.val || target.name !== undefined) {
+      return {
+        ok: false,
+        message: tail
+          ? `disallowed SQL clause '${tail}' in value expression`
+          : target?.name !== undefined
+            ? "value expression cannot carry an AS alias"
+            : "must be a single scalar SQL expression",
+      };
+    }
+    return { ok: true, expr: stripLocations(target.val) };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** The plugin's contract: parse, link and compile manifest sources in one call. */

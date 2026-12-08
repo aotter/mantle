@@ -18,3 +18,4 @@ export * from "./PlanFingerprint.js";
 export * from "./SqlClassify.js";
 export * from "./SqlRowPolicy.js";
 export * from "./ReaderNames.js";
+export * from "./DbTriggerChecks.js";

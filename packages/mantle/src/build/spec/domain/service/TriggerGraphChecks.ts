@@ -1,13 +1,20 @@
 /** Graph checks across Triggers, Procedures and Views: targets, sql handlers, and MCP tool names. */
 import { validateDiagnostic, type Diagnostic } from "../../kernel/diagnostic.js";
 import {
+  isDbTriggerSpec,
   resolveLocalizedText,
+  type DbTriggerManifestSpec,
   type ProcedureManifest,
   type SchemaManifest,
   type TriggerManifest,
   type ViewManifest,
   type JsonSchema,
 } from "../model/ManifestGrammar.js";
+import { parseRowTemplate } from "../model/UserFields.js";
+import { storageColumns } from "../model/SqlIr.js";
+import { fieldTypes } from "./SqlTypes.js";
+import { RESERVED_DB_TRIGGER_TARGET_COLUMNS } from "./DbTriggerChecks.js";
+import { escapeJsonPointerSegment } from "./ManifestFieldChecks.js";
 import { bestMatch, manifestPath, type ManifestFilePaths } from "./ManifestPathDiagnoser.js";
 import { mcpToolNameSegment } from "./McpToolNaming.js";
 
@@ -105,6 +112,7 @@ export function checkTriggerRefs(
   const undescribedMcpProcedures = new Set<string>();
 
   for (const t of triggers) {
+    if (isDbTriggerSpec(t.spec)) continue;
     if ("view" in t.spec.target) {
       const problem = checkViewTrigger(t, t.spec.target.view, viewsByName, httpRoutes, filePaths);
       if (problem) out.push(problem);
@@ -206,7 +214,7 @@ function checkViewTrigger(
       message: `Trigger '${name}' targets View '${viewName}' with surface '${view.spec.surface}'; a GET Trigger exposes a public View only.`,
     });
   }
-  if (t.spec.source.kind !== "http") return undefined; // Parse refuses this; narrowed for the type.
+  if (isDbTriggerSpec(t.spec) || t.spec.source.kind !== "http") return undefined; // Parse refuses this; narrowed for the type.
   const httpPath = t.spec.source.path;
   const pathProblem = httpPathProblem(t, httpPath, filePaths);
   if (pathProblem) return pathProblem;
@@ -343,7 +351,9 @@ export function checkMcpToolNameCollisions(
   const out: Diagnostic[] = [];
   const exposed = new Set(
     triggers.flatMap(t =>
-      "procedure" in t.spec.target && t.spec.source.kind === "mcp" ? [t.spec.target.procedure] : [],
+      !isDbTriggerSpec(t.spec) && "procedure" in t.spec.target && t.spec.source.kind === "mcp"
+        ? [t.spec.target.procedure]
+        : [],
     ),
   );
   const claim = (kind: "View" | "Procedure", name: string) => {
@@ -379,6 +389,7 @@ export function checkMcpToolNameCollisions(
   for (const procedure of procedures) claim("Procedure", procedure.metadata.name);
   const mcpTriggers = new Map<string, string>();
   for (const trigger of triggers) {
+    if (isDbTriggerSpec(trigger.spec)) continue;
     const source = trigger.spec.source;
     if (source.kind !== "mcp" || !("procedure" in trigger.spec.target)) continue;
     const tool = mcpToolNameSegment(trigger.spec.target.procedure);
@@ -410,4 +421,263 @@ function hasType(schema: JsonSchema | undefined, types: readonly string[]): bool
     list.every(type => types.includes(type) || type === "null") &&
     list.some(type => types.includes(type))
   );
+}
+
+/**
+ * Graph validation for database-event Triggers (ADR-0048 §5), in deterministic root-cause order:
+ * source -> target -> required/target columns -> scope compatibility -> single-hop.
+ * SQL expression / AST projection / DDL collision checks run in `compilePlan`.
+ */
+export function checkDbTriggerRefs(
+  triggers: ReadonlyArray<TriggerManifest>,
+  schemasByName: ReadonlyMap<string, SchemaManifest>,
+  filePaths?: ManifestFilePaths,
+): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const dbTriggers = triggers.filter((t): t is TriggerManifest & { readonly spec: DbTriggerManifestSpec } =>
+    isDbTriggerSpec(t.spec),
+  );
+  if (!dbTriggers.length) return out;
+
+  // Map lower-case schema name -> SchemaManifest for lookup alongside exact authored names.
+  const schemaNames = [...schemasByName.keys()];
+  const dbSourceSchemas = new Set<string>();
+  for (const t of dbTriggers) {
+    if (schemasByName.has(t.spec.on.schema)) {
+      dbSourceSchemas.add(t.spec.on.schema.toLowerCase());
+    }
+  }
+
+  for (const t of dbTriggers) {
+    const name = t.metadata.name;
+    const spec = t.spec;
+    const at = (pointer: string) => manifestPath("Trigger", name, pointer, filePaths);
+
+    // 1. Source Schema & on.of columns
+    const source = schemasByName.get(spec.on.schema);
+    if (!source) {
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_DB_SOURCE_UNKNOWN",
+          severity: "error",
+          path: at("/spec/on/schema"),
+          value: spec.on.schema,
+          expected: "name of a declared Schema",
+          candidates: schemaNames,
+          suggestion: bestMatch(spec.on.schema, schemaNames),
+          message: `Trigger '${name}' listens on unknown Schema '${spec.on.schema}'.`,
+        }),
+      );
+      continue;
+    }
+    const sourceFields = fieldTypes(source.spec.schema);
+    const parsedSourceScope = source.spec.scope ? parseRowTemplate(source.spec.scope) : undefined;
+    const sourceScope = typeof parsedSourceScope === "string" ? undefined : parsedSourceScope;
+    const sourceCols = storageColumns({
+      fields: sourceFields,
+      scope: sourceScope?.owner?.toLowerCase(),
+      publishing: source.spec.lifecycle === "publishing",
+    });
+    if (spec.on.of) {
+      let badCol: string | undefined;
+      for (const col of spec.on.of) {
+        const lower = col.toLowerCase();
+        if (lower === "_rid" || (!sourceCols.has(lower) && sourceFields[lower] !== "geo")) {
+          badCol = col;
+          break;
+        }
+      }
+      if (badCol) {
+        out.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_SOURCE_UNKNOWN",
+            severity: "error",
+            path: at("/spec/on/of"),
+            value: badCol,
+            expected: `a column of Schema '${source.metadata.name}'`,
+            candidates: Object.keys(source.spec.schema.properties ?? {}),
+            message: `Trigger '${name}' on.of names '${badCol}', which is not a column of Schema '${source.metadata.name}'.`,
+          }),
+        );
+        continue;
+      }
+    }
+
+    // 2. Target Schema existence, non-self, operational lifecycle
+    const target = schemasByName.get(spec.insert.schema);
+    if (!target) {
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_DB_TARGET_INVALID",
+          severity: "error",
+          path: at("/spec/insert/schema"),
+          value: spec.insert.schema,
+          expected: "name of a declared operational Schema",
+          candidates: schemaNames,
+          suggestion: bestMatch(spec.insert.schema, schemaNames),
+          message: `Trigger '${name}' inserts into unknown Schema '${spec.insert.schema}'.`,
+        }),
+      );
+      continue;
+    }
+    if (target.metadata.name.toLowerCase() === source.metadata.name.toLowerCase()) {
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_DB_TARGET_INVALID",
+          severity: "error",
+          path: at("/spec/insert/schema"),
+          value: spec.insert.schema,
+          expected: `an operational Schema distinct from '${source.metadata.name}'`,
+          message: `Trigger '${name}' cannot insert into its own source Schema '${source.metadata.name}'.`,
+        }),
+      );
+      continue;
+    }
+    if (target.spec.lifecycle === "publishing") {
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_DB_TARGET_INVALID",
+          severity: "error",
+          path: at("/spec/insert/schema"),
+          value: spec.insert.schema,
+          expected: "a Schema with lifecycle: operational",
+          message: `Trigger '${name}' cannot insert into publishing Schema '${target.metadata.name}'; database-event Triggers target operational Schemas only.`,
+        }),
+      );
+      continue;
+    }
+
+    // 3. Target value keys & required properties
+    const targetFields = fieldTypes(target.spec.schema);
+    const targetProps = target.spec.schema.properties ?? {};
+    const suppliedLower = new Map<string, string>();
+    let valueKeyError = false;
+    for (const rawKey of Object.keys(spec.insert.values)) {
+      const lower = rawKey.toLowerCase();
+      if (RESERVED_DB_TRIGGER_TARGET_COLUMNS.has(lower) || !Object.hasOwn(targetFields, lower)) {
+        out.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_VALUE_INVALID",
+            severity: "error",
+            path: at(`/spec/insert/values/${escapeJsonPointerSegment(rawKey)}`),
+            value: rawKey,
+            expected: `a declared scalar property of Schema '${target.metadata.name}'`,
+            candidates: Object.keys(targetProps),
+            message: `Trigger '${name}' insert.values names '${rawKey}', which is not a writable scalar property of Schema '${target.metadata.name}'.`,
+          }),
+        );
+        valueKeyError = true;
+        break;
+      }
+      if (targetFields[lower] === "geo") {
+        out.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_VALUE_INVALID",
+            severity: "error",
+            path: at(`/spec/insert/values/${escapeJsonPointerSegment(rawKey)}`),
+            value: rawKey,
+            expected: "a scalar property (geo properties are not supported in insert.values)",
+            message: `Trigger '${name}' insert.values cannot assign geo property '${rawKey}' directly.`,
+          }),
+        );
+        valueKeyError = true;
+        break;
+      }
+      suppliedLower.set(lower, rawKey);
+    }
+    if (valueKeyError) continue;
+
+    const missingRequired = (target.spec.schema.required ?? []).find(req => !suppliedLower.has(req.toLowerCase()));
+    if (missingRequired) {
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_DB_TARGET_INVALID",
+          severity: "error",
+          path: at("/spec/insert/values"),
+          value: missingRequired,
+          expected: `every required property of Schema '${target.metadata.name}'`,
+          message: `Trigger '${name}' insert.values omits required property '${missingRequired}' of target Schema '${target.metadata.name}'.`,
+        }),
+      );
+      continue;
+    }
+
+    // 4. Schema-level scope compatibility (exact AST projection checked in compilePlan)
+    const parsedTargetScope = target.spec.scope ? parseRowTemplate(target.spec.scope) : undefined;
+    const targetScope = typeof parsedTargetScope === "string" ? undefined : parsedTargetScope;
+    if (targetScope) {
+      const targetOwner = targetScope.owner?.toLowerCase();
+      const targetFieldsSet = new Set(targetScope.terms.map(term => term.field));
+      const sourceOwner = sourceScope?.owner?.toLowerCase();
+      const sourceFieldsSet = new Set((sourceScope?.terms ?? []).map(term => term.field));
+
+      const sameOwner = Boolean(targetOwner) === Boolean(sourceOwner);
+      const sameUserFields =
+        targetFieldsSet.size === sourceFieldsSet.size && [...targetFieldsSet].every(f => sourceFieldsSet.has(f));
+
+      if (!sourceScope || !sameOwner || !sameUserFields) {
+        out.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_SCOPE_MISMATCH",
+            severity: "error",
+            path: at("/spec/insert/schema"),
+            value: target.metadata.name,
+            expected: `an unscoped target Schema or a target Schema with the same scope as '${source.metadata.name}'`,
+            message: `Trigger '${name}' writes into scoped Schema '${target.metadata.name}', whose scope does not match source Schema '${source.metadata.name}'.`,
+          }),
+        );
+        continue;
+      }
+      if (
+        spec.on.events.includes("delete") &&
+        (spec.on.events.includes("insert") || spec.on.events.includes("update"))
+      ) {
+        out.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_SCOPE_MISMATCH",
+            severity: "error",
+            path: at("/spec/on/events"),
+            value: spec.on.events,
+            expected: "either [delete] alone or insert/update without delete when targeting a scoped Schema",
+            message: `Trigger '${name}' writes into scoped Schema '${target.metadata.name}' and cannot mix 'delete' with 'insert' or 'update' (split into separate Triggers so the scope column projects directly from OLD or NEW).`,
+          }),
+        );
+        continue;
+      }
+      const requiredScopeCols = [
+        ...(targetOwner ? [targetOwner] : []),
+        ...targetScope.terms.map(term => term.column.toLowerCase()),
+      ];
+      const missingScope = requiredScopeCols.find(col => !suppliedLower.has(col));
+      if (missingScope) {
+        out.push(
+          validateDiagnostic({
+            code: "TRIGGER_DB_SCOPE_MISMATCH",
+            severity: "error",
+            path: at("/spec/insert/values"),
+            value: missingScope,
+            expected: `direct projection of source scope column into '${missingScope}'`,
+            message: `Trigger '${name}' writes into scoped Schema '${target.metadata.name}' but omits scope column '${missingScope}' from insert.values.`,
+          }),
+        );
+        continue;
+      }
+    }
+
+    // 5. Single-hop rule (depth 1): target cannot itself be the source of another DB Trigger
+    if (dbSourceSchemas.has(target.metadata.name.toLowerCase())) {
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_DB_MULTI_HOP",
+          severity: "error",
+          path: at("/spec/insert/schema"),
+          value: target.metadata.name,
+          expected: "an operational Schema that is not on.schema of another database-event Trigger",
+          message: `Trigger '${name}' inserts into Schema '${target.metadata.name}', which is itself the source of another database-event Trigger; multi-hop DB trigger chains are refused in v1.`,
+        }),
+      );
+      continue;
+    }
+  }
+  return out;
 }

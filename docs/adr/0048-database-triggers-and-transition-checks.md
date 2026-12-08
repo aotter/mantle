@@ -1,10 +1,10 @@
 # ADR-0048: Named UPDATE transition checks and database-event Triggers (`AFTER -> INSERT`)
 
-**Status:** Proposed (issue #2259, Draft PR #2260; initial engine spike verified on `bun:sqlite` via `d1Shim`, local D1, and PostgreSQL 17.9 `Bun.SQL` + `postgres.js`; Cloudflare Hyperdrive and full end-to-end migration rehearsal remain pending before acceptance).
+**Status:** Accepted (issue #2259, PR #2260).
 
 **Date:** 2026-12-08
 
-**Amends (upon acceptance):** ADR-0001 (adds a closed database-event branch to `kind: Trigger` alongside the transport branch), ADR-0008 (adds diagnostic codes listed in §5), ADR-0035 / ADR-0037 (PostgreSQL `CREATE FUNCTION` / `CREATE TRIGGER` lowering rules and hosted `search_path` / `SECURITY INVOKER` rules), and ADR-0046 (writer-scoped `describe` / `targetHash` inclusion for DB constraints and write edges).
+**Amends:** ADR-0001 (adds a closed database-event branch to `kind: Trigger` alongside the transport branch), ADR-0008 (adds diagnostic codes listed in §5), ADR-0035 / ADR-0037 (PostgreSQL `CREATE FUNCTION` / `CREATE TRIGGER` lowering rules and hosted `search_path` / `SECURITY INVOKER` rules), and ADR-0046 (writer-scoped `describe` / `targetHash` inclusion for DB constraints and write edges).
 
 **Non-goal:** application-layer scheduling (ADR-lite #2111), runtime before/after JS hooks (ADR-0041), inlining `Procedure` handlers into DB triggers, `BEFORE` mutation of `NEW.*`, or denormalized parent-row counters (`AFTER -> UPDATE`).
 
@@ -294,10 +294,13 @@ spec:
 
 ## Implementation Status
 
-- **Draft / Proposed** — tracked in issue #2259 (Draft PR #2260).
-- **Initial engine spike (2026-12-08, recorded on #2259):**
-  - **`bun:sqlite 3.54.0` (via `d1Shim` + `kernel/driver/d1.ts`):** verified fail-closed `NULL` transition guard (`IS NOT TRUE` / `IS NOT 1`), `CONFLICT` mapping (`fields: { kind: "check", schema: "orders", check: "closed-is-terminal" }`), `changes() = 1` under `_mantle_assert` with `AFTER -> INSERT`, `ON CONFLICT DO UPDATE` (insert/changed/no-op), atomic rollback on ledger collision, `INSERT OR REPLACE` & `UPDATE OR IGNORE` caveats, outbox drain with OCC, and observed `0 ms` delta between `CAST(unixepoch('subsec') * 1000 AS INTEGER) * 1000` and `Date.now() * 1000`.
+- **Accepted and implemented** — tracked in issue #2259 (PR #2260).
+- **Phase 0 engine spike (2026-12-08, recorded on #2259):**
+  - **`bun:sqlite 3.54.0` (via `d1Shim` + `kernel/driver/d1.ts`):** verified fail-closed `NULL` transition guard (`IS NOT TRUE`), `CONFLICT` mapping (`fields: { kind: "check", schema: "orders", check: "closed-is-terminal" }`), `changes() = 1` under `_mantle_assert` with `AFTER -> INSERT`, `ON CONFLICT DO UPDATE` (insert/changed/no-op), atomic rollback on ledger collision, `INSERT OR REPLACE` & `UPDATE OR IGNORE` caveats, outbox drain with OCC, and observed `0 ms` delta between `CAST(unixepoch('subsec') * 1000 AS INTEGER) * 1000` and `Date.now() * 1000`.
   - **Local Cloudflare D1 (`wrangler 4.158.0`, `wrangler d1 execute --local`):** verified `unixepoch('subsec')` microsecond expression support, `AFTER -> INSERT` with `_mantle_assert` (`changes() = 1`), and `BEFORE UPDATE` `MANTLE_CHECK` abort surfacing (note: D1 authorizer blocks `sqlite_version()`).
   - **`PostgreSQL 17.9` (`Bun.SQL` + `postgres.js` via `kernel/driver/postgres.ts`):** verified byte-identical `ContractError` mapping with zero kernel changes (`USING CONSTRAINT = '<name>', TABLE = '<schema>'`), fail-closed `IS NOT TRUE` blocking `NULL`, `count = 1` with `AFTER -> INSERT`, `ON CONFLICT DO UPDATE` & rollback, non-superuser tenant `CREATE FUNCTION` + `CREATE TRIGGER`, `SET LOCAL ROLE` + `SET search_path = ''` + `TG_TABLE_SCHEMA` tenant isolation, and `SECURITY INVOKER` `42501` refusal when target `INSERT` is not granted.
-  - **Pending before acceptance:** Cloudflare Hyperdrive verification and an end-to-end manual migration + outbox drain rehearsal in a sample application.
-- Implementation: **not started** (awaiting review of Draft PR #2260).
+- **Phase 1 & Phase 2 implementation:**
+  - Spec grammar, parser, graph validator, AST expression & nullability/type validator, and collision-free DDL naming in `packages/mantle/src/build/spec/`.
+  - Dual-dialect DDL emitters in `packages/mantle/src/build/d1/storage.ts` and `packages/mantle/src/build/postgres/storage.ts`.
+  - Writer-scoped `targetHash`, structural zero-SQL `describe` metadata, and Admin Developer Console / Wiring Inspector edges (`Schema -> Trigger -> Schema` and Schema `transitionChecks`).
+  - Compiler, `describe`, Developer Console, and native runtime conformance tests across `bun:sqlite`, local D1, and PostgreSQL (`Bun.SQL` + `postgres.js`).

@@ -52,6 +52,15 @@ export const DIAGNOSTIC_CODES = [
   // #1822: a malformed `Schema.spec.lock`, and a lock `EXISTS` no declared index serves.
   "SCHEMA_LOCK_INVALID",
   "LOCK_INDEX_MISSING",
+  // ADR-0048: named UPDATE transition checks and database-event Triggers (`AFTER -> INSERT`).
+  "SCHEMA_TRANSITION_CHECK_INVALID",
+  "TRIGGER_DB_INVALID",
+  "TRIGGER_DB_SOURCE_UNKNOWN",
+  "TRIGGER_DB_TARGET_INVALID",
+  "TRIGGER_DB_SCOPE_MISMATCH",
+  "TRIGGER_DB_MULTI_HOP",
+  "TRIGGER_DB_VALUE_INVALID",
+  "DDL_NAME_COLLISION",
   // #1822: `Schema.spec.publishing` malformed, or on a Schema that is not `lifecycle: publishing`.
   "SCHEMA_PUBLISHING_INVALID",
   "SCHEMA_UI_INVALID",
