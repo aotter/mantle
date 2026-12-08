@@ -18,6 +18,7 @@ import { bestMatch, manifestPath, type ManifestFilePaths } from "./ManifestPathD
 import { checkSchemaNavTargets } from "./SchemaAdminUiChecker.js";
 import { checkSchemaIndexes } from "./SchemaIndexChecker.js";
 import {
+  checkDbTriggerRefs,
   checkMcpToolNameCollisions,
   checkProcedureTarget,
   checkSqlHandler,
@@ -67,6 +68,7 @@ export function validateManifestGraph(
   }
 
   diags.push(...checkTriggerRefs(partitioned.triggers, proceduresByName, byName(partitioned.views), filePaths));
+  diags.push(...checkDbTriggerRefs(partitioned.triggers, schemasByName, filePaths));
   diags.push(...checkMcpToolNameCollisions(partitioned.views, partitioned.procedures, partitioned.triggers, filePaths));
 
   return { diagnostics: diags, ...partitioned };

@@ -62,6 +62,14 @@ export interface SqlLock {
   readonly message: string;
 }
 
+/** `Schema.spec.transitionChecks` (ADR-0048): named BEFORE UPDATE guard comparing OLD.* and NEW.*. */
+export interface SqlTransitionCheck {
+  readonly name: string;
+  readonly when: SqlNode;
+  readonly source: string;
+  readonly message: string;
+}
+
 /**
  * What the allowlist reads off every Schema of a context: computed from `schemas` (`schemaColumns`), once per plan by a caller that
  * checks many programs against one plan, or per program when absent.

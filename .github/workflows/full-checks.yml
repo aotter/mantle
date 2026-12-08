@@ -123,7 +123,7 @@ jobs:
           MANTLE_NEXT_D1_REST: "1"
           MANTLE_NEXT_AUTH_D1: "1"
           MANTLE_NEXT_ADMIN_D1: "1"
-        run: bun test tests/rest-native.test.ts tests/paging-d1.test.ts tests/translations-d1.test.ts tests/mcp-media-d1.test.ts tests/site-d1.test.ts tests/wire.test.ts tests/auth-cookie.test.ts tests/admin-bindings.test.ts
+        run: bun test tests/rest-native.test.ts tests/paging-d1.test.ts tests/translations-d1.test.ts tests/mcp-media-d1.test.ts tests/site-d1.test.ts tests/wire.test.ts tests/auth-cookie.test.ts tests/admin-bindings.test.ts tests/db-triggers.test.ts
       - name: Wrangler CLI and Admin D1 integrations
         env:
           MANTLE_NATIVE_TESTS: "1"

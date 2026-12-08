@@ -362,7 +362,7 @@ export async function generateFromSources(
     "access-targets.ts": `import type { AccessTarget, UserFields } from "@aotter/mantle/contracts";\nexport const targets: Readonly<Record<string, AccessTarget>> = ${JSON.stringify(accessTargets)};\nexport const userFields: UserFields = ${JSON.stringify(compiled.plan.access?.userFields ?? {})};\n`,
   });
   const ddl = [
-    ...(postgres ? postgresSchema : sqliteSchema)(compiled.plan.schemas),
+    ...(postgres ? postgresSchema : sqliteSchema)(compiled.plan.schemas, compiled.plan.dbTriggers),
     ...publishingSql(compiled.plan.schemas, !postgres),
     ...(request.admin ? adminIndexes(compiled.plan.schemas, !postgres) : []),
     ...(schema?.() ?? []),

@@ -4,6 +4,7 @@
  */
 import type {
   AuthorizationRequirements,
+  DbTriggerEvent,
   HandlerStep,
   HttpViewSource,
   JsonSchema,
@@ -12,7 +13,7 @@ import type {
   ProcedureTarget,
   TriggerSource,
 } from "./ManifestGrammar.js";
-import type { SqlLock, SqlNode, SqlPlan } from "./SqlIr.js";
+import type { SqlLock, SqlNode, SqlPlan, SqlTransitionCheck } from "./SqlIr.js";
 import type { UserScope, UserFieldSpec } from "./UserFields.js";
 
 /** A Schema as storage and Store see it. Keys of `fields` and `names` are lower case: SQL folds unquoted identifiers. */
@@ -41,6 +42,8 @@ export interface PlanSchema {
   readonly checks?: readonly SqlNode[];
   /** `spec.lock` (#1822): each `when` as IR, its subqueries reading stored rows. A caller's update or delete gets `AND NOT (when)`. */
   readonly locks?: readonly SqlLock[];
+  /** `spec.transitionChecks` (ADR-0048): named BEFORE UPDATE transition guards over OLD.* and NEW.*, omitted when empty. */
+  readonly transitionChecks?: readonly SqlTransitionCheck[];
   /** A translation publishes only once the parent entry that shares `on` is published (ADR-0010). Names as declared. */
   readonly translates?: { readonly parent: string; readonly on: string };
   readonly search?: readonly string[];
@@ -108,6 +111,27 @@ export type PlanTrigger =
   | { readonly source: TriggerSource; readonly procedure: string }
   | { readonly source: HttpViewSource; readonly view: string };
 
+/** A compiled database-event Trigger (ADR-0048: AFTER -> single INSERT into another operational Schema). */
+export interface PlanDbTrigger {
+  readonly on: {
+    /** Source Schema name as declared (key in `plan.schemas` is lower case). */
+    readonly schema: string;
+    readonly events: readonly DbTriggerEvent[];
+    /** Lower-case physical storage column names, present only when authored `on.of` was set. */
+    readonly of?: readonly string[];
+  };
+  /** Optional statically boolean IR over OLD/NEW columns; FALSE or NULL skips the trigger. */
+  readonly when?: SqlNode;
+  /** Authored `when` SQL text for Developer Console inspection (never exposed by `describe`). */
+  readonly whenSource?: string;
+  readonly insert: {
+    /** Target Schema name as declared (key in `plan.schemas` is lower case). */
+    readonly schema: string;
+    /** Target columns (lower-case physical storage names) and compiled scalar value IRs. */
+    readonly values: readonly { readonly column: string; readonly expr: SqlNode; readonly source: string }[];
+  };
+}
+
 /** A statement as the dialect printed it at `mantle generate` (ADR-0044). Binds are Core's BindSpec as JSON. */
 export interface LoweredStatement {
   readonly sql: string;
@@ -174,6 +198,8 @@ export interface RuntimePlan {
   readonly views: Readonly<Record<string, PlanView>>;
   readonly procedures: Readonly<Record<string, PlanProcedure>>;
   readonly triggers: Readonly<Record<string, PlanTrigger>>;
+  /** Database-event Triggers (ADR-0048: AFTER -> INSERT), omitted when none are declared. */
+  readonly dbTriggers?: Readonly<Record<string, PlanDbTrigger>>;
   /** Optional, and ignored by a runtime it does not match (ADR-0044). */
   readonly lowered?: PlanLowered;
 }

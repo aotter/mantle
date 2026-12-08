@@ -245,7 +245,7 @@ function LogicDefinition({
   const procedure =
     item.kind === "Procedure"
       ? item.model
-      : item.model.targetKind === "view"
+      : item.model.targetKind === "view" || item.model.targetKind === "schema"
         ? null
         : (snapshot.logic.procedures.find(({ name }) => name === item.model.target) ?? null);
   const title = item.kind === "Procedure" ? resolveLocalizedText(item.model.title, language) : null;
@@ -511,6 +511,12 @@ function triggerFacts(
         t(language, model.source.enabled === false ? "developer.operations.disabled" : "developer.operations.enabled"),
       ],
     ];
+  if (model.source.kind === "database")
+    return [
+      ...base,
+      [t(language, "developer.graph.fact.schema"), model.source.schema],
+      [t(language, "logic.hooks"), model.source.events.join(", ")],
+    ];
   return [
     ...base,
     [t(language, "developer.graph.fact.schema"), model.source.schema],
@@ -518,14 +524,16 @@ function triggerFacts(
   ];
 }
 
-export function triggerChannel(source: DeveloperTriggerSource): "MCP" | "HTTP" | "SYSTEM" | "SCHEDULE" {
+export function triggerChannel(source: DeveloperTriggerSource): "MCP" | "HTTP" | "SYSTEM" | "SCHEDULE" | "DATABASE" {
   return source.kind === "schedule"
     ? "SCHEDULE"
-    : source.kind === "lifecycle"
-      ? "SYSTEM"
-      : source.kind === "mcp"
-        ? "MCP"
-        : "HTTP";
+    : source.kind === "database"
+      ? "DATABASE"
+      : source.kind === "lifecycle"
+        ? "SYSTEM"
+        : source.kind === "mcp"
+          ? "MCP"
+          : "HTTP";
 }
 
 function procedureFacts(

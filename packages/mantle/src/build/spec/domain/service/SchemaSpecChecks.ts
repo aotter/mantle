@@ -22,6 +22,7 @@ import { checkSchemaIndexes, schemaIndexDiagnosticCode } from "./SchemaIndexChec
 import { checkSchemaSearchableFields } from "./SchemaSearchChecker.js";
 import { MAX_TTL_SECONDS, isTtlSeconds } from "./SqlTypes.js";
 import { parseRestrict, parseRowTemplate } from "../model/UserFields.js";
+import { TRANSITION_CHECK_NAME_RE } from "./DbTriggerChecks.js";
 
 export function validateSchemaSpec(
   m: SchemaManifest,
@@ -47,6 +48,7 @@ export function validateSchemaSpec(
       "ttl",
       "scope",
       "lock",
+      "transitionChecks",
     ],
     idx,
     "/spec",
@@ -86,6 +88,17 @@ export function validateSchemaSpec(
     throw new ManifestParseError("Schema.spec.checks must be a list of SQL boolean expressions", idx, "/spec/checks");
   }
   if (s["lock"] !== undefined) validateLocks(s["lock"], idx);
+  if (s["transitionChecks"] !== undefined) {
+    if (/[:\r\n]/.test(m.metadata.name)) {
+      throw new ManifestParseError(
+        `Schema '${m.metadata.name}' cannot declare transitionChecks because its name contains ':' or a line break (reserved by the SQLite check-diagnostic format)`,
+        idx,
+        "/spec/transitionChecks",
+        "SCHEMA_TRANSITION_CHECK_INVALID",
+      );
+    }
+    validateTransitionChecks(s["transitionChecks"], idx);
+  }
   if ("localized" in s && typeof s["localized"] !== "boolean") {
     throw new ManifestParseError(
       `Schema.spec.localized must be a boolean; got ${JSON.stringify(s["localized"])}`,
@@ -809,5 +822,48 @@ function validateLocks(value: unknown, idx: number): void {
     for (const key of ["when", "message"])
       if (typeof lock[key] !== "string" || !(lock[key] as string).trim())
         fail(`[${i}].${key} must be a non-empty string`, `${at}/${key}`);
+  });
+}
+
+/** `Schema.spec.transitionChecks` shape (ADR-0048); its `when` SQL is compiled and checked in compilePlan. */
+function validateTransitionChecks(value: unknown, idx: number): void {
+  const fail = (message: string, pointer = "/spec/transitionChecks") => {
+    throw new ManifestParseError(
+      `Schema.spec.transitionChecks${message}`,
+      idx,
+      pointer,
+      "SCHEMA_TRANSITION_CHECK_INVALID",
+    );
+  };
+  if (!Array.isArray(value) || !value.length) fail(" must be a non-empty list of { name, when, message }");
+  const names = new Set<string>();
+  (value as unknown[]).forEach((entry, i) => {
+    const at = `/spec/transitionChecks/${i}`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry))
+      return fail(`[${i}] must be a mapping { name, when, message }`, at);
+    const check = entry as Record<string, unknown>;
+    for (const key of Object.keys(check)) {
+      if (key !== "name" && key !== "when" && key !== "message") {
+        fail(
+          `[${i}] has unknown key '${key}' (allowed: name, when, message)`,
+          `${at}/${escapeJsonPointerSegment(key)}`,
+        );
+      }
+    }
+    const name = check["name"];
+    if (typeof name !== "string" || !TRANSITION_CHECK_NAME_RE.test(name)) {
+      fail(`[${i}].name must match ${TRANSITION_CHECK_NAME_RE}`, `${at}/name`);
+    }
+    if (/^_mantle/i.test(name as string)) {
+      fail(`[${i}].name '${name}' must not start with '_mantle' (reserved for internal checks)`, `${at}/name`);
+    }
+    const folded = (name as string).toLowerCase();
+    if (names.has(folded)) fail(`[${i}].name '${name}' is declared twice`, `${at}/name`);
+    names.add(folded);
+    for (const key of ["when", "message"]) {
+      if (typeof check[key] !== "string" || !(check[key] as string).trim()) {
+        fail(`[${i}].${key} must be a non-empty string`, `${at}/${key}`);
+      }
+    }
   });
 }

@@ -348,6 +348,7 @@ export interface DeveloperSchemaModel {
   translates: { parent: string; on: string } | null;
   schema: JsonSchema;
   checks?: SqlLogicNode[];
+  transitionChecks?: Array<{ name: string; when: string; message: string }>;
   uniqueIndexes: string[][];
   indexes: string[][];
   searchableFields: string[];
@@ -373,7 +374,7 @@ export interface DeveloperViewModel {
 
 export type DeveloperAtomKind = "Schema" | "View" | "Procedure" | "Trigger";
 export type DeveloperAudience = "public" | "members" | "admin" | "system" | "api-clients";
-export type DeveloperTransport = "http" | "mcp" | "lifecycle" | "schedule";
+export type DeveloperTransport = "http" | "mcp" | "lifecycle" | "schedule" | "database";
 
 /** An inline program's SQL as authored, or a registered code handler. */
 export interface SqlLogicNode {
@@ -421,13 +422,14 @@ export type DeveloperTriggerSource =
   | { kind: "http"; method: string; path: string }
   | { kind: "mcp"; surface: "public" | "admin" }
   | { kind: "lifecycle"; schema: string; on: string[] }
+  | { kind: "database"; schema: string; events: string[]; of?: string[] }
   | { kind: "schedule"; cron: string; enabled?: boolean };
 
 export interface DeveloperTriggerModel {
   name: string;
   target: string;
-  /** Set for a GET View Trigger; `target` names a Procedure otherwise. */
-  targetKind?: "view";
+  /** Set for a GET View Trigger or a database-event Trigger (ADR-0048); `target` names a Procedure otherwise. */
+  targetKind?: "view" | "schema";
   audience: DeveloperAudience;
   source: DeveloperTriggerSource;
   manifest: unknown;

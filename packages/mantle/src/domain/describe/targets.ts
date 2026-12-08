@@ -27,6 +27,8 @@ export interface TargetDefinition {
   restrict: PlanRestrict;
   schemas: string[];
   readSchemas: string[];
+  /** Lower-case Schema keys that this target can mutate (empty for read-only targets). */
+  writeSchemas: string[];
   readOnly: boolean;
   opaque: boolean;
   nativeDatabase?: boolean;
@@ -36,9 +38,15 @@ export interface TargetDefinition {
 }
 
 /** Walk sealed IR, including nested statements and expanded View dependencies. */
-function inspectSql(value: unknown): { schemas: string[]; readSchemas: string[]; readOnly: boolean } {
+function inspectSql(value: unknown): {
+  schemas: string[];
+  readSchemas: string[];
+  writeSchemas: string[];
+  readOnly: boolean;
+} {
   const schemas = new Set<string>(),
-    readSchemas = new Set<string>();
+    readSchemas = new Set<string>(),
+    writeSchemas = new Set<string>();
   let readOnly = true;
   const walk = (v: unknown): void => {
     if (!v || typeof v !== "object") return;
@@ -51,14 +59,21 @@ function inspectSql(value: unknown): { schemas: string[]; readSchemas: string[];
       if (n[kind]) {
         readOnly = false;
         if (n[kind].relation?.relname) {
-          schemas.add(n[kind].relation.relname.toLowerCase());
-          if (kind !== "InsertStmt") readSchemas.add(n[kind].relation.relname.toLowerCase());
+          const rel = n[kind].relation.relname.toLowerCase();
+          schemas.add(rel);
+          writeSchemas.add(rel);
+          if (kind !== "InsertStmt") readSchemas.add(rel);
         }
       }
     Object.values(n).forEach(walk);
   };
   walk(value);
-  return { schemas: [...schemas].sort(), readSchemas: [...readSchemas].sort(), readOnly };
+  return {
+    schemas: [...schemas].sort(),
+    readSchemas: [...readSchemas].sort(),
+    writeSchemas: [...writeSchemas].sort(),
+    readOnly,
+  };
 }
 
 /** A target's own terms merge conjunctively; dispatcher variants do not. */
@@ -96,6 +111,7 @@ function inspectBehavior(
   const inspected = inspectSql(ir);
   if (writes) {
     inspected.schemas.push(...writes.map(w => w.schema));
+    inspected.writeSchemas.push(...writes.map(w => w.schema));
     inspected.readSchemas.push(...writes.filter(w => w.operation !== "create").map(w => w.schema));
   }
   const related = (names: string[]) => {
@@ -110,6 +126,7 @@ function inspectBehavior(
     ...inspected,
     schemas: related(inspected.schemas),
     readSchemas: related(inspected.readSchemas),
+    writeSchemas: [...new Set(opaque ? Object.keys(plan.schemas) : inspected.writeSchemas)].sort(),
     opaque,
     restrict: mergeRestrict([restrict ?? {}], true),
     dependencies: [] as unknown[],
@@ -207,6 +224,7 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
         restrict: inspected.restrict,
         schemas: inspected.schemas,
         readSchemas: inspected.readSchemas,
+        writeSchemas: inspected.writeSchemas,
         readOnly: !inspected.opaque && inspected.readOnly,
         opaque: inspected.opaque,
         nativeDatabase: proc?.db === "native",
@@ -236,6 +254,7 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
       ),
       schemas: [...new Set(dependencies.flatMap(d => d.schemas))].sort(),
       readSchemas: [...new Set(dependencies.flatMap(d => d.readSchemas))].sort(),
+      writeSchemas: [...new Set(dependencies.flatMap(d => d.writeSchemas))].sort(),
       readOnly:
         dependencies.length > 0 &&
         dependencies.every(d => d.readOnly) &&
@@ -290,24 +309,39 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
           requires: { auth: { all: ["ctx.admin"] } },
           schemas: [...new Set([schema, ...inspected.schemas])].sort(),
           readSchemas: [...new Set([schema, ...inspected.readSchemas])].sort(),
+          writeSchemas: [...new Set([schema, ...inspected.writeSchemas])].sort(),
           opaque: inspected.opaque,
           behavior: { schema, verb, from, to, dependencies: inspected.dependencies },
         });
         generated.push(d);
       }
+  const readSchemasMap = Object.fromEntries(
+    Object.entries(plan.schemas).map(([k, s]) => [
+      k,
+      s.transitionChecks ? (({ transitionChecks: _tc, ...rest }) => rest)(s) : s,
+    ]),
+  );
+  // Writer behavior projection keeps transitionCheck IR (`name`, `when`) without raw source/message churn.
+  const writeSchemasMap = Object.fromEntries(
+    Object.entries(plan.schemas).map(([k, s]) => [
+      k,
+      s.transitionChecks ? { ...s, transitionChecks: s.transitionChecks.map(({ name, when }) => ({ name, when })) } : s,
+    ]),
+  );
   // Optional mounted media tools are included conservatively: the plan does not record router composition.
   for (const tool of mediaDefinitions()) {
     addRoute(`admin:tool:${tool.name}`, [], tool.inputSchema as JsonSchema);
     const d = out.at(-1)!;
+    const readOnly = tool.annotations.readOnlyHint;
     Object.assign(d, {
       name: tool.name,
       title: toolTitle(tool.name),
       description: tool.description,
       toolMeta: tool.meta,
-      readOnly: tool.annotations.readOnlyHint,
-      opaque: !tool.annotations.readOnlyHint,
+      readOnly,
+      opaque: !readOnly,
       annotations: tool.annotations,
-      behavior: { tool, schemas: plan.schemas },
+      behavior: { tool, schemas: readOnly ? readSchemasMap : writeSchemasMap },
     });
     generated.push(d);
   }
@@ -345,9 +379,24 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
     );
     const d = out.at(-1)!;
     if (generic) {
+      const genericReadOnly = route.startsWith("GET ");
+      const genericPublishingOnly =
+        route.endsWith("/publish") || route.endsWith("/unpublish") || route.endsWith("/archive");
       d.schemas = Object.keys(plan.schemas).sort();
       d.readSchemas = d.schemas;
-      d.behavior = { schemas: plan.schemas, dependencies: [] };
+      d.writeSchemas = genericReadOnly
+        ? []
+        : genericPublishingOnly
+          ? d.schemas.filter(name => plan.schemas[name]?.publishing)
+          : d.schemas;
+      const behaviorSchemas = genericReadOnly
+        ? readSchemasMap
+        : genericPublishingOnly
+          ? Object.fromEntries(
+              Object.entries(plan.schemas).map(([k, s]) => [k, s.publishing ? writeSchemasMap[k] : readSchemasMap[k]]),
+            )
+          : writeSchemasMap;
+      d.behavior = { schemas: behaviorSchemas, dependencies: [] };
     }
   }
   return [...new Map(out.map(d => [d.id, d])).values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

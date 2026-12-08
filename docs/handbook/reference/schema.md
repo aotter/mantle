@@ -1,6 +1,6 @@
 # Schema
 
-A Schema declares one table and its typed Store collection. Required keys are title and an object JSON Schema. Optional keys include lifecycle, scope, lock, TTL, indexes, uniqueIndexes, checks, searchableFields, localized, translates and uiSchema. Unknown keys fail validation.
+A Schema declares one table and its typed Store collection. Required keys are title and an object JSON Schema. Optional keys include lifecycle, scope, lock, transitionChecks, TTL, indexes, uniqueIndexes, checks, searchableFields, localized, translates and uiSchema. Unknown keys fail validation.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
@@ -96,6 +96,40 @@ spec:
 - **Concurrency.** The lock is a predicate on the write's database snapshot, not a lock on every row its subquery reads. On PostgreSQL READ COMMITTED, a concurrent change in another Schema can make a cross-row `EXISTS` condition true after an UPDATE has already passed that check. For a publication guarantee across editors, the [revisions recipe](../guides/revisions.md) first CAS-seals the revision's own row and locks on that stored seal; its parent pointer changes only after sealing succeeds. A transaction around the pointer change alone does not serialize unrelated autocommit edits.
 - Admin knows before the edit: its editor and list reads evaluate each lock per row, and each entry carries `locks: { update, delete }` (per verb, the holding lock's `{ lock, message }` or `false`), so Save, Delete and transitions are disabled with the message ([native Admin](../guides/native-admin.md)). On a publishing Schema the draft-only rule shows there too, as the implicit lock `publishing`, after any declared lock on the same verb. The write's WHERE remains the authority.
 - **Index rule.** Locks are index-proven reads, like [paged Views](#index-prefixes-for-paged-views): every guarded write runs them. Each `EXISTS` needs an equality (`=` to the locked row's column, an outer subquery's column or a literal, or `IN (<literals>)`) among its top-level `AND` terms on the first column of a declared index, unique index or `id` of its Schema. The example needs `indexes: [[current_revision]]` on `posts`; otherwise generation fails with `LOCK_INDEX_MISSING`, naming the index to declare. A condition on the locked row's own columns needs no index. An `OR` of correlations is not index-proven: split it into separate locks.
+
+### Transition checks
+
+`transitionChecks` enforces named `BEFORE UPDATE` row-transition invariants comparing `OLD.<column>` and `NEW.<column>` inside the database on every `UPDATE` — across Store writes, Admin generic edits, SQL Procedures, and trusted system writes (ADR-0048).
+
+```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: purchase_orders }
+spec:
+  title: Purchase orders
+  lifecycle: operational
+  schema:
+    type: object
+    additionalProperties: false
+    required: [orderState, amount]
+    properties:
+      orderState: { type: string, enum: [draft, approved, paid, closed] }
+      amount: { type: integer, minimum: 0 }
+      notes: { type: string }
+  transitionChecks:
+    - name: closed-is-terminal
+      when: "OLD.orderState IS DISTINCT FROM 'closed' OR NEW.orderState = 'closed'"
+      message: "Closed orders cannot be reopened."
+    - name: amount-immutable-after-paid
+      when: "OLD.orderState NOT IN ('paid', 'closed') OR NEW.amount IS NOT DISTINCT FROM OLD.amount"
+      message: "Order amount cannot change after payment."
+```
+
+- Each entry has `{ name, when, message }`. `name` matches `/^[A-Za-z][A-Za-z0-9_-]*$/`, is unique case-insensitively per Schema, and may not start with `_mantle`.
+- `when` must be a statically boolean expression over `OLD.<col>` and `NEW.<col>` on this Schema (`checks` functions `lower`, `upper`, `length`, `abs`, comparisons, `IS [NOT] DISTINCT FROM`, `IS [NOT] NULL`, `IN`, `BETWEEN`, `COALESCE`, `CASE`, integer `+`/`-`). Subqueries, `CAST`, `auth.*`, `input.*`, `_rid`, floating-point/decimal binary arithmetic, untyped `NULL` in simple `CASE`/`IN`/`BETWEEN`, and JSON equality/ordering comparisons are refused; native temporal columns (`created_at`, `updated_at`) are permitted only in `IS [NOT] NULL` and `IS [NOT] DISTINCT FROM`. PostgreSQL pins `lower`/`upper` to `COLLATE pg_catalog."C"` to match SQLite's ASCII folding, and text ordering (`<`, `>`, `BETWEEN`) follows column collation (`COLLATE "C"` in Mantle's initial PostgreSQL DDL, matching SQLite `BINARY`).
+- **Fail-closed on NULL.** Both SQLite/D1 and PostgreSQL evaluate `(<when>) IS NOT TRUE`, so `FALSE` and `NULL` both abort the `UPDATE` and map to `CONFLICT` with `fields: { kind: "check", schema, check: "<name>" }`. Use `IS [NOT] DISTINCT FROM` when comparing nullable columns.
+- **Target hashes.** Read-only Views on the Schema keep their existing `targetHash`; only writer targets that can mutate the Schema include `transitionChecks` in their behavior hash.
+- Changing, renaming, or removing a transition check updates `generated/schema.sql` and requires a [migration](../guides/migrations.md#transition-checks-and-database-event-triggers).
 
 `localized` and `translates: { parent, on }` declare a translation child. Parent visibility and publication are retained, with matching scope where needed. Locale values stay plain strings.
 

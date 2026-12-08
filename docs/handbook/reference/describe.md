@@ -35,6 +35,10 @@ The schemaVersion 1 report contains:
   still covers every locale. A label-only edit in another locale therefore
   shows in `diffApp` as `{ field: "behavior", direction: "changed" }`, without
   before and after values.
+- `transitionChecks` and `dbTriggers` (omitted when none are declared):
+  structural metadata only (no raw SQL) listing each Schema's named
+  [transition checks](schema.md#transition-checks) and each [database-event Trigger](trigger.md#database-event-triggers)'s
+  source Schema, events, optional `of` columns, `hasWhen` flag, and target Schema/columns (ADR-0048).
 
 Each target’s `_meta` contains:
 
@@ -55,7 +59,9 @@ Each target’s `_meta` contains:
   included; application-owned handler implementations are not.
   `admin:GET /developer-console`'s pin is constant on purpose: the route always
   returns the owner the app's snapshot, so a change to the app changes what it
-  returns, not what it does.
+  returns, not what it does. Schema `transitionChecks` and outgoing
+  database-event Triggers affect only writer targets that can mutate that
+  Schema; read-only Views keep their existing `targetHash`.
 - `scope` and `restrict`: per-Schema owner and user-field terms. Owner terms
   use `owner`; user-field terms name their `column`, `field` and `type`. A
   restrict's OR-clauses are listed under `or`, each a list of such terms of

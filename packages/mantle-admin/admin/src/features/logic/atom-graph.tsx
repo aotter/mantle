@@ -800,6 +800,9 @@ export function focusSlice(graph: DeveloperConsoleSnapshot["graph"], selectedId:
       ({ sourceId, kind }) => sourceId === selectedId && kind === "trigger-target",
     );
     targets.forEach(relation => add(relation));
+    graph.relations
+      .filter(({ targetId, kind }) => targetId === selectedId && kind === "lifecycle-source")
+      .forEach(relation => add(relation));
     const procedureIds = new Set(targets.map(({ targetId }) => targetId));
     graph.relations
       .filter(({ sourceId, kind }) => procedureIds.has(sourceId) && kind === "procedure-schema")
@@ -813,11 +816,13 @@ export function focusSlice(graph: DeveloperConsoleSnapshot["graph"], selectedId:
   } else if (selectedKind === "Schema") {
     direct
       .filter(
-        ({ sourceId, kind }) => sourceId === selectedId && ["schema-reference", "translation-parent"].includes(kind),
+        ({ sourceId, kind }) =>
+          sourceId === selectedId && ["schema-reference", "translation-parent", "lifecycle-source"].includes(kind),
       )
       .forEach(relation => add(relation));
     const upstream = direct.filter(
-      ({ targetId, kind }) => targetId === selectedId && ["procedure-schema", "lifecycle-source"].includes(kind),
+      ({ targetId, kind }) =>
+        targetId === selectedId && ["procedure-schema", "lifecycle-source", "trigger-target"].includes(kind),
     );
     upstream.forEach(relation => add(relation));
     const procedureIds = new Set(

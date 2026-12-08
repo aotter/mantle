@@ -58,6 +58,8 @@ export function developerConsole(plan: RuntimePlan) {
   const viewTriggers = Object.entries(plan.triggers).filter(
     (e): e is [string, Extract<PlanTrigger, { view: string }>] => "view" in e[1],
   );
+  // Database-event Triggers (ADR-0048): source Schema -> Trigger -> target Schema.
+  const dbTriggers = Object.entries(plan.dbTriggers ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const handlerOf = (h: RuntimePlan["procedures"][string]["handler"]) =>
     "ref" in h
       ? { kind: "ref" as const, ref: h.ref }
@@ -99,6 +101,26 @@ export function developerConsole(plan: RuntimePlan) {
       source: t.source,
       manifest: t,
       audience: viewAudience(plan.views[t.view]!),
+    })),
+    ...dbTriggers.map(([name, t]) => ({
+      name,
+      target: t.insert.schema,
+      targetKind: "schema" as const,
+      source: {
+        kind: "database" as const,
+        schema: t.on.schema,
+        events: [...t.on.events],
+        ...(t.on.of?.length ? { of: [...t.on.of] } : {}),
+      },
+      manifest: {
+        on: t.on,
+        ...(t.whenSource !== undefined ? { when: t.whenSource } : {}),
+        insert: {
+          schema: t.insert.schema,
+          values: Object.fromEntries(t.insert.values.map(v => [v.column, v.source])),
+        },
+      },
+      audience: "system" as Audience,
     })),
   ].sort((a, b) => a.name.localeCompare(b.name));
 
@@ -196,6 +218,24 @@ export function developerConsole(plan: RuntimePlan) {
         t.view,
       ),
     ),
+    ...dbTriggers.flatMap(([name, t]) => [
+      relation(
+        `Schema:${t.on.schema}:trigger:${name}`,
+        "lifecycle-source",
+        `Schema:${t.on.schema}`,
+        `Trigger:${name}`,
+        "/spec/on/schema",
+        t.on.schema,
+      ),
+      relation(
+        `Trigger:${name}:insert:${t.insert.schema}`,
+        "trigger-target",
+        `Trigger:${name}`,
+        `Schema:${t.insert.schema}`,
+        "/spec/insert/schema",
+        t.insert.schema,
+      ),
+    ]),
   ].sort((a, b) => a.id.localeCompare(b.id));
 
   const callable = (["public", "admin"] as const).flatMap(surface =>
@@ -275,10 +315,19 @@ export function developerConsole(plan: RuntimePlan) {
         translates: s.translates ?? null,
         schema: s.schema,
         checks: (s.checks ?? []).map(sqlLogic),
+        ...(s.transitionChecks?.length
+          ? {
+              transitionChecks: s.transitionChecks.map(tc => ({
+                name: tc.name,
+                when: tc.source,
+                message: tc.message,
+              })),
+            }
+          : {}),
         uniqueIndexes: s.unique ?? [],
         indexes: s.indexes ?? [],
         searchableFields: s.search ?? [],
-        manifest: (({ checks: _ir, ...rest }) => rest)(s),
+        manifest: (({ checks: _ir, transitionChecks: _tc, ...rest }) => rest)(s),
       })),
       views: views.map(([name, v]) => ({
         name,

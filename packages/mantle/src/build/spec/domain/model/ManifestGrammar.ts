@@ -262,6 +262,17 @@ export interface SchemaManifestSpec {
   /** Data-state invariants (#1822): while a lock's `when` holds for the existing row, a caller's update or delete of it is
    *  refused, whatever the caller's role. Only a trusted (system) write bypasses it. */
   readonly lock?: readonly SchemaLock[];
+  /** Named BEFORE UPDATE transition checks comparing OLD.* and NEW.* (ADR-0048). Enforced in the database on every UPDATE. */
+  readonly transitionChecks?: readonly SchemaTransitionCheck[];
+}
+
+export interface SchemaTransitionCheck {
+  /** Unique within the Schema (case-insensitive); matches /^[A-Za-z][A-Za-z0-9_-]*$/, must not start with _mantle. */
+  readonly name: string;
+  /** Statically boolean SQL expression over OLD.<col> and NEW.<col>. Must evaluate to TRUE (FALSE or NULL fails). */
+  readonly when: string;
+  /** Human-readable explanation for docs and inspection. */
+  readonly message: string;
 }
 
 export const LOCK_VERBS = ["update", "delete"] as const;
@@ -484,7 +495,25 @@ export interface CtxAuthScopePredicate {
 
 export type TriggerManifest = ManifestEnvelope<"Trigger", TriggerManifestSpec>;
 
-/** A Procedure Trigger, or a GET Trigger that exposes a public View at a custom path (ADR-0047). */
+export const DB_TRIGGER_EVENTS = ["insert", "update", "delete"] as const;
+export type DbTriggerEvent = (typeof DB_TRIGGER_EVENTS)[number];
+
+/** Database-event Trigger (ADR-0048): closed AFTER -> single INSERT into another declared operational Schema. */
+export interface DbTriggerManifestSpec {
+  readonly on: {
+    readonly schema: string;
+    readonly events: readonly DbTriggerEvent[];
+    readonly of?: readonly string[];
+  };
+  /** Optional statically boolean SQL expression over OLD/NEW columns; FALSE or NULL skips the trigger. */
+  readonly when?: string;
+  readonly insert: {
+    readonly schema: string;
+    readonly values: Readonly<Record<string, string>>;
+  };
+}
+
+/** A Procedure Trigger, a GET View Trigger (ADR-0047), or a database-event Trigger (ADR-0048). */
 export type TriggerManifestSpec =
   | {
       readonly source: TriggerSource;
@@ -495,7 +524,12 @@ export type TriggerManifestSpec =
       readonly source: HttpViewSource;
       /** The public View this GET route reads. */
       readonly target: { readonly view: string };
-    };
+    }
+  | DbTriggerManifestSpec;
+
+export function isDbTriggerSpec(spec: TriggerManifestSpec): spec is DbTriggerManifestSpec {
+  return "on" in spec;
+}
 
 /** Supported Trigger sources. Scheduling and lifecycle hooks are application code, not Trigger sources. */
 export type TriggerSource = HttpTriggerSource | McpTriggerSource;

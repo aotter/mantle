@@ -190,6 +190,27 @@ describe("layoutComponents", () => {
     expect([...schemaFocus.nodeIds]).toEqual(["Schema:records", "Procedure:run", "Trigger:start"]);
     expect([...schemaFocus.relationIds]).toEqual(["run-records", "start-run"]);
   });
+
+  it("traces a database-event Trigger between its source and target Schemas (ADR-0048)", () => {
+    const graph: DeveloperConsoleSnapshot["graph"] = {
+      atoms: [
+        { id: "Schema:orders", kind: "Schema", name: "orders", title: null },
+        { id: "Trigger:enqueue-outbox", kind: "Trigger", name: "enqueue-outbox", title: null, transport: "database" },
+        { id: "Schema:outbox_events", kind: "Schema", name: "outbox_events", title: null },
+      ],
+      relations: [
+        { id: "src", kind: "lifecycle-source", sourceId: "Schema:orders", targetId: "Trigger:enqueue-outbox", pointer: "/spec/on/schema", value: "orders" },
+        { id: "dst", kind: "trigger-target", sourceId: "Trigger:enqueue-outbox", targetId: "Schema:outbox_events", pointer: "/spec/insert/schema", value: "outbox_events" },
+      ],
+    };
+    expect([...focusSlice(graph, "Trigger:enqueue-outbox").nodeIds].sort()).toEqual([
+      "Schema:orders",
+      "Schema:outbox_events",
+      "Trigger:enqueue-outbox",
+    ]);
+    expect([...focusSlice(graph, "Schema:orders").relationIds]).toEqual(["src"]);
+    expect([...focusSlice(graph, "Schema:outbox_events").relationIds]).toEqual(["dst"]);
+  });
 });
 
 function schemaModel(name: string, translates: DeveloperSchemaModel["translates"], uniqueIndexes: string[][]): DeveloperSchemaModel {

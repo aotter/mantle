@@ -457,3 +457,12 @@ explicit `Trigger` + explicit `expose:`).
   with file path + manifest pointer
   (`site.yaml#/2/spec/from`) so multi-doc location stays
   precise.
+
+---
+
+## Amendment: Database-event Triggers and Schema transition checks (ADR-0048, 2026-12-08)
+
+[ADR-0048](0048-database-triggers-and-transition-checks.md) extends two existing atoms without adding a fifth atom:
+
+- `Schema.spec.transitionChecks` declares named `BEFORE UPDATE` row-transition invariants comparing `OLD.*` and `NEW.*`, compiled directly into database triggers on SQLite/D1 and PostgreSQL.
+- `Trigger.spec` gains a second closed, mutually exclusive branch (`on` / `when?` / `insert`) alongside the existing transport branch (`source` / `target`), compiling single-hop `AFTER -> INSERT` database triggers for multi-writer audit ledgers and claim-check transactional outbox. Mixing transport and database keys fails parsing (`INVALID_MANIFEST_ENVELOPE`).

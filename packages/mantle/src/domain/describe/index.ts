@@ -48,11 +48,28 @@ function requirements(d: TargetDefinition, surface: string): Requirements {
   const all = d.requires?.auth?.all ?? [];
   return { all: surface === "admin" && !all.includes("ctx.admin") ? ["ctx.admin", ...all] : all };
 }
+export interface DescribedDbTrigger {
+  readonly on: {
+    readonly schema: string;
+    readonly events: readonly string[];
+    readonly of?: readonly string[];
+  };
+  readonly hasWhen: boolean;
+  readonly insert: {
+    readonly schema: string;
+    readonly columns: readonly string[];
+  };
+}
+
 export interface AppDescription {
   schemaVersion: 1;
   /** Every user field, declared or inferred; a `UserField` declaration adds its `description`. */
   access: Readonly<Record<string, UserFieldSpec & { description?: LocalizedText }>>;
   targets: DescribeTarget[];
+  /** Named UPDATE transition checks per Schema (names only; no raw SQL). Omitted when none declared (ADR-0048). */
+  transitionChecks?: Readonly<Record<string, readonly string[]>>;
+  /** Database-event Triggers (structural metadata only; no raw SQL). Omitted when none declared (ADR-0048). */
+  dbTriggers?: Readonly<Record<string, DescribedDbTrigger>>;
 }
 
 const listed = (schema: DescribeTarget["inputSchema"]) =>
@@ -112,7 +129,42 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
       Object.hasOwn(described, field) ? { ...spec, description: described[field] } : spec,
     ]),
   );
-  return JSON.parse(canonical({ schemaVersion: 1, access, targets })) as AppDescription;
+  const transitionChecks = Object.fromEntries(
+    Object.values(plan.schemas)
+      .filter(s => s.transitionChecks?.length)
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .map(s => [s.name, s.transitionChecks!.map(tc => tc.name)]),
+  );
+  const dbTriggers = plan.dbTriggers
+    ? Object.fromEntries(
+        Object.entries(plan.dbTriggers)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([name, dbt]) => [
+            name,
+            {
+              on: {
+                schema: dbt.on.schema,
+                events: dbt.on.events,
+                ...(dbt.on.of?.length ? { of: dbt.on.of } : {}),
+              },
+              hasWhen: dbt.when !== undefined,
+              insert: {
+                schema: dbt.insert.schema,
+                columns: dbt.insert.values.map(v => v.column),
+              },
+            },
+          ]),
+      )
+    : undefined;
+  return JSON.parse(
+    canonical({
+      schemaVersion: 1,
+      access,
+      targets,
+      ...(Object.keys(transitionChecks).length ? { transitionChecks } : {}),
+      ...(dbTriggers && Object.keys(dbTriggers).length ? { dbTriggers } : {}),
+    }),
+  ) as AppDescription;
 }
 
 export interface AppChange {

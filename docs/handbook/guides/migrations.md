@@ -112,6 +112,7 @@ is what makes the SQL right. Without `--migrations`, `generate` and `--check` be
 | New index | An added `CREATE INDEX` | Apply it | Apply it; writes to the table wait for the build ([PostgreSQL notes](#postgresql-notes)) |
 | New unique index | An added `CREATE UNIQUE INDEX` | Fails on existing duplicates: [check first](#a-new-unique-index) | The same |
 | New check | Two added `BEFORE INSERT/UPDATE` triggers | Apply them: a Mantle check on SQLite is a pair of triggers, not a table `CHECK`, so no rebuild. Rows already stored are not checked; updating one that violates it fails | An added `ALTER TABLE … ADD CONSTRAINT … CHECK`: fails if an existing row violates it ([PostgreSQL notes](#postgresql-notes)) |
+| Transition check or database-event Trigger (ADR-0048) | Added/changed `CREATE TRIGGER` (and on PostgreSQL `CREATE OR REPLACE FUNCTION`) | Apply `CREATE TRIGGER` (drop old trigger first on edit/rename; recreate on table rebuild) | Run under the tenant `search_path`: apply `CREATE OR REPLACE FUNCTION`, `DROP TRIGGER IF EXISTS` + `CREATE TRIGGER`, and `DROP FUNCTION IF EXISTS` on removal/rename ([details](#transition-checks-and-database-event-triggers)) |
 | Search added to a Schema | An FTS5 table and three triggers | Apply them, then the `rebuild` statement that indexes existing rows ([example](#search-on-an-existing-schema)) | Nothing: search needs no DDL |
 | Geo field | Two new columns; an R*Tree table and three triggers | `ADD COLUMN` for each, then the added statements. The new columns are NULL, so the tree starts empty and correct | `ADD COLUMN` for each |
 | Publishing turned on | `status` and `published_at` columns, an index, and every required field now nullable | Not additive: the nullable change needs a [table rebuild](#rebuild-a-sqlite-table) | `ADD COLUMN` twice, `ALTER COLUMN … DROP NOT NULL` per required field, the index ([example](#publishing-turned-on)) |
@@ -267,6 +268,14 @@ DROP TABLE "notes";
 ALTER TABLE "notes_new" RENAME TO "notes";
 CREATE INDEX "_mantle_ix_notes_published" ON "notes" ("published_at", "id");
 ```
+
+### Transition checks and database-event Triggers
+
+Named [`transitionChecks`](../reference/schema.md#transition-checks) and [database-event Triggers](../reference/trigger.md#database-event-triggers) emit deterministic, collision-free physical trigger and function names in `generated/schema.sql`.
+
+- **Adding, editing, renaming, or removing on SQLite / D1:** Copy the new `CREATE TRIGGER` statement(s) from the diff. Whenever you edit, rename, or remove an existing check or Trigger, run `DROP TRIGGER IF EXISTS "<old_phys_name>";` (before creating any replacement) so stale triggers do not remain active and double-write. Whenever you [rebuild a SQLite table](#rebuild-a-sqlite-table), recreate all transition checks and database-event Triggers attached to that table.
+- **Adding, editing, renaming, or removing on PostgreSQL:** Run migrations under the tenant's target `search_path` (never creating tenant trigger functions in shared `public`). The migration role needs `CREATE` on the tenant schema, `USAGE` on `LANGUAGE plpgsql`, `EXECUTE` on the trigger function (checked by PostgreSQL at `CREATE TRIGGER` time), and table ownership (or `TRIGGER`) on `on.schema`; the runtime write role needs `INSERT` on `insert.schema`. Apply `CREATE OR REPLACE FUNCTION`, then `DROP TRIGGER IF EXISTS` + `CREATE TRIGGER`; on rename or removal, drop the old trigger and `DROP FUNCTION IF EXISTS "<old_fn>"();`.
+- **Nullable rows caution:** Because `transitionChecks` fail closed (`(<when>) IS NOT TRUE`), adding a transition check over a nullable column without `IS [NOT] DISTINCT FROM` blocks subsequent updates to existing `NULL` rows. Backfill or handle `NULL` explicitly before applying the migration.
 
 ## Order with a deploy
 

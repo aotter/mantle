@@ -357,3 +357,20 @@ admin UI, and CLI import the public spec exports. `redactForWire` removes
 `candidates` before REST/MCP egress. The `test` phase and
 `FIXTURE_SCHEMA_VIOLATION` remain reserved compatibility surface; Core ships no
 test-phase helper or emitter today.
+
+---
+
+## Amendment: Database-event Triggers and transition check codes (ADR-0048, 2026-12-08)
+
+[ADR-0048](0048-database-triggers-and-transition-checks.md) adds eight validate-phase diagnostic codes to `DIAGNOSTIC_CODES`:
+
+- `SCHEMA_TRANSITION_CHECK_INVALID`
+- `TRIGGER_DB_INVALID`
+- `TRIGGER_DB_SOURCE_UNKNOWN`
+- `TRIGGER_DB_TARGET_INVALID`
+- `TRIGGER_DB_SCOPE_MISMATCH`
+- `TRIGGER_DB_MULTI_HOP`
+- `TRIGGER_DB_VALUE_INVALID`
+- `DDL_NAME_COLLISION`
+
+At runtime, `Schema.spec.transitionChecks` violations map through the existing `CONFLICT` contract (`fields: { kind: "check", schema, check }`) with zero kernel changes.
