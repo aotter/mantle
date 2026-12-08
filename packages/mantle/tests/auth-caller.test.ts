@@ -1131,6 +1131,17 @@ describe("OAuth grant revocation and consent routes", () => {
     expect(told.slice(before)).toEqual([[userId, again.clientId, 1]]);
   });
 
+  test("an expired reset token is refused, not looped through Better Auth's own cleanup", async () => {
+    const app = await makeApp({ onGrantEnded: () => {} });
+    await app.signIn("expired-reset@example.test");
+    await app.post("/request-password-reset", { email: "expired-reset@example.test", redirectTo: "/" });
+    app.sqlite.run("UPDATE verification SET expiresAt = ? WHERE identifier LIKE 'reset-password:%'", [
+      new Date(0).toISOString(),
+    ]);
+    const reset = await app.post("/reset-password", { newPassword: "second-password-456", token: app.resets.at(-1)! });
+    expect(reset.status).toBe(400);
+  });
+
   test("a bearer-only password change that signs out other devices tells the host before it writes anything", async () => {
     const told: [string, number][] = [];
     let down = false;

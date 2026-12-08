@@ -273,14 +273,18 @@ type EndingContext = { path?: string; body?: unknown; query?: unknown; context: 
 /** The user an ending action acts on, resolved at its first write that names one. */
 const acting = new WeakMap<object, string>();
 const toldOf = new WeakMap<object, Set<string>>();
+const resolving = new WeakSet<object>();
 async function actingUser(ctx: EndingContext) {
-  if (!acting.has(ctx.context)) {
+  // Resolving can itself write (Better Auth deletes an expired token it reads): that nested write names no one.
+  if (!acting.has(ctx.context) && !resolving.has(ctx.context)) {
+    resolving.add(ctx.context);
     const userId =
       ctx.path === "/change-password"
         ? (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
           ? ctx.context.session?.user.id
           : undefined
-        : await endingUser(ctx);
+        : await endingUser(ctx).finally(() => resolving.delete(ctx.context));
+    resolving.delete(ctx.context);
     // Only a resolved user is kept: a later write may still name one.
     if (typeof userId === "string" && userId) acting.set(ctx.context, userId);
   }
