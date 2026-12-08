@@ -13,7 +13,15 @@ import type { BetterAuthOptions } from "better-auth/types";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { betterAuth } from "better-auth/minimal";
-import { admin as adminFunction, customSession, emailOTP, jwt, magicLink, phoneNumber } from "better-auth/plugins";
+import {
+  admin as adminFunction,
+  bearer,
+  customSession,
+  emailOTP,
+  jwt,
+  magicLink,
+  phoneNumber,
+} from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 import { oauthProvider } from "@better-auth/oauth-provider";
@@ -65,6 +73,10 @@ async function makeApp(
     jwtOptions?: (baseURL: string) => Parameters<typeof jwt>[0];
     /** `oauthGrantRevocation({ managedGrants: true })`. */
     managedGrants?: boolean;
+    /** `oauthGrantRevocation({ onGrantEnded })`. */
+    onGrantEnded?: (userId: string, clientId?: string) => void;
+    /** Better Auth's `bearer()` plugin. */
+    bearer?: boolean;
     /** Adds the test extension grants (tests/apps/managed-grant.ts). */
     extensionGrants?: boolean;
     allowPublicClientPrelogin?: boolean;
@@ -160,7 +172,8 @@ async function makeApp(
         ? adminFunction({ adminRoles: ["admin"], ac, roles: { admin: ac.newRole(defaultStatements) } })
         : adminFunction(),
       jwt({ disableSettingJwtHeader: true, ...options.jwtOptions?.(baseURL) }),
-      options.managedGrants ? oauthGrantRevocation({ managedGrants: true }) : oauthGrantRevocation(),
+      ...(options.bearer ? [bearer()] : []),
+      oauthGrantRevocation({ managedGrants: options.managedGrants, onGrantEnded: options.onGrantEnded }),
       oauthProvider({
         loginPage: "/sign-in",
         consentPage: "/oauth/consent",
@@ -920,7 +933,8 @@ describe("OAuth grant revocation and consent routes", () => {
     expect((await refresh(deleted.body.refresh_token)).status).toBe(400);
   });
   test("password resets, admin bans, session revocation and password changes end a user's grants for good", async () => {
-    const app = await makeApp(),
+    const told: string[] = [];
+    const app = await makeApp({ onGrantEnded: userId => void told.push(userId) }),
       root = await app.signIn("root@example.test");
     app.sqlite.run("UPDATE user SET role = 'admin' WHERE id = ?", [root.userId]);
     const asAdmin = (path: string, body: object) => app.post(path, body, { cookie: root.cookie });
@@ -1017,6 +1031,7 @@ describe("OAuth grant revocation and consent routes", () => {
       expect(codes(), name).toEqual({ n: 1 });
       const ended = await end({ userId, email, cookie });
       expect(ended.status, name).toBe(200);
+      expect(told, name).toContain(userId);
       // Better Auth replaces the current session of a password change with a new one; every other session ends.
       const current = name === "change" ? cookieOf(ended) : null;
       if (name.endsWith("ban")) expect((await asAdmin("/admin/unban-user", { userId })).status).toBe(200);
@@ -1076,9 +1091,110 @@ describe("OAuth grant revocation and consent routes", () => {
       expect((await authorize(app, again, grant.clientId, "mcp offline_access")).location, name).toStartWith(REDIRECT);
     }
   }, 30_000); // Real password hashing and all grant-ending paths also run under parallel workspace load.
+  test("onGrantEnded hears of an ending before anything ends; when it throws nothing ends", async () => {
+    const told: [string, string | undefined, number][] = [];
+    let down = false;
+    const app = await makeApp({
+      onGrantEnded: (userId, clientId) => {
+        if (down) throw new Error("host down");
+        const { n } = app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId) as {
+          n: number;
+        };
+        told.push([userId, clientId, n]);
+      },
+    });
+    const root = await app.signIn("root@example.test");
+    app.sqlite.run("UPDATE user SET role = 'admin' WHERE id = ?", [root.userId]);
+    const use = (token: string) =>
+      resolveCaller(app.request({ authorization: `Bearer ${token}` }), app.loader, { audience: AUDIENCE });
+    const { cookie, userId } = await app.signIn();
+    const grant = await oauthAccessToken(app, cookie, "mcp offline_access");
+    down = true;
+    expect((await app.post("/admin/ban-user", { userId }, { cookie: root.cookie })).ok).toBe(false);
+    expect(await use(grant.accessToken)).toMatchObject({ subject: userId });
+    expect(app.sqlite.query("SELECT banned FROM user WHERE id = ?").get(userId)).toEqual({ banned: 0 });
+    down = false;
+    expect((await app.post("/admin/ban-user", { userId }, { cookie: root.cookie })).status).toBe(200);
+    // Told before the consent went (it was still there), perhaps more than once.
+    expect(told.length).toBeGreaterThan(0);
+    expect(told.every(([user, client, n]) => user === userId && client === undefined && n === 1)).toBe(true);
+    const before = told.length;
+    await expect(use(grant.accessToken)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
+    expect((await app.post("/admin/unban-user", { userId }, { cookie: root.cookie })).status).toBe(200);
+    // A disconnect names its client.
+    const again = await oauthAccessToken(app, (await app.signIn()).cookie);
+    const consents = oauthConsents(
+      app.auth as unknown as AuthInstance & { handler(request: Request): Promise<Response> },
+    );
+    const [consent] = await consents.listOAuthConsents(userId);
+    expect(await consents.revokeOAuthConsent(userId, consent!.id)).toBe(true);
+    expect(told.slice(before)).toEqual([[userId, again.clientId, 1]]);
+  });
+
+  test("an expired reset token is refused, not looped through Better Auth's own cleanup", async () => {
+    const app = await makeApp({ onGrantEnded: () => {} });
+    await app.signIn("expired-reset@example.test");
+    await app.post("/request-password-reset", { email: "expired-reset@example.test", redirectTo: "/" });
+    app.sqlite.run("UPDATE verification SET expiresAt = ? WHERE identifier LIKE 'reset-password:%'", [
+      new Date(0).toISOString(),
+    ]);
+    const reset = await app.post("/reset-password", { newPassword: "second-password-456", token: app.resets.at(-1)! });
+    expect(reset.status).toBe(400);
+  });
+
+  test("a bearer-only password change that signs out other devices tells the host before it writes anything", async () => {
+    const told: [string, number][] = [];
+    let down = false;
+    const app = await makeApp({
+      bearer: true,
+      onGrantEnded: userId => {
+        if (down) throw new Error("host down");
+        const { n } = app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId) as {
+          n: number;
+        };
+        told.push([userId, n]);
+      },
+    });
+    const signedUp = await app.post("/sign-up/email", {
+      email: "bearer@example.test",
+      password: "first-password-123",
+      name: "b",
+    });
+    const token = signedUp.headers.get("set-auth-token")!,
+      userId = ((await signedUp.json()) as { user: { id: string } }).user.id;
+    const cookie = signedUp.headers
+      .getSetCookie()
+      .map(line => line.split(";")[0])
+      .join("; ");
+    await oauthAccessToken(app, cookie, "mcp offline_access");
+    down = true;
+    const refused = await app.post(
+      "/change-password",
+      { currentPassword: "first-password-123", newPassword: "second-password-456", revokeOtherSessions: true },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(refused.ok).toBe(false);
+    // Nothing changed: the password and the grant.
+    expect(
+      (await app.post("/sign-in/email", { email: "bearer@example.test", password: "first-password-123" })).status,
+    ).toBe(200);
+    expect(app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId)).toEqual({ n: 1 });
+    down = false;
+    told.length = 0;
+    const changed = await app.post(
+      "/change-password",
+      { currentPassword: "first-password-123", newPassword: "second-password-456", revokeOtherSessions: true },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(changed.status).toBe(200);
+    // Told once, before anything ended: the consent was still there.
+    expect(told).toEqual([[userId, 1]]);
+  });
+
   test("an email OTP or magic-link sign-in that proves an unverified address ends the grants of whoever signed it up first", async () => {
     for (const store of ["plain", "hashed"] as const) {
-      const app = await makeApp({ magicLinkStore: store });
+      const told: string[] = [];
+      const app = await makeApp({ magicLinkStore: store, onGrantEnded: userId => void told.push(userId) });
       const cookieOf = (response: Response) =>
         response.headers
           .getSetCookie()
@@ -1129,6 +1245,7 @@ describe("OAuth grant revocation and consent routes", () => {
         expect(pending.location, name).toStartWith(REDIRECT);
         const proved = await prove(email);
         expect(proved.status, name).toBe(kind === "link-redirect" ? 302 : 200);
+        expect(told, name).toContain(userId);
         expect(app.sqlite.query("SELECT emailVerified AS v FROM user WHERE id = ?").get(userId), name).toEqual({
           v: 1,
         });

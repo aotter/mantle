@@ -163,6 +163,17 @@ export const SEAMS: readonly Seam[] = [
     run: false, // executed in tests/auth-caller.test.ts and tests/auth-oauth-postgres.test.ts
   },
   {
+    id: "grant-ended",
+    package: "@aotter/mantle",
+    subpath: "./auth/oauth",
+    exports: ["oauthGrantRevocation"],
+    entry: "oauthGrantRevocation({ onGrantEnded })",
+    stacks: [],
+    decided: "#2254",
+    check: "packages/mantle/tests/seams/grant-ended.ts",
+    run: false, // executed in tests/auth-caller.test.ts and tests/auth-oauth-postgres.test.ts
+  },
+  {
     id: "host-tools",
     package: "@aotter/mantle-admin",
     subpath: "./hooks",

@@ -1,6 +1,7 @@
 /** Optional provider integration. Better Auth owns signatures, PKCE, redirects and token rotation. */
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "@better-auth/core";
 import { createAuthMiddleware } from "@better-auth/core/api";
+import { getCurrentAdapter } from "@better-auth/core/context";
 import type { oauthProvider } from "@better-auth/oauth-provider";
 import { isBanned, type AuthInstance } from "./caller.js";
 import { nativeAuthRead } from "./adapter.js";
@@ -248,6 +249,17 @@ export async function issueManagedGrant(
 }
 
 export const OAUTH_GRANT_REVOCATION = "mantle-oauth-grant-revocation";
+type GrantRevocationOptions = {
+  managedGrants?: boolean;
+  onGrantEnded?: (userId: string, clientId?: string) => Promise<void> | void;
+};
+const hostTold = (context: AuthContext) =>
+  (
+    context.options.plugins?.find(plugin => plugin.id === OAUTH_GRANT_REVOCATION) as
+      | { options?: GrantRevocationOptions }
+      | undefined
+  )?.options?.onGrantEnded;
+const grantEnded = (context: AuthContext, userId: string, clientId?: string) => hostTold(context)?.(userId, clientId);
 /** Password resets (all channels) and an admin password change: the old credential may be compromised, so every session ends too. */
 const RESETS = [
   "/reset-password",
@@ -256,7 +268,40 @@ const RESETS = [
   "/admin/set-user-password",
 ];
 const ENDING = [...RESETS, "/change-password", "/admin/ban-user", "/admin/update-user", "/admin/revoke-user-sessions"];
-const RESET_USER = "mantleResetPasswordUser";
+type EndingContext = { path?: string; body?: unknown; query?: unknown; context: AuthContext };
+// Per request: Better Auth shares `ctx.context` between an endpoint's database hooks and its after hooks.
+/** The user an ending action acts on, resolved at its first write that names one. */
+const acting = new WeakMap<object, string>();
+const toldOf = new WeakMap<object, Set<string>>();
+const resolving = new WeakSet<object>();
+async function actingUser(ctx: EndingContext) {
+  // Resolving can itself write (Better Auth deletes an expired token it reads): that nested write names no one.
+  if (!acting.has(ctx.context) && !resolving.has(ctx.context)) {
+    resolving.add(ctx.context);
+    const userId =
+      ctx.path === "/change-password"
+        ? (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
+          ? ctx.context.session?.user.id
+          : undefined
+        : await endingUser(ctx).finally(() => resolving.delete(ctx.context));
+    // Only a resolved user is kept: a later write may still name one.
+    if (typeof userId === "string" && userId) acting.set(ctx.context, userId);
+  }
+  return acting.get(ctx.context);
+}
+/** Tells the host of each user once per request. */
+async function tell(ctx: EndingContext, userId: string) {
+  const told = toldOf.get(ctx.context) ?? new Set<string>();
+  toldOf.set(ctx.context, told);
+  if (told.has(userId)) return;
+  told.add(userId);
+  try {
+    await grantEnded(ctx.context, userId);
+  } catch (error) {
+    told.delete(userId);
+    throw error;
+  }
+}
 /** Better Auth's email-proof sign-ins: on an unverified user they delete its accounts and sessions (revokeUnprovenAccountAccess). */
 const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
 
@@ -270,26 +315,48 @@ const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
  *
  * `managedGrants: true` opts in to managed grants (`issueManagedGrant`): it declares their table, so `schema.sql` gains it, and
  * the same events, and a disconnect, end them. Sign-out and session expiry do not.
+ *
+ * `onGrantEnded(userId, clientId?)` is told (perhaps more than once) before any of these, or a disconnect through
+ * `oauthConsents`, ends a user's grants (one client's, or all with no `clientId`): before the action's first write, with
+ * the user Better Auth acts on. If it throws, the request fails and nothing is ended. It can run for a request that then
+ * fails or is refused: treat it as "stop answering from your own record until you know the change is over", never as
+ * proof the grant is gone; a fresh read during the request can still see the grant. It can run inside Better Auth's
+ * transaction: read the database there through `getCurrentAdapter` (`@better-auth/core/context`), never a second
+ * connection. Better Auth's own endpoints that change a grant (`/oauth2/delete-consent`, `/oauth2/update-consent`,
+ * `/oauth2/revoke`, client updates and deletion, user deletion) and session ends do not call it.
  */
-export function oauthGrantRevocation(options: { managedGrants?: boolean } = {}) {
+// Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
+export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
   return {
     id: OAUTH_GRANT_REVOCATION,
+    options,
+    // The host hears of an ending action before its first write (a throw fails it, inside its transaction where it has
+    // one), with the user Better Auth acts on: after its own request rewrites (bearer(), other plugins' hooks).
+    init: () => {
+      const before = async (_data: unknown, ctx: EndingContext | null) => {
+        const userId = ctx && ENDING.includes(ctx.path ?? "") ? await actingUser(ctx) : undefined;
+        if (userId) await tell(ctx!, userId);
+      };
+      return {
+        options: {
+          databaseHooks: {
+            user: { update: { before } },
+            session: { delete: { before } },
+            account: { create: { before }, update: { before } },
+            verification: { delete: { before } },
+          },
+        },
+      };
+    },
     ...(options.managedGrants ? { schema: MANAGED_SCHEMA } : {}),
     hooks: {
-      // Better Auth consumes the reset token, so its user rides this request's own context to the after hook.
       before: [
         {
-          matcher: ctx => ctx.path === "/reset-password",
+          // Better Auth's bulk session delete runs no database hook when its own lookup found no session: told first.
+          matcher: ctx => ctx.path === "/admin/revoke-user-sessions",
           handler: createAuthMiddleware(async ctx => {
-            // Better Auth reads the token from the body or the query, in that order.
-            const token =
-              (ctx.body as { token?: unknown } | undefined)?.token ||
-              (ctx.query as { token?: unknown } | undefined)?.token;
-            const value =
-              typeof token === "string" && token
-                ? await ctx.context.internalAdapter.findVerificationValue(`reset-password:${token}`)
-                : null;
-            if (value) return { context: { [RESET_USER]: value.value } };
+            const userId = (ctx.body as { userId?: unknown } | undefined)?.userId;
+            if (typeof userId === "string" && userId) await tell(ctx, userId);
           }),
         },
         {
@@ -319,45 +386,59 @@ export function oauthGrantRevocation(options: { managedGrants?: boolean } = {}) 
             const returned = ctx.context.returned,
               path = ctx.path ?? "";
             if (returned instanceof Error || (returned instanceof Response && !returned.ok)) return;
-            const body = ctx.body as
-              | {
-                  userId?: unknown;
-                  revokeOtherSessions?: unknown;
-                  data?: { banned?: unknown };
-                  email?: unknown;
-                  phoneNumber?: unknown;
-                }
-              | undefined;
-            const userId =
-              path === "/reset-password"
-                ? (ctx as { [RESET_USER]?: unknown })[RESET_USER]
-                : path === "/email-otp/reset-password"
-                  ? typeof body?.email === "string" &&
-                    (await ctx.context.internalAdapter.findUserByEmail(body.email.toLowerCase()))?.user.id
-                  : path === "/phone-number/reset-password"
-                    ? typeof body?.phoneNumber === "string" &&
-                      (
-                        await ctx.context.adapter.findOne<{ id: string }>({
-                          model: "user",
-                          where: [pair("phoneNumber", body.phoneNumber)],
-                        })
-                      )?.id
-                    : // Better Auth itself ends the other sessions and keeps the current one.
-                      path === "/change-password"
-                      ? body?.revokeOtherSessions === true &&
-                        (ctx.context.session?.user.id ?? (returned as { user?: { id?: unknown } } | null)?.user?.id)
-                      : path === "/admin/update-user"
-                        ? body?.data?.banned === true && body.userId
-                        : body?.userId;
-            if (typeof userId !== "string" || !userId) return;
+            // Told at the endpoint's first write; told now if it wrote nothing.
+            const userId = await actingUser(ctx);
+            if (!userId) return;
+            await tell(ctx, userId);
             // Sessions first: a live session (perhaps the attacker's) could otherwise authorize a new grant after endGrants.
             if (RESETS.includes(path)) await ctx.context.internalAdapter.deleteUserSessions(userId);
-            await endGrants(ctx.context, userId);
+            await endGrants(ctx.context, userId, undefined, false);
           }),
         },
       ],
     },
   } satisfies BetterAuthPlugin;
+}
+
+/** The user an ending action names before it runs, or none (an update that does not ban). */
+async function endingUser(ctx: EndingContext): Promise<unknown> {
+  const path = ctx.path ?? "";
+  const body = ctx.body as
+    | {
+        userId?: unknown;
+        data?: { banned?: unknown };
+        email?: unknown;
+        phoneNumber?: unknown;
+        token?: unknown;
+      }
+    | undefined;
+  if (path === "/reset-password") {
+    // Better Auth reads the token from the body or the query, in that order.
+    const token = body?.token || (ctx.query as { token?: unknown } | undefined)?.token;
+    return typeof token === "string" && token
+      ? (await ctx.context.internalAdapter.findVerificationValue(`reset-password:${token}`))?.value
+      : undefined;
+  }
+  if (path === "/email-otp/reset-password")
+    return typeof body?.email === "string"
+      ? (await ctx.context.internalAdapter.findUserByEmail(body.email.toLowerCase()))?.user.id
+      : undefined;
+  if (path === "/phone-number/reset-password")
+    return typeof body?.phoneNumber === "string"
+      ? // Inside the endpoint's transaction: its connection, never a second one (a one-connection pool would wait forever).
+        (
+          await (
+            await getCurrentAdapter(ctx.context.adapter)
+          ).findOne<{ id: string }>({
+            model: "user",
+            where: [pair("phoneNumber", body.phoneNumber)],
+          })
+        )?.id
+      : undefined;
+  // Better Auth coerces an admin body's userId to a string.
+  const userId = typeof body?.userId === "number" ? String(body.userId) : body?.userId;
+  if (path === "/admin/update-user") return body?.data?.banned === true ? userId : undefined;
+  return userId;
 }
 
 /** The email a magic-link token names, read without consuming it; the token is stored as the magic-link plugin's `storeToken` says. */
@@ -419,7 +500,8 @@ const MANAGED_SCHEMA = {
 } satisfies BetterAuthPlugin["schema"];
 
 /** Ends a user's grants (for one client, or all): consents, managed grants, tokens and unredeemed authorization codes. */
-async function endGrants(context: AuthContext, userId: string, clientId?: string) {
+async function endGrants(context: AuthContext, userId: string, clientId?: string, tell = true) {
+  if (tell) await grantEnded(context, userId, clientId);
   const db = context.adapter;
   const where = [pair("userId", userId), ...(clientId ? [pair("clientId", clientId)] : [])];
   // Delete first: even if cleanup fails, every issued JWT fails the live-grant check immediately.

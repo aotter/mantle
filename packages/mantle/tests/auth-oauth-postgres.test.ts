@@ -1,7 +1,8 @@
 import { test, expect } from "bun:test";
 import { SQL } from "bun";
 import { betterAuth } from "better-auth/minimal";
-import { jwt } from "better-auth/plugins";
+import { jwt, phoneNumber } from "better-auth/plugins";
+import { getCurrentAdapter } from "@better-auth/core/context";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { postgresAdapter } from "../src/auth/adapter.js";
 import { authSchemaSql } from "../src/infrastructure/authSchema.js";
@@ -223,6 +224,8 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
     const sql = new SQL(url!, { max: 1 });
     await sql.unsafe(`SET search_path TO "${schema}"`);
     let handle: (request: Request) => Promise<Response> = async () => new Response(null, { status: 503 });
+    let down = false;
+    const told: [string, string | undefined][] = [];
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: request => handle(request) });
     try {
       const origin = `http://127.0.0.1:${server.port}`,
@@ -234,7 +237,13 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
         database: postgresAdapter(sql),
         plugins: [
           jwt({ disableSettingJwtHeader: true }),
-          oauthGrantRevocation({ managedGrants: true }),
+          oauthGrantRevocation({
+            managedGrants: true,
+            onGrantEnded: (userId, clientId) => {
+              if (down) throw new Error("host down");
+              told.push([userId, clientId]);
+            },
+          }),
           oauthProvider({
             loginPage: "/login",
             consentPage: "/oauth/consent",
@@ -314,12 +323,114 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
       const consents = oauthConsents(auth as never);
       const [listed] = await consents.listOAuthConsents(user.id);
       expect(listed).toMatchObject({ clientId, clientName: "PG assistant", scopes: ["mcp"] });
+      // onGrantEnded: a throw ends nothing; otherwise it hears of the disconnect first.
+      down = true;
+      await expect(consents.revokeOAuthConsent(user.id, listed!.id)).rejects.toThrow("host down");
+      expect(await use()).toMatchObject({ subject: user.id });
+      down = false;
       expect(await consents.revokeOAuthConsent(user.id, listed!.id)).toBe(true);
+      expect(told).toEqual([[user.id, clientId]]);
       await expect(use()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
       await expect(use(second.access_token, other)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
       expect(await consents.listOAuthConsents(user.id)).toEqual([]);
     } finally {
       server.stop(true);
+      await sql.close();
+      await admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`);
+      await admin.close();
+    }
+  },
+  30_000,
+);
+
+(url ? test : test.skip)(
+  "native PostgreSQL on one connection: a phone reset and a password change tell onGrantEnded, which reads through the endpoint connection",
+  async () => {
+    const schema = `oauth_${crypto.randomUUID().replaceAll("-", "")}`;
+    const admin = new SQL(url!);
+    await admin.unsafe(`CREATE SCHEMA "${schema}"`);
+    const sql = new SQL(url!, { max: 1 });
+    await sql.unsafe(`SET search_path TO "${schema}"`);
+    try {
+      const codes: string[] = [],
+        told: [string, number][] = [];
+      let auth: ReturnType<typeof betterAuth>;
+      const options: import("@better-auth/core").BetterAuthOptions = {
+        baseURL: "https://oauth.test",
+        secret: "oauth-postgres-secret-oauth-postgres-secret",
+        database: postgresAdapter(sql),
+        emailAndPassword: { enabled: true },
+        plugins: [
+          jwt({ disableSettingJwtHeader: true }),
+          oauthProvider({ loginPage: "/login", consentPage: "/oauth/consent", extensions: [oauthGrantExtension] }),
+          phoneNumber({ sendOTP: () => {}, sendPasswordResetOTP: ({ code }) => void codes.push(code) }),
+          oauthGrantRevocation({
+            // A host reading the database here goes through the endpoint's own connection.
+            onGrantEnded: async userId => {
+              const adapter = await getCurrentAdapter((await auth.$context).adapter);
+              told.push([
+                userId,
+                (await adapter.findMany({ model: "session", where: [{ field: "userId", value: userId }] })).length,
+              ]);
+            },
+          }),
+        ],
+      };
+      for (const ddl of authSchemaSql(options, "postgres")) await sql.unsafe(ddl);
+      auth = betterAuth(options);
+      const context = await auth.$context;
+      const user = await context.internalAdapter.createUser(
+        {
+          email: "phone@example.test",
+          name: "Phone",
+          emailVerified: true,
+          phoneNumber: "+886900000001",
+          phoneNumberVerified: true,
+        },
+        { method: "admin" } as never,
+      );
+      await context.internalAdapter.linkAccount({
+        userId: user.id,
+        providerId: "credential",
+        accountId: user.id,
+        password: await context.password.hash("first-password-123"),
+      });
+      const post = (path: string, body: unknown) =>
+        auth.handler(
+          new Request(`https://oauth.test/api/auth${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: "https://oauth.test" },
+            body: JSON.stringify(body),
+          }),
+        );
+      expect((await post("/phone-number/request-password-reset", { phoneNumber: "+886900000001" })).status).toBe(200);
+      const reset = await post("/phone-number/reset-password", {
+        phoneNumber: "+886900000001",
+        otp: codes.at(-1),
+        newPassword: "second-password-456",
+      });
+      expect(reset.status).toBe(200);
+      expect(told[0]?.[0]).toBe(user.id);
+      // A password change that signs out other devices tells from inside its transaction.
+      const signedIn = await post("/sign-in/email", { email: "phone@example.test", password: "second-password-456" });
+      const cookie = signedIn.headers
+        .getSetCookie()
+        .map(line => line.split(";")[0])
+        .join("; ");
+      const changed = await auth.handler(
+        new Request("https://oauth.test/api/auth/change-password", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://oauth.test", cookie },
+          body: JSON.stringify({
+            currentPassword: "second-password-456",
+            newPassword: "third-password-789",
+            revokeOtherSessions: true,
+          }),
+        }),
+      );
+      expect(changed.status).toBe(200);
+      expect(told.at(-1)).toEqual([user.id, 1]);
+    } finally {
       await sql.close();
       await admin.unsafe(`DROP SCHEMA "${schema}" CASCADE`);
       await admin.close();
