@@ -145,7 +145,6 @@ function typesCompatible(a: ExprTypeInfo, b: ExprTypeInfo, allowOrdering: boolea
     if (other.isZeroLiteral) return undefined;
     return `cannot compare or combine ${aNum ? a.type : b.type} with ${other.type} literal/column (SQLite scales numeric(p,s) as integers)`;
   }
-  if ((a.type === "integer" && b.type === "real") || (a.type === "real" && b.type === "integer")) return undefined;
   return `incompatible types '${a.type}' and '${b.type}'`;
 }
 
@@ -189,6 +188,10 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
             return fail(`integer literal '${raw}' exceeds signed 64-bit integer range`);
           }
           return { ok: true, info: { type: "integer", nullable: false, isZeroLiteral: big === 0n } };
+        }
+        // Only plain decimal floats are portable across PostgreSQL and SQLite (refuse 0b/0o/0x/underscore literals).
+        if (!/^-?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
+          return fail(`unsupported numeric literal '${raw}' (use plain decimal digits)`);
         }
         const num = Number(raw);
         if (!Number.isFinite(num)) return fail(`numeric literal '${raw}' is not finite`);

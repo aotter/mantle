@@ -166,6 +166,36 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
     ]);
     expect(colonSchema.ok).toBe(false);
     if (!colonSchema.ok) expect(colonSchema.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+
+    // Newline in Schema name refused when transitionChecks is declared
+    const newlineSchema = await compile([
+      doc("Schema", "order\nevents", {
+        title: "Order events",
+        lifecycle: "operational",
+        schema: { type: "object", required: ["n"], properties: { n: { type: "integer" } } },
+        transitionChecks: [{ name: "monotonic", when: "NEW.n >= OLD.n", message: "m" }],
+      }),
+    ]);
+    expect(newlineSchema.ok).toBe(false);
+    if (!newlineSchema.ok) expect(newlineSchema.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+
+    // Mixed integer vs real comparisons refused (avoids 2^53 float8 rounding divergence)
+    const mixedNum = await compile([
+      ordersSchema({
+        transitionChecks: [{ name: "mixed", when: "NEW.amount IS NOT DISTINCT FROM 9007199254740992.0", message: "m" }],
+      }),
+    ]);
+    expect(mixedNum.ok).toBe(false);
+    if (!mixedNum.ok) expect(mixedNum.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+
+    // Non-decimal PG literals (0b/0o/0x) refused so SQLite DDL never rejects them
+    const binLit = await compile([
+      ordersSchema({
+        transitionChecks: [{ name: "bin", when: "NEW.amount >= 0b10000000000000000000000000000000", message: "m" }],
+      }),
+    ]);
+    expect(binLit.ok).toBe(false);
+    if (!binLit.ok) expect(binLit.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
   });
 
   it("produces collision-free <= 63-byte physical names for tricky (schema, name) pairs", () => {
@@ -747,7 +777,7 @@ describe("ADR-0048: describe, writer-scoped targetHash, and Developer Console", 
       "enqueue-order-approved": {
         on: { schema: "orders", events: ["update"], of: ["orderstate"] },
         hasWhen: true,
-        insert: { schema: "outbox_events", columns: ["topic", "entityid", "entityversion"] },
+        insert: { schema: "outbox_events", columns: ["entityid", "entityversion", "topic"] },
       },
     });
     const rawJson = JSON.stringify(nextDesc);
@@ -795,6 +825,59 @@ describe("ADR-0048: describe, writer-scoped targetHash, and Developer Console", 
     if (targetUpdated.ok) {
       const targetDesc = await describeApp(targetUpdated.plan);
       expect(hashOf(targetDesc, "procedure:approve-order")).toBe(hashOf(nextDesc, "procedure:approve-order"));
+    }
+
+    // Reordering insert.values keys and changing transitionCheck message/whitespace keep DDL and generic write pins identical
+    const reorderedDocs = [
+      ordersSchema({
+        transitionChecks: [
+          {
+            name: "closed-is-terminal",
+            when: "  OLD.orderState  IS DISTINCT FROM 'closed'  OR  NEW.orderState = 'closed' ",
+            message: "Updated wording only.",
+          },
+        ],
+      }),
+      ...baseDocs.slice(1),
+      doc("Trigger", "enqueue-order-approved", {
+        on: { schema: "orders", events: ["update"], of: ["orderState"] },
+        when: "OLD.orderState IS DISTINCT FROM 'approved' AND NEW.orderState = 'approved'",
+        insert: {
+          schema: "outbox_events",
+          values: { entityVersion: "NEW.version", topic: "'order.approved'", entityId: "NEW.id" },
+        },
+      }),
+    ];
+    const reordered = await compile(reorderedDocs);
+    expect(reordered.ok).toBe(true);
+    if (reordered.ok) {
+      const reorderedDesc = await describeApp(reordered.plan);
+      expect(hashOf(reorderedDesc, "procedure:approve-order")).toBe(hashOf(nextDesc, "procedure:approve-order"));
+      expect(hashOf(reorderedDesc, "admin:PATCH /entries/:id")).toBe(hashOf(nextDesc, "admin:PATCH /entries/:id"));
+      expect(sqliteSchema(reordered.plan.schemas, reordered.plan.dbTriggers)).toEqual(
+        sqliteSchema(nextCompiled.plan.schemas, nextCompiled.plan.dbTriggers),
+      );
+      expect(postgresSchema(reordered.plan.schemas, reordered.plan.dbTriggers)).toEqual(
+        postgresSchema(nextCompiled.plan.schemas, nextCompiled.plan.dbTriggers),
+      );
+    }
+
+    // Case-colliding DB triggers with multiple events report a single DDL_NAME_COLLISION diagnostic
+    const colliding = await compile([
+      ordersSchema(),
+      outboxSchema(),
+      doc("Trigger", "AuditEvents", {
+        on: { schema: "orders", events: ["insert", "update", "delete"] },
+        insert: { schema: "outbox_events", values: { topic: "'a'", entityId: "'1'", entityVersion: "1" } },
+      }),
+      doc("Trigger", "auditevents", {
+        on: { schema: "orders", events: ["insert", "update", "delete"] },
+        insert: { schema: "outbox_events", values: { topic: "'b'", entityId: "'2'", entityVersion: "1" } },
+      }),
+    ]);
+    expect(colliding.ok).toBe(false);
+    if (!colliding.ok) {
+      expect(colliding.diagnostics.filter(d => d.code === "DDL_NAME_COLLISION")).toHaveLength(1);
     }
 
     expect(hashOf(nextDesc, "procedure:approve-order")).not.toBe(hashOf(baseDesc, "procedure:approve-order"));

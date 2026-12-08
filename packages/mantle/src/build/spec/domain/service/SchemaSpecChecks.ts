@@ -89,9 +89,9 @@ export function validateSchemaSpec(
   }
   if (s["lock"] !== undefined) validateLocks(s["lock"], idx);
   if (s["transitionChecks"] !== undefined) {
-    if (m.metadata.name.includes(":")) {
+    if (/[:\r\n]/.test(m.metadata.name)) {
       throw new ManifestParseError(
-        `Schema '${m.metadata.name}' cannot declare transitionChecks because its name contains ':' (reserved as the SQLite check-diagnostic delimiter)`,
+        `Schema '${m.metadata.name}' cannot declare transitionChecks because its name contains ':' or a line break (reserved by the SQLite check-diagnostic format)`,
         idx,
         "/spec/transitionChecks",
         "SCHEMA_TRANSITION_CHECK_INVALID",

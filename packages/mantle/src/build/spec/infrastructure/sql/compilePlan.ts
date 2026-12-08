@@ -1272,6 +1272,7 @@ export async function compileLinkedPlan(
             ),
           ]
         : undefined;
+      compiledValues.sort((a, b) => (a.column < b.column ? -1 : a.column > b.column ? 1 : 0));
       Object.defineProperty(dbTriggers, t.metadata.name, {
         value: {
           on: {
@@ -1295,14 +1296,7 @@ export async function compileLinkedPlan(
   // Physical DDL name collision detection across all transitionChecks and dbTriggers (PG 63-byte ident limit)
   const seenFunctions = new Map<string, string>();
   const seenTableTriggers = new Map<string, string>();
-  const claimIdent = (
-    table: string,
-    trigName: string,
-    fnName: string,
-    label: string,
-    source: SourceLocation,
-    pointer: string,
-  ) => {
+  const claimFn = (fnName: string, label: string, source: SourceLocation, pointer: string): boolean => {
     const prevFn = seenFunctions.get(fnName);
     if (prevFn && prevFn !== label) {
       diagnostics.push(
@@ -1313,9 +1307,18 @@ export async function compileLinkedPlan(
           message: `${label} physical DDL function name '${fnName}' collides with ${prevFn}. Rename one.`,
         }),
       );
-      return;
+      return false;
     }
     seenFunctions.set(fnName, label);
+    return true;
+  };
+  const claimTrg = (
+    table: string,
+    trigName: string,
+    label: string,
+    source: SourceLocation,
+    pointer: string,
+  ): boolean => {
     const tableKey = `${table}\0${trigName}`;
     const prevTrg = seenTableTriggers.get(tableKey);
     if (prevTrg && prevTrg !== label) {
@@ -1327,33 +1330,31 @@ export async function compileLinkedPlan(
           message: `${label} physical DDL trigger name '${trigName}' on '${table}' collides with ${prevTrg}. Rename one.`,
         }),
       );
-      return;
+      return false;
     }
     seenTableTriggers.set(tableKey, label);
+    return true;
   };
   for (const { manifest: m, source } of linked.schemas) {
     const sKey = m.metadata.name.toLowerCase();
     for (const [i, tc] of (schemas[sKey]?.transitionChecks ?? []).entries()) {
       const id = transitionCheckIdent(sKey, tc.name);
-      claimIdent(
-        sKey,
-        id.trigger,
-        id.fn,
-        `Schema '${m.metadata.name}' transitionCheck '${tc.name}'`,
-        source,
-        `/spec/transitionChecks/${i}/name`,
-      );
+      const label = `Schema '${m.metadata.name}' transitionCheck '${tc.name}'`;
+      const ptr = `/spec/transitionChecks/${i}/name`;
+      if (claimFn(id.fn, label, source, ptr)) claimTrg(sKey, id.trigger, label, source, ptr);
     }
   }
   for (const { manifest: t, source } of linked.triggers) {
     if (!isDbTriggerSpec(t.spec) || !Object.hasOwn(dbTriggers, t.metadata.name)) continue;
     const dbt = dbTriggers[t.metadata.name]!;
     const sKey = dbt.on.schema.toLowerCase();
+    const label = `Trigger '${t.metadata.name}'`;
     const pgId = dbTriggerIdent(t.metadata.name, sKey);
-    claimIdent(sKey, pgId.trigger, pgId.fn, `Trigger '${t.metadata.name}'`, source, "/metadata/name");
+    if (!claimFn(pgId.fn, label, source, "/metadata/name")) continue;
+    if (!claimTrg(sKey, pgId.trigger, label, source, "/metadata/name")) continue;
     for (const ev of dbt.on.events) {
       const evId = dbTriggerIdent(t.metadata.name, sKey, ev);
-      claimIdent(sKey, evId.trigger, pgId.fn, `Trigger '${t.metadata.name}'`, source, "/metadata/name");
+      if (!claimTrg(sKey, evId.trigger, label, source, "/metadata/name")) break;
     }
   }
   // Declarations merge last, so each is checked against every use (ADR-0046, 2026-12-01 amendment).

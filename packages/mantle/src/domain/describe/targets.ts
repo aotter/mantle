@@ -321,6 +321,13 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
       s.transitionChecks ? (({ transitionChecks: _tc, ...rest }) => rest)(s) : s,
     ]),
   );
+  // Writer behavior projection keeps transitionCheck IR (`name`, `when`) without raw source/message churn.
+  const writeSchemasMap = Object.fromEntries(
+    Object.entries(plan.schemas).map(([k, s]) => [
+      k,
+      s.transitionChecks ? { ...s, transitionChecks: s.transitionChecks.map(({ name, when }) => ({ name, when })) } : s,
+    ]),
+  );
   // Optional mounted media tools are included conservatively: the plan does not record router composition.
   for (const tool of mediaDefinitions()) {
     addRoute(`admin:tool:${tool.name}`, [], tool.inputSchema as JsonSchema);
@@ -334,7 +341,7 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
       readOnly,
       opaque: !readOnly,
       annotations: tool.annotations,
-      behavior: { tool, schemas: readOnly ? readSchemasMap : plan.schemas },
+      behavior: { tool, schemas: readOnly ? readSchemasMap : writeSchemasMap },
     });
     generated.push(d);
   }
@@ -385,8 +392,10 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
       const behaviorSchemas = genericReadOnly
         ? readSchemasMap
         : genericPublishingOnly
-          ? Object.fromEntries(Object.entries(plan.schemas).map(([k, s]) => [k, s.publishing ? s : readSchemasMap[k]]))
-          : plan.schemas;
+          ? Object.fromEntries(
+              Object.entries(plan.schemas).map(([k, s]) => [k, s.publishing ? writeSchemasMap[k] : readSchemasMap[k]]),
+            )
+          : writeSchemasMap;
       d.behavior = { schemas: behaviorSchemas, dependencies: [] };
     }
   }
