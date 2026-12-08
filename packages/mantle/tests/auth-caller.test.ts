@@ -1066,7 +1066,7 @@ describe("OAuth grant revocation and consent routes", () => {
           app.post("/email-otp/reset-password", { email, otp: await resetOtp(email), password: "short" }),
       ],
       [
-        // Past the allowed attempts Better Auth deletes the OTP row before refusing.
+        // Better Auth consumes the OTP row on every guess, before it checks the code.
         "wrong-otp",
         async ({ email }) => {
           const otp = (await resetOtp(email)) === "000000" ? "111111" : "000000";
@@ -1153,6 +1153,41 @@ describe("OAuth grant revocation and consent routes", () => {
     ]);
     const reset = await app.post("/reset-password", { newPassword: "second-password-456", token: app.resets.at(-1)! });
     expect(reset.status).toBe(400);
+  });
+
+  test("an email OTP reset tells the host once the code is checked: when it throws, the password and the grant stay", async () => {
+    let down = false;
+    const told: string[] = [];
+    const app = await makeApp({
+      onGrantEnded: userId => {
+        if (down) throw new Error("host down");
+        told.push(userId);
+      },
+    });
+    const email = "otp-reset@example.test";
+    const signedUp = await app.post("/sign-up/email", { email, password: "first-password-123", name: "o" });
+    const userId = ((await signedUp.json()) as { user: { id: string } }).user.id;
+    const cookie = signedUp.headers
+      .getSetCookie()
+      .map(line => line.split(";")[0])
+      .join("; ");
+    await oauthAccessToken(app, cookie, "mcp offline_access");
+    const otp = async () => {
+      await app.post("/email-otp/request-password-reset", { email });
+      return app.otps.findLast(x => x.email === email)!.otp;
+    };
+    down = true;
+    expect(
+      (await app.post("/email-otp/reset-password", { email, otp: await otp(), password: "second-password-456" })).ok,
+    ).toBe(false);
+    expect((await app.post("/sign-in/email", { email, password: "first-password-123" })).status).toBe(200);
+    expect(app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId)).toEqual({ n: 1 });
+    down = false;
+    expect(
+      (await app.post("/email-otp/reset-password", { email, otp: await otp(), password: "second-password-456" })).ok,
+    ).toBe(true);
+    expect(told).toContain(userId);
+    expect(app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId)).toEqual({ n: 0 });
   });
 
   test("a bearer-only password change that signs out other devices tells the host before it writes anything", async () => {
