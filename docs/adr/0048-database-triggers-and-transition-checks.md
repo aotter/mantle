@@ -64,13 +64,13 @@ spec:
   - `when`: SQL boolean expression parsed as a full expression (rejecting trailing clauses, matching `spec.lock`), validated under the check SQL allowlist extended to allow `OLD.<col>` and `NEW.<col>` references to columns of **this Schema only** (native columns plus declared properties; no subqueries, no joins, no `auth.*`, no `input.*`).
   - `message`: non-empty string surfaced in diagnostics and error detail.
 - **Semantics:**
-  - Enforced as a **`BEFORE UPDATE FOR EACH ROW`** DB trigger on both engines. `when` is the invariant that must hold (truthy or `NULL`, matching SQL `CHECK` semantics — authors should use `IS DISTINCT FROM` / `IS NOT DISTINCT FROM` when `NULL` matters).
+  - Enforced as a **`BEFORE UPDATE FOR EACH ROW`** DB trigger on both engines. `when` is evaluated **fail-closed on `NULL`** (`(<expr>) IS NOT TRUE` on PostgreSQL; `(<expr>) IS NOT 1` on SQLite/D1). This prevents `NEW.<col> = NULL` from silently bypassing a transition guard even when the author writes `OLD.orderState IS DISTINCT FROM 'closed' OR NEW.orderState = 'closed'` (which would evaluate to `FALSE OR NULL = NULL` and pass under standard SQL `CHECK` `NOT (<expr>)`).
   - Applies to every SQL `UPDATE` regardless of caller mode (`caller`, `trusted`, `system`, Admin generic edit, `publishing` transition, or raw SQL). Note: SQLite `INSERT OR REPLACE` deletes and re-inserts rather than executing `BEFORE UPDATE`, so the contract is explicitly an **UPDATE transition check**.
   - Authors should not guard `status` in a way that blocks `unpublish` or `archive` unless intended.
 - **DDL lowering:**
-  - **SQLite / D1:** `CREATE TRIGGER "_mantle_tchk_<schema>_<name>" BEFORE UPDATE ON "<table>" WHEN NOT (<expr>) BEGIN SELECT RAISE(ABORT, 'MANTLE_CHECK <schema>: <name>'); END;` — uses a stable named token (`<name>`) rather than regex-rewriting SQL text, and never starts with `CONFLICT op=`.
-  - **PostgreSQL:** `CREATE OR REPLACE FUNCTION "_mantle_tchk_<schema>_<name>"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NOT (<expr>) THEN RAISE EXCEPTION '<message>' USING ERRCODE = 'check_violation', CONSTRAINT = '_mantle_tchk_<schema>_<name>', TABLE = TG_TABLE_NAME; END IF; RETURN NEW; END; $$;` plus `CREATE TRIGGER "_mantle_tchk_<schema>_<name>" BEFORE UPDATE ON "<table>" FOR EACH ROW EXECUTE FUNCTION "_mantle_tchk_<schema>_<name>"();`.
-  - **Error mapping:** Both dialects map violation to `ContractError("CONFLICT", ..., { fields: { kind: "check", check: "<name>", table: "<schema>" } })` (pending spike confirmation of `CONSTRAINT` and `TABLE` fields across `Bun.SQL`, `postgres.js`, and D1).
+  - **SQLite / D1:** `CREATE TRIGGER "_mantle_tchk_<schema>_<name>" BEFORE UPDATE ON "<table>" WHEN (<expr>) IS NOT 1 BEGIN SELECT RAISE(ABORT, 'MANTLE_CHECK <schema>: <name>'); END;` — uses a stable named token (`<name>`) rather than regex-rewriting SQL text, and never starts with `CONFLICT op=`.
+  - **PostgreSQL:** `CREATE OR REPLACE FUNCTION "_mantle_tchk_<schema>_<name>"() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$ BEGIN IF (<expr>) IS NOT TRUE THEN RAISE EXCEPTION '<message>' USING ERRCODE = 'check_violation', CONSTRAINT = '<name>', TABLE = TG_TABLE_NAME; END IF; RETURN NEW; END; $$;` plus `CREATE TRIGGER "_mantle_tchk_<schema>_<name>" BEFORE UPDATE ON "<table>" FOR EACH ROW EXECUTE FUNCTION "_mantle_tchk_<schema>_<name>"();`.
+  - **Error mapping:** Because PostgreSQL passes the logical `<name>` in `USING CONSTRAINT = '<name>', TABLE = TG_TABLE_NAME`, existing `kernel/driver/postgres.ts` (both `Bun.SQL` and `postgres.js`) and `kernel/driver/d1.ts` map violations to the exact same `ContractError("CONFLICT", ..., { fields: { kind: "check", schema: "<schema>", check: "<name>" } })` with **zero kernel changes** (empirically verified in #2259 spike).
 
 ---
 
@@ -137,14 +137,13 @@ spec:
 3. **Compiler-filled native columns:**
    - Authors do not supply `id`, `created_at`, `updated_at`, `version`, or `author_id` in `insert.values` (reserved native columns are refused in `insert.values`).
    - Compiler supplies:
-     - `id`: `lower(hex(randomblob(16)))` (SQLite/D1) / `gen_random_uuid()::text` (PostgreSQL).
-     - `created_at` and `updated_at`: DB clock aligned with each dialect's storage type — **epoch microseconds** on SQLite/D1 (exact SQL function confirmed by spike on both `bun:sqlite` and Cloudflare D1) and `statement_timestamp()` on PostgreSQL. Because the outer write uses the Worker/Bun clock (`Date.now() * 1000`) while the trigger uses the DB clock, ledger/outbox timestamps may differ slightly from the source row's `updated_at`.
+     - `id`: `lower(hex(randomblob(16)))` (SQLite/D1) / `pg_catalog.gen_random_uuid()::text` (PostgreSQL).
+     - `created_at` and `updated_at`: DB clock aligned with each dialect's storage type — `CAST(unixepoch('subsec') * 1000 AS INTEGER) * 1000` (epoch microseconds; verified on both `bun:sqlite 3.54.0` and local Cloudflare D1 via `wrangler 4.158.0` with 0 ms drift against `Date.now() * 1000`) on SQLite/D1, and `pg_catalog.statement_timestamp()` on PostgreSQL. Because the outer write uses the Worker/Bun clock (`Date.now() * 1000`) while the trigger uses the DB clock, ledger/outbox timestamps may differ slightly from the source row's `updated_at`.
      - `version`: `1`.
      - `author_id`: `NULL` (DB triggers have no `Caller` and ADR-0035 prohibits `current_setting('mantle.*')`).
 4. **PostgreSQL security & multi-tenant qualification (ADR-0037):**
-   - Trigger functions are **`SECURITY INVOKER`** (never `SECURITY DEFINER`, which would bypass tenant role isolation).
-   - Trigger functions set an explicit safe `search_path` (or qualify target table via `TG_TABLE_SCHEMA` with `format('%I.%I', TG_TABLE_SCHEMA, ...)` — exact mechanism verified by spike under `SET LOCAL ROLE <tenant>`).
-   - Under `SECURITY INVOKER`, the tenant write role needs `INSERT` privilege on `insert.schema` and remains subject to any RLS policies on it.
+   - Trigger functions are **`SECURITY INVOKER`** with **`SET search_path = ''`** (never `SECURITY DEFINER`, which would bypass tenant role isolation), qualifying built-ins with `pg_catalog.` and resolving the target table inside the source row's schema via `EXECUTE format('INSERT INTO %I.%I (...) VALUES (...)', TG_TABLE_SCHEMA, '<target>') USING ...` (verified in #2259 spike under `SET LOCAL ROLE <tenant>` and `SET LOCAL search_path = <tenant_schema>`).
+   - Under `SECURITY INVOKER`, the tenant write role needs `INSERT` privilege on `insert.schema` and remains subject to any RLS policies on it; a role lacking `INSERT` fails with `42501` (`insufficient_privilege`).
 5. **SQLite / D1 ordering & conflict-clause boundary:**
    - Database-event triggers are emitted in `generated/schema.sql` **after** all tables, indexes, and FTS/check triggers so every target table already exists.
    - Multiple events in `on.events` expand into one SQLite `CREATE TRIGGER` per event (`_mantle_trg_<name>_i` / `_u` / `_d`).
@@ -205,6 +204,11 @@ spec:
 
 ## Implementation Status
 
-- **Draft / Proposed** — tracked in issue #2259.
-- Spike verification: **in progress** (results will be recorded on #2259 and folded into this ADR before acceptance).
-- Implementation: **not started** (gated on spike evidence and review).
+- **Draft / Proposed** — tracked in issue #2259 (Draft PR #2260).
+- **Spike verification (2026-12-08, recorded on #2259): PASSED** across `bun:sqlite 3.54.0`, local Cloudflare D1 (`wrangler 4.158.0`), and `PostgreSQL 17.9` (`Bun.SQL` + `postgres.js`):
+  - Confirmed byte-identical `ContractError` (`CONFLICT`, `fields: { kind: "check", schema: "orders", check: "closed-is-terminal" }`) across `d1.procedure()` and `postgres.procedure()` (`Bun.SQL` and `postgres.js`) with zero kernel changes when PG passes the logical name in `USING CONSTRAINT = '<name>', TABLE = TG_TABLE_NAME`.
+  - Caught and fixed `NULL` transition guard bypass by switching from `NOT (<expr>)` to fail-closed `(<expr>) IS NOT TRUE` (PG) / `(<expr>) IS NOT 1` (SQLite/D1).
+  - Confirmed `unixepoch('subsec')` works on both `bun:sqlite` and local Cloudflare D1 (0 ms drift vs `Date.now() * 1000`).
+  - Confirmed `changes()` (`_mantle_assert`) on SQLite/D1 and command row `count` on PG (`Bun.SQL` + `postgres.js`) stay `1` when `AFTER -> INSERT` triggers write rows.
+  - Confirmed `ON CONFLICT DO UPDATE` (insert / changed / no-op), atomic rollback on ledger unique collision (and documented SQLite `UPDATE OR IGNORE` / `INSERT OR REPLACE` caveats), and PG multi-tenant `SET LOCAL ROLE` + `SET search_path = ''` + `TG_TABLE_SCHEMA` + `SECURITY INVOKER` (`42501` refusal when target `INSERT` is not granted).
+- Implementation: **not started** (awaiting review of Draft PR #2260).
