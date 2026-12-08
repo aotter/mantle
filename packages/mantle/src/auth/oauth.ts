@@ -1,6 +1,7 @@
 /** Optional provider integration. Better Auth owns signatures, PKCE, redirects and token rotation. */
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "@better-auth/core";
 import { createAuthMiddleware } from "@better-auth/core/api";
+import { getCurrentAdapter } from "@better-auth/core/context";
 import type { oauthProvider } from "@better-auth/oauth-provider";
 import { isBanned, type AuthInstance } from "./caller.js";
 import { nativeAuthRead } from "./adapter.js";
@@ -268,22 +269,30 @@ const RESETS = [
 ];
 const ENDING = [...RESETS, "/change-password", "/admin/ban-user", "/admin/update-user", "/admin/revoke-user-sessions"];
 type EndingContext = { path?: string; body?: unknown; query?: unknown; context: AuthContext };
-/** Per request (Better Auth shares `ctx.context` between its database and after hooks): the user told, or null for none. */
-const told = new WeakMap<object, string | null>();
-/** Tells the host once per request of the user an ending action ends the grants of; that user, or none. */
-async function tellOnce(ctx: EndingContext) {
-  if (told.has(ctx.context)) return told.get(ctx.context) ?? undefined;
-  told.set(ctx.context, null);
-  const userId =
-    ctx.path === "/change-password"
-      ? (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
-        ? ctx.context.session?.user.id
-        : undefined
-      : await endingUser(ctx);
-  if (typeof userId !== "string" || !userId) return undefined;
-  told.set(ctx.context, userId);
+// Per request: Better Auth shares `ctx.context` between an endpoint's database hooks and its after hooks.
+/** The user an ending action acts on, resolved at its first write (Better Auth consumes a reset token); null for none. */
+const acting = new WeakMap<object, string | null>();
+const toldOf = new WeakMap<object, Set<string>>();
+async function actingUser(ctx: EndingContext) {
+  if (!acting.has(ctx.context)) {
+    acting.set(ctx.context, null);
+    const userId =
+      ctx.path === "/change-password"
+        ? (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
+          ? ctx.context.session?.user.id
+          : undefined
+        : await endingUser(ctx);
+    if (typeof userId === "string" && userId) acting.set(ctx.context, userId);
+  }
+  return acting.get(ctx.context) ?? undefined;
+}
+/** Tells the host of each user once per request. */
+async function tell(ctx: EndingContext, userId: string) {
+  const told = toldOf.get(ctx.context) ?? new Set<string>();
+  toldOf.set(ctx.context, told);
+  if (told.has(userId)) return;
+  told.add(userId);
   await grantEnded(ctx.context, userId);
-  return userId;
 }
 /** Better Auth's email-proof sign-ins: on an unverified user they delete its accounts and sessions (revokeUnprovenAccountAccess). */
 const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
@@ -304,7 +313,8 @@ const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
  * the user Better Auth acts on. If it throws, the request fails and nothing is ended. It can run for a request that then
  * fails or is refused: treat it
  * as "stop answering from your own record until you know the change is over", never as proof the grant is gone; a fresh
- * read during the request can still see the grant.
+ * read during the request can still see the grant. It can run inside Better Auth's transaction: read the database there
+ * through `getCurrentAdapter` (`@better-auth/core/context`), never a second connection.
  * Better Auth's own endpoints that change a grant
  * (`/oauth2/delete-consent`, `/oauth2/update-consent`, `/oauth2/revoke`, client updates and deletion, user deletion) and
  * session ends do not call it.
@@ -318,7 +328,8 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
     // one), with the user Better Auth acts on: after its own request rewrites (bearer(), other plugins' hooks).
     init: () => {
       const before = async (_data: unknown, ctx: EndingContext | null) => {
-        if (ctx && ENDING.includes(ctx.path ?? "")) await tellOnce(ctx);
+        const userId = ctx && ENDING.includes(ctx.path ?? "") ? await actingUser(ctx) : undefined;
+        if (userId) await tell(ctx!, userId);
       };
       return {
         options: {
@@ -334,6 +345,14 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
     ...(options.managedGrants ? { schema: MANAGED_SCHEMA } : {}),
     hooks: {
       before: [
+        {
+          // Better Auth's bulk session delete runs no database hook when its own lookup found no session: told first.
+          matcher: ctx => ctx.path === "/admin/revoke-user-sessions",
+          handler: createAuthMiddleware(async ctx => {
+            const userId = (ctx.body as { userId?: unknown } | undefined)?.userId;
+            if (typeof userId === "string" && userId) await tell(ctx, userId);
+          }),
+        },
         {
           matcher: ctx => PROVING.includes(ctx.path ?? ""),
           handler: createAuthMiddleware(async ctx => {
@@ -362,8 +381,9 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
               path = ctx.path ?? "";
             if (returned instanceof Error || (returned instanceof Response && !returned.ok)) return;
             // Told at the endpoint's first write; told now if it wrote nothing.
-            const userId = await tellOnce(ctx);
+            const userId = await actingUser(ctx);
             if (!userId) return;
+            await tell(ctx, userId);
             // Sessions first: a live session (perhaps the attacker's) could otherwise authorize a new grant after endGrants.
             if (RESETS.includes(path)) await ctx.context.internalAdapter.deleteUserSessions(userId);
             await endGrants(ctx.context, userId, undefined, false);
@@ -399,8 +419,11 @@ async function endingUser(ctx: EndingContext): Promise<unknown> {
       : undefined;
   if (path === "/phone-number/reset-password")
     return typeof body?.phoneNumber === "string"
-      ? (
-          await ctx.context.adapter.findOne<{ id: string }>({
+      ? // Inside the endpoint's transaction: its connection, never a second one (a one-connection pool would wait forever).
+        (
+          await (
+            await getCurrentAdapter(ctx.context.adapter)
+          ).findOne<{ id: string }>({
             model: "user",
             where: [pair("phoneNumber", body.phoneNumber)],
           })
