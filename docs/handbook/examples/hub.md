@@ -20,4 +20,4 @@ The full index, including which example to take for each need, is [Examples](../
 
 Use the [quickstart](../start/quickstart-worker.md) to scaffold an app and add a first manifest, [typed queries](../guides/typed-queries.md) to embed generated operations in an existing app, and [service composition](../cloudflare/service-entry.md) for optional surfaces.
 
-The [reference service](https://github.com/aotter/mantle/tree/v0.2.3-alpha.5/docs/examples/reference-service) is the release smoke test for packed packages, not a starting point. Its source lives in the tagged repository; it is not included in the npm docs.
+The [reference service](https://github.com/aotter/mantle/tree/v0.2.3-alpha.6/docs/examples/reference-service) is the release smoke test for packed packages, not a starting point. Its source lives in the tagged repository; it is not included in the npm docs.

@@ -34,6 +34,19 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.6
+
+Pin the three Mantle packages to `0.2.3-alpha.6` and regenerate. Nothing else changes for an existing application.
+
+- **New: `oauthGrantRevocation({ onGrantEnded })` (#2255).** Calls `onGrantEnded(userId, clientId?)` before a
+  password reset, admin action, disconnect or unverified-address proof ends a user's OAuth grants; a throw fails
+  the request and ends nothing. It is optional. A host that keeps its own record of live grants uses it as a reason
+  to stop answering from that record, never as proof that a grant ended
+  ([OAuth guide](../guides/oauth.md)).
+
+The release checks cover local PostgreSQL and D1, including packaged Worker consumers. Production upgrades,
+Hyperdrive pooling and a production soak remain unverified.
+
 ### Upgrading to 0.2.3-alpha.5
 
 Pin the three Mantle packages to `0.2.3-alpha.5`, upgrade Better Auth with them, and regenerate. Review the generated
