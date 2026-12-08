@@ -223,6 +223,8 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
     const sql = new SQL(url!, { max: 1 });
     await sql.unsafe(`SET search_path TO "${schema}"`);
     let handle: (request: Request) => Promise<Response> = async () => new Response(null, { status: 503 });
+    let down = false;
+    const told: [string, string | undefined][] = [];
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: request => handle(request) });
     try {
       const origin = `http://127.0.0.1:${server.port}`,
@@ -234,7 +236,13 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
         database: postgresAdapter(sql),
         plugins: [
           jwt({ disableSettingJwtHeader: true }),
-          oauthGrantRevocation({ managedGrants: true }),
+          oauthGrantRevocation({
+            managedGrants: true,
+            onGrantEnded: (userId, clientId) => {
+              if (down) throw new Error("host down");
+              told.push([userId, clientId]);
+            },
+          }),
           oauthProvider({
             loginPage: "/login",
             consentPage: "/oauth/consent",
@@ -314,7 +322,13 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
       const consents = oauthConsents(auth as never);
       const [listed] = await consents.listOAuthConsents(user.id);
       expect(listed).toMatchObject({ clientId, clientName: "PG assistant", scopes: ["mcp"] });
+      // onGrantEnded: a throw ends nothing; otherwise it hears of the disconnect first.
+      down = true;
+      await expect(consents.revokeOAuthConsent(user.id, listed!.id)).rejects.toThrow("host down");
+      expect(await use()).toMatchObject({ subject: user.id });
+      down = false;
       expect(await consents.revokeOAuthConsent(user.id, listed!.id)).toBe(true);
+      expect(told).toEqual([[user.id, clientId]]);
       await expect(use()).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
       await expect(use(second.access_token, other)).rejects.toMatchObject({ code: "UNAUTHENTICATED" });
       expect(await consents.listOAuthConsents(user.id)).toEqual([]);

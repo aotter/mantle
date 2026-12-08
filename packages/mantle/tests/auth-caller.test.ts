@@ -1131,11 +1131,13 @@ describe("OAuth grant revocation and consent routes", () => {
     expect(told.slice(before)).toEqual([[userId, again.clientId, 1]]);
   });
 
-  test("a bearer-only password change that signs out other devices tells the host after its grants end", async () => {
+  test("a bearer-only password change that signs out other devices tells the host before it writes anything", async () => {
     const told: [string, number][] = [];
+    let down = false;
     const app = await makeApp({
       bearer: true,
       onGrantEnded: userId => {
+        if (down) throw new Error("host down");
         const { n } = app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId) as {
           n: number;
         };
@@ -1154,13 +1156,28 @@ describe("OAuth grant revocation and consent routes", () => {
       .map(line => line.split(";")[0])
       .join("; ");
     await oauthAccessToken(app, cookie, "mcp offline_access");
+    down = true;
+    const refused = await app.post(
+      "/change-password",
+      { currentPassword: "first-password-123", newPassword: "second-password-456", revokeOtherSessions: true },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(refused.ok).toBe(false);
+    // Nothing changed: the password and the grant.
+    expect(
+      (await app.post("/sign-in/email", { email: "bearer@example.test", password: "first-password-123" })).status,
+    ).toBe(200);
+    expect(app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId)).toEqual({ n: 1 });
+    down = false;
+    told.length = 0;
     const changed = await app.post(
       "/change-password",
       { currentPassword: "first-password-123", newPassword: "second-password-456", revokeOtherSessions: true },
       { authorization: `Bearer ${token}` },
     );
     expect(changed.status).toBe(200);
-    expect(told).toEqual([[userId, 0]]);
+    // Told once, before anything ended: the consent was still there.
+    expect(told).toEqual([[userId, 1]]);
   });
 
   test("an email OTP or magic-link sign-in that proves an unverified address ends the grants of whoever signed it up first", async () => {

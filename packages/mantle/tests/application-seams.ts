@@ -171,7 +171,7 @@ export const SEAMS: readonly Seam[] = [
     stacks: [],
     decided: "#2254",
     check: "packages/mantle/tests/seams/grant-ended.ts",
-    run: false, // executed in tests/auth-caller.test.ts
+    run: false, // executed in tests/auth-caller.test.ts and tests/auth-oauth-postgres.test.ts
   },
   {
     id: "host-tools",
