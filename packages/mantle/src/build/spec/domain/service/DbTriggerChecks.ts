@@ -133,10 +133,7 @@ function typesCompatible(a: ExprTypeInfo, b: ExprTypeInfo, allowOrdering: boolea
       : "native temporal columns (created_at, updated_at) cannot be compared against literals or non-temporal columns";
   }
   if (a.type === "json" || b.type === "json") {
-    if (allowOrdering) return "json columns cannot be used in ordering comparisons";
-    return a.type === "json" && b.type === "json"
-      ? undefined
-      : `cannot mix json with ${a.type === "json" ? b.type : a.type}`;
+    return "json columns cannot be compared across engines (SQLite stores text while PostgreSQL normalizes jsonb); use IS [NOT] NULL only";
   }
   if (a.type === b.type) return undefined;
   const aNum = parseNumeric(a.type);
@@ -162,6 +159,9 @@ function commonType(a: ExprTypeInfo, b: ExprTypeInfo): string {
   return a.type;
 }
 
+const INT64_MIN = -(1n << 63n);
+const INT64_MAX = (1n << 63n) - 1n;
+
 /**
  * Check whether an expression is valid in a trigger `when` or `insert.values` context.
  * Mutates `ColumnRef.fields` in place to normalize `[old|new, physicalLowercaseColumn]`.
@@ -182,7 +182,16 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         return { ok: true, info: { type: "integer", nullable: false, isZeroLiteral: val === 0 } };
       }
       if (c.fval !== undefined) {
-        const num = Number(c.fval.fval);
+        const raw = String(c.fval.fval);
+        if (/^-?\d+$/.test(raw)) {
+          const big = BigInt(raw);
+          if (big < INT64_MIN || big > INT64_MAX) {
+            return fail(`integer literal '${raw}' exceeds signed 64-bit integer range`);
+          }
+          return { ok: true, info: { type: "integer", nullable: false, isZeroLiteral: big === 0n } };
+        }
+        const num = Number(raw);
+        if (!Number.isFinite(num)) return fail(`numeric literal '${raw}' is not finite`);
         return { ok: true, info: { type: "real", nullable: false, isZeroLiteral: num === 0 } };
       }
       if (c.boolval !== undefined) return { ok: true, info: { type: "bool", nullable: false } };
@@ -303,7 +312,10 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
       }
 
       if (e.kind === "AEXPR_OP") {
-        const op = e.name?.[0]?.String?.sval;
+        if (!Array.isArray(e.name) || e.name.length !== 1 || !e.name[0]?.String?.sval) {
+          return fail("schema-qualified or invalid operator is not allowed");
+        }
+        const op = e.name[0].String.sval;
         if (!e.lexpr && (op === "+" || op === "-")) {
           const r = visit(e.rexpr, false);
           if (!r.ok) return r;
@@ -359,6 +371,8 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         if (!res.info.nullable) anyNonNull = true;
         if (!combined) {
           combined = res.info;
+        } else if (combined.type === "json" && res.info.type === "json") {
+          combined = { type: "json", nullable: combined.nullable && res.info.nullable };
         } else {
           const problem = typesCompatible(combined, res.info, false);
           if (problem) return fail(`COALESCE: ${problem}`);
@@ -398,6 +412,8 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         nullable ||= thenRes.info.nullable;
         if (!resultType) {
           resultType = thenRes.info;
+        } else if (resultType.type === "json" && thenRes.info.type === "json") {
+          resultType = { type: "json", nullable };
         } else {
           const p = typesCompatible(resultType, thenRes.info, false);
           if (p) return fail(`CASE THEN: ${p}`);
@@ -409,9 +425,13 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         if (!elseRes.ok) return elseRes;
         nullable ||= elseRes.info.nullable;
         if (resultType) {
-          const p = typesCompatible(resultType, elseRes.info, false);
-          if (p) return fail(`CASE ELSE: ${p}`);
-          resultType = { type: commonType(resultType, elseRes.info), nullable };
+          if (resultType.type === "json" && elseRes.info.type === "json") {
+            resultType = { type: "json", nullable };
+          } else {
+            const p = typesCompatible(resultType, elseRes.info, false);
+            if (p) return fail(`CASE ELSE: ${p}`);
+            resultType = { type: commonType(resultType, elseRes.info), nullable };
+          }
         } else {
           resultType = elseRes.info;
         }

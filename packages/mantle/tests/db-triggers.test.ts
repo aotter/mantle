@@ -34,23 +34,30 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
         target === "bun-postgres" ? new SQL(url!, { max: 1 }) : postgres(url!, { max: 1, onnotice: () => {} });
       const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 12);
       const schema = `dbt_${suffix}`;
+      const schemaB = `dbt_b_${suffix}`;
       const writerRole = `dbt_writer_${suffix}`;
       const restrictedRole = `dbt_restricted_${suffix}`;
       try {
         await writeGenerated(dir, files);
         await db.unsafe(`CREATE SCHEMA ${schema}`);
+        await db.unsafe(`CREATE SCHEMA ${schemaB}`);
+        await db.unsafe(`SET search_path TO ${schemaB}`);
+        await db.unsafe(files["schema.sql"]!);
         await db.unsafe(`SET search_path TO ${schema}`);
         await db.unsafe(files["schema.sql"]!);
         const app = await import(join(dir, "generated.ts"));
         await verifyDbTriggers(app, db);
 
-        // Multi-tenant SECURITY INVOKER + SET search_path = '' verification under non-superuser roles
+        // Two-tenant SECURITY INVOKER + SET search_path = '' isolation verification under non-superuser roles
         await db.unsafe(`CREATE ROLE ${writerRole} NOLOGIN`);
         await db.unsafe(`CREATE ROLE ${restrictedRole} NOLOGIN`);
-        await db.unsafe(`GRANT USAGE ON SCHEMA ${schema} TO ${writerRole}, ${restrictedRole}`);
+        await db.unsafe(`GRANT USAGE ON SCHEMA ${schema}, ${schemaB} TO ${writerRole}, ${restrictedRole}`);
         await db.unsafe(`GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA ${schema} TO ${writerRole}`);
-        await db.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${schema} TO ${writerRole}`);
-        await db.unsafe(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ${schema} TO ${writerRole}, ${restrictedRole}`);
+        await db.unsafe(`GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA ${schemaB} TO ${writerRole}`);
+        await db.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${schema}, ${schemaB} TO ${writerRole}`);
+        await db.unsafe(
+          `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ${schema}, ${schemaB} TO ${writerRole}, ${restrictedRole}`,
+        );
         await db.unsafe(`GRANT SELECT, UPDATE ON ${schema}."equipment" TO ${restrictedRole}`);
         await db.unsafe(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${schema} TO ${restrictedRole}`);
 
@@ -59,11 +66,14 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
           stock: 20,
         });
 
-        // Writer role with target INSERT privilege succeeds inside its tenant schema
+        // Writer role updates tenant A with search_path listing schemaB first to prove TG_TABLE_SCHEMA routes
+        // strictly to tenant A's stock_ledger and never leaks into tenant B's identical table.
         await db.begin(async (tx: any) => {
           await tx.unsafe(`SET LOCAL ROLE ${writerRole}`);
-          await tx.unsafe(`SET LOCAL search_path TO ${schema}`);
-          await tx.unsafe(`UPDATE "equipment" SET "stock" = 18, "version" = "version" + 1 WHERE "id" = $1`, [eq.id]);
+          await tx.unsafe(`SET LOCAL search_path TO ${schemaB}, ${schema}`);
+          await tx.unsafe(`UPDATE ${schema}."equipment" SET "stock" = 18, "version" = "version" + 1 WHERE "id" = $1`, [
+            eq.id,
+          ]);
         });
         const ledger = (
           await app
@@ -75,6 +85,8 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
         expect(Number(ledger[0].prevstock)).toBe(20);
         expect(Number(ledger[0].nextstock)).toBe(18);
         expect(Number(ledger[0].delta)).toBe(-2);
+        const ledgerB = await db.unsafe(`SELECT count(*)::int AS n FROM ${schemaB}."stock_ledger"`);
+        expect(Number(ledgerB[0].n)).toBe(0);
 
         // Restricted role without INSERT on stock_ledger is refused with 42501 (SECURITY INVOKER) and rolls back
         let permError: any;
@@ -96,6 +108,7 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
       } finally {
         await rm(dir, { recursive: true, force: true });
         await db.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`).catch(() => {});
+        await db.unsafe(`DROP SCHEMA IF EXISTS ${schemaB} CASCADE`).catch(() => {});
         await db.unsafe(`DROP ROLE IF EXISTS ${writerRole}`).catch(() => {});
         await db.unsafe(`DROP ROLE IF EXISTS ${restrictedRole}`).catch(() => {});
         if (target === "bun-postgres") await db.close();

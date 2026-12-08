@@ -373,10 +373,21 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
     const d = out.at(-1)!;
     if (generic) {
       const genericReadOnly = route.startsWith("GET ");
+      const genericPublishingOnly =
+        route.endsWith("/publish") || route.endsWith("/unpublish") || route.endsWith("/archive");
       d.schemas = Object.keys(plan.schemas).sort();
       d.readSchemas = d.schemas;
-      d.writeSchemas = genericReadOnly ? [] : d.schemas;
-      d.behavior = { schemas: genericReadOnly ? readSchemasMap : plan.schemas, dependencies: [] };
+      d.writeSchemas = genericReadOnly
+        ? []
+        : genericPublishingOnly
+          ? d.schemas.filter(name => plan.schemas[name]?.publishing)
+          : d.schemas;
+      const behaviorSchemas = genericReadOnly
+        ? readSchemasMap
+        : genericPublishingOnly
+          ? Object.fromEntries(Object.entries(plan.schemas).map(([k, s]) => [k, s.publishing ? s : readSchemasMap[k]]))
+          : plan.schemas;
+      d.behavior = { schemas: behaviorSchemas, dependencies: [] };
     }
   }
   return [...new Map(out.map(d => [d.id, d])).values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

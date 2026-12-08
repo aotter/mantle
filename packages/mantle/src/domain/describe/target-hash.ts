@@ -1,4 +1,4 @@
-import type { PlanSchema, RuntimePlan } from "../../build/compiler.js";
+import type { PlanDbTrigger, PlanSchema, RuntimePlan } from "../../build/compiler.js";
 import type { TargetDefinition } from "./targets.js";
 
 import { canonical } from "../../build/spec/domain/service/PlanFingerprint.js";
@@ -13,6 +13,21 @@ export async function hash(value: unknown): Promise<string> {
 const readSchemaProjection = (s: PlanSchema | undefined) =>
   s?.transitionChecks ? (({ transitionChecks: _tc, ...rest }) => rest)(s) : s;
 
+/** Writer Schema projection: keeps transitionCheck IR (`name`, `when`) without raw source/message text churn. */
+const writeSchemaProjection = (s: PlanSchema | undefined) =>
+  s?.transitionChecks ? { ...s, transitionChecks: s.transitionChecks.map(({ name, when }) => ({ name, when })) } : s;
+
+/** DB trigger projection: hashes IR and target INSERT contract (no raw SQL text, no target UPDATE transitionChecks). */
+const dbTriggerProjection = (dbt: PlanDbTrigger, targetSchema: PlanSchema | undefined) => ({
+  on: dbt.on,
+  ...(dbt.when !== undefined ? { when: dbt.when } : {}),
+  insert: {
+    schema: dbt.insert.schema,
+    values: dbt.insert.values.map(({ column, expr }) => ({ column, expr })),
+  },
+  targetSchema: readSchemaProjection(targetSchema),
+});
+
 export function hashDefinition(plan: RuntimePlan, d: TargetDefinition): Promise<string> {
   const writeSet = new Set(d.writeSchemas);
   const outgoingDbTriggers = plan.dbTriggers
@@ -20,10 +35,7 @@ export function hashDefinition(plan: RuntimePlan, d: TargetDefinition): Promise<
         Object.entries(plan.dbTriggers)
           .filter(([, dbt]) => writeSet.has(dbt.on.schema.toLowerCase()))
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .map(([name, dbt]) => {
-            const targetKey = dbt.insert.schema.toLowerCase();
-            return [name, { ...dbt, targetSchema: plan.schemas[targetKey] }];
-          }),
+          .map(([name, dbt]) => [name, dbTriggerProjection(dbt, plan.schemas[dbt.insert.schema.toLowerCase()])]),
       )
     : undefined;
   return hash({
@@ -36,7 +48,10 @@ export function hashDefinition(plan: RuntimePlan, d: TargetDefinition): Promise<
     restrict: d.restrict,
     dialect: plan.dialect,
     schemas: Object.fromEntries(
-      d.schemas.map(name => [name, writeSet.has(name) ? plan.schemas[name] : readSchemaProjection(plan.schemas[name])]),
+      d.schemas.map(name => [
+        name,
+        writeSet.has(name) ? writeSchemaProjection(plan.schemas[name]) : readSchemaProjection(plan.schemas[name]),
+      ]),
     ),
     ...(outgoingDbTriggers && Object.keys(outgoingDbTriggers).length ? { dbTriggers: outgoingDbTriggers } : {}),
     userFields: plan.access?.userFields,

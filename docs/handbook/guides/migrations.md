@@ -249,14 +249,6 @@ refuses its writes until the new code replaces it: split the migration around th
 required field nullable, since drafts may be incomplete. Rows that should stay public after the change are published
 again through the generated `notes.publish` Procedure, which checks their required fields.
 
-### Transition checks and database-event Triggers
-
-Named [`transitionChecks`](../reference/schema.md#transition-checks) and [database-event Triggers](../reference/trigger.md#database-event-triggers) emit deterministic, collision-free physical trigger and function names in `generated/schema.sql`.
-
-- **Adding or editing on SQLite / D1:** Copy the new `CREATE TRIGGER` statement(s) from the diff. When editing an existing trigger whose name did not change, run `DROP TRIGGER IF EXISTS "<phys_name>";` before `CREATE TRIGGER`. Whenever you [rebuild a SQLite table](#rebuild-a-sqlite-table), recreate all transition checks and database-event Triggers attached to that table.
-- **Adding, editing, or removing on PostgreSQL:** Run migrations under the tenant's target `search_path` (never creating tenant trigger functions in shared `public`). The migration role needs `CREATE` on the tenant schema, `USAGE` on `LANGUAGE plpgsql`, and table ownership (or `TRIGGER`) on `on.schema`; the runtime write role needs `EXECUTE` on the function and `INSERT` on `insert.schema`. Apply `CREATE OR REPLACE FUNCTION`, then `DROP TRIGGER IF EXISTS` + `CREATE TRIGGER`; on rename or removal, drop the old trigger and `DROP FUNCTION IF EXISTS "<old_fn>"();`.
-- **Nullable rows caution:** Because `transitionChecks` fail closed (`(<when>) IS NOT TRUE`), adding a transition check over a nullable column without `IS [NOT] DISTINCT FROM` blocks subsequent updates to existing `NULL` rows. Backfill or handle `NULL` explicitly before applying the migration.
-
 ```sql
 -- postgres: publishing turned on
 ALTER TABLE "notes" ADD COLUMN "status" text COLLATE "C" NOT NULL DEFAULT 'draft';
@@ -276,6 +268,14 @@ DROP TABLE "notes";
 ALTER TABLE "notes_new" RENAME TO "notes";
 CREATE INDEX "_mantle_ix_notes_published" ON "notes" ("published_at", "id");
 ```
+
+### Transition checks and database-event Triggers
+
+Named [`transitionChecks`](../reference/schema.md#transition-checks) and [database-event Triggers](../reference/trigger.md#database-event-triggers) emit deterministic, collision-free physical trigger and function names in `generated/schema.sql`.
+
+- **Adding, editing, renaming, or removing on SQLite / D1:** Copy the new `CREATE TRIGGER` statement(s) from the diff. Whenever you edit, rename, or remove an existing check or Trigger, run `DROP TRIGGER IF EXISTS "<old_phys_name>";` (before creating any replacement) so stale triggers do not remain active and double-write. Whenever you [rebuild a SQLite table](#rebuild-a-sqlite-table), recreate all transition checks and database-event Triggers attached to that table.
+- **Adding, editing, renaming, or removing on PostgreSQL:** Run migrations under the tenant's target `search_path` (never creating tenant trigger functions in shared `public`). The migration role needs `CREATE` on the tenant schema, `USAGE` on `LANGUAGE plpgsql`, `EXECUTE` on the trigger function (checked by PostgreSQL at `CREATE TRIGGER` time), and table ownership (or `TRIGGER`) on `on.schema`; the runtime write role needs `INSERT` on `insert.schema`. Apply `CREATE OR REPLACE FUNCTION`, then `DROP TRIGGER IF EXISTS` + `CREATE TRIGGER`; on rename or removal, drop the old trigger and `DROP FUNCTION IF EXISTS "<old_fn>"();`.
+- **Nullable rows caution:** Because `transitionChecks` fail closed (`(<when>) IS NOT TRUE`), adding a transition check over a nullable column without `IS [NOT] DISTINCT FROM` blocks subsequent updates to existing `NULL` rows. Backfill or handle `NULL` explicitly before applying the migration.
 
 ## Order with a deploy
 

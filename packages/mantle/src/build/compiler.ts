@@ -31,6 +31,7 @@ export type { JsonSchema } from "./spec/domain/model/ManifestGrammar.js";
 export type {
   RuntimePlan,
   PlanSchema,
+  PlanDbTrigger,
   PlanLowered,
   LoweredStatement,
   LoweredView,

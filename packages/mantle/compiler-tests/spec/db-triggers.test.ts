@@ -109,6 +109,65 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
     expect(pgDdl).toContain('pg_catalog.lower(NEW."orderstate")');
   });
 
+  it("handles 64-bit integer and float8 literals safely on PostgreSQL, rejects json equality, qualified operators, and ':' schema names", async () => {
+    const withJsonAndBigInt = doc("Schema", "items", {
+      title: "Items",
+      lifecycle: "operational",
+      schema: {
+        type: "object",
+        required: ["qty", "ratio"],
+        properties: {
+          qty: { type: "integer" },
+          ratio: { type: "number" },
+          meta: { type: "object" },
+        },
+      },
+      transitionChecks: [
+        {
+          name: "big-int-and-float",
+          when: "NEW.qty <= 3000000000 AND (NEW.ratio + 0.1) >= 0.0 AND (OLD.meta IS NULL OR NEW.meta IS NOT NULL)",
+          message: "Numeric bounds and JSON nullability.",
+        },
+      ],
+    });
+    const pg = await compile([withJsonAndBigInt], "postgres");
+    expect(pg.ok).toBe(true);
+    if (!pg.ok) return;
+    const pgDdl = postgresSchema(pg.plan.schemas, pg.plan.dbTriggers).join(";\n");
+    expect(pgDdl).toContain("CAST(3000000000 AS pg_catalog.int8)");
+    expect(pgDdl).toContain("CAST(0.1 AS pg_catalog.float8)");
+
+    const jsonEq = await compile([
+      doc("Schema", "items", {
+        title: "Items",
+        lifecycle: "operational",
+        schema: { type: "object", properties: { meta: { type: "object" } } },
+        transitionChecks: [{ name: "no-json-eq", when: "OLD.meta IS DISTINCT FROM NEW.meta", message: "m" }],
+      }),
+    ]);
+    expect(jsonEq.ok).toBe(false);
+    if (!jsonEq.ok) expect(jsonEq.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+
+    const qualOp = await compile([
+      ordersSchema({
+        transitionChecks: [{ name: "bad-op", when: "NEW.amount OPERATOR(pg_catalog.=) OLD.amount", message: "m" }],
+      }),
+    ]);
+    expect(qualOp.ok).toBe(false);
+    if (!qualOp.ok) expect(qualOp.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+
+    const colonSchema = await compile([
+      doc("Schema", "order:events", {
+        title: "Order events",
+        lifecycle: "operational",
+        schema: { type: "object", required: ["n"], properties: { n: { type: "integer" } } },
+        transitionChecks: [{ name: "monotonic", when: "NEW.n >= OLD.n", message: "m" }],
+      }),
+    ]);
+    expect(colonSchema.ok).toBe(false);
+    if (!colonSchema.ok) expect(colonSchema.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+  });
+
   it("produces collision-free <= 63-byte physical names for tricky (schema, name) pairs", () => {
     const a = transitionCheckIdent("a_b", "c");
     const b = transitionCheckIdent("a", "b_c");
@@ -268,9 +327,73 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     if (!pg.ok) return;
     const pgDdl = postgresSchema(pg.plan.schemas, pg.plan.dbTriggers).join(";\n");
     expect(pgDdl).toContain("SECURITY INVOKER SET search_path = ''");
-    expect(pgDdl).toContain("pg_catalog.replace(pg_catalog.gen_random_uuid()::text, ''-'', '''')");
+    expect(pgDdl).toContain("pg_catalog.replace(pg_catalog.gen_random_uuid()::pg_catalog.text, ''-'', '''')");
+    expect(pgDdl).toContain("CAST(('order.approved') AS pg_catalog.text)");
     expect(pgDdl).toContain("TG_TABLE_SCHEMA, 'outbox_events'");
     expect(pgDdl).toContain("RETURN NULL;");
+  });
+
+  it("handles Object.prototype Trigger names (__proto__, constructor) and refuses _rid at parse level and unresolved x-mantle-ref", async () => {
+    const protoOk = await compile([
+      ordersSchema(),
+      outboxSchema(),
+      doc("Procedure", "touch", {
+        input: { type: "object", properties: {} },
+        output: { type: "object" },
+        handler: { ref: "app.touch" },
+      }),
+      doc("Trigger", "constructor", {
+        source: { kind: "http", method: "POST", path: "/api/touch" },
+        target: { procedure: "touch" },
+      }),
+      doc("Trigger", "__proto__", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: {
+          schema: "outbox_events",
+          values: { topic: "'created'", entityId: "NEW.id", entityVersion: "NEW.version" },
+        },
+      }),
+    ]);
+    expect(protoOk.ok).toBe(true);
+    if (protoOk.ok) {
+      expect(Object.keys(protoOk.plan.dbTriggers ?? {})).toEqual(["__proto__"]);
+      expect(sqliteSchema(protoOk.plan.schemas, protoOk.plan.dbTriggers).join(";\n")).toContain(
+        'INSERT INTO "outbox_events"',
+      );
+    }
+
+    const ridCol = await compile([
+      ordersSchema(),
+      outboxSchema(),
+      doc("Trigger", "bad-rid", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: {
+          schema: "outbox_events",
+          values: { _rid: "1", topic: "'t'", entityId: "NEW.id", entityVersion: "NEW.version" },
+        },
+      }),
+    ]);
+    expect(ridCol.ok).toBe(false);
+    if (!ridCol.ok) expect(ridCol.diagnostics[0]?.code).toBe("TRIGGER_DB_INVALID");
+
+    const danglingRef = await compile([
+      ordersSchema(),
+      doc("Schema", "dangling_outbox", {
+        title: "Dangling",
+        lifecycle: "operational",
+        schema: {
+          type: "object",
+          required: ["refId"],
+          properties: { refId: { type: "string", "x-mantle-ref": "missing_schema" } },
+        },
+      }),
+      doc("Trigger", "dangling-t", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: { schema: "dangling_outbox", values: { refId: "NEW.id" } },
+      }),
+    ]);
+    expect(danglingRef.ok).toBe(false);
+    if (!danglingRef.ok) expect(danglingRef.diagnostics[0]?.code).toBe("TRIGGER_DB_SCOPE_MISMATCH");
   });
 
   it("refuses mixing transport and database keys or omitting both", async () => {
@@ -643,6 +766,36 @@ describe("ADR-0048: describe, writer-scoped targetHash, and Developer Console", 
     );
     expect(hashOf(nextDesc, "admin:GET /entries")).toBe(hashOf(baseDesc, "admin:GET /entries"));
     expect(hashOf(nextDesc, "admin:GET /bootstrap")).toBe(hashOf(baseDesc, "admin:GET /bootstrap"));
+    expect(hashOf(nextDesc, "admin:POST /entries/:id/publish")).toBe(
+      hashOf(baseDesc, "admin:POST /entries/:id/publish"),
+    );
+    expect(hashOf(nextDesc, "admin:POST /entries/:id/unpublish")).toBe(
+      hashOf(baseDesc, "admin:POST /entries/:id/unpublish"),
+    );
+    expect(hashOf(nextDesc, "admin:POST /entries/:id/archive")).toBe(
+      hashOf(baseDesc, "admin:POST /entries/:id/archive"),
+    );
+
+    const targetUpdated = await compile([
+      withAdr48Docs[0]!,
+      outboxSchema({
+        transitionChecks: [{ name: "delivered-immutable", when: "OLD.topic = NEW.topic", message: "Topic immutable." }],
+      }),
+      ...withAdr48Docs.slice(2, -1),
+      doc("Trigger", "enqueue-order-approved", {
+        on: { schema: "orders", events: ["update"], of: ["orderState"] },
+        when: "  OLD.orderState   IS DISTINCT FROM 'approved'  AND  NEW.orderState = 'approved'  ",
+        insert: {
+          schema: "outbox_events",
+          values: { topic: "'order.approved'", entityId: "NEW.id", entityVersion: "NEW.version" },
+        },
+      }),
+    ]);
+    expect(targetUpdated.ok).toBe(true);
+    if (targetUpdated.ok) {
+      const targetDesc = await describeApp(targetUpdated.plan);
+      expect(hashOf(targetDesc, "procedure:approve-order")).toBe(hashOf(nextDesc, "procedure:approve-order"));
+    }
 
     expect(hashOf(nextDesc, "procedure:approve-order")).not.toBe(hashOf(baseDesc, "procedure:approve-order"));
     expect(hashOf(nextDesc, "rest:POST /api/orders/:id/approve")).not.toBe(

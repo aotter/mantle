@@ -1069,7 +1069,7 @@ export async function compileLinkedPlan(
     ]),
   );
   // Compile database-event Triggers (ADR-0048: AFTER -> single INSERT)
-  const dbTriggers: Record<string, PlanDbTrigger> = {};
+  const dbTriggers: Record<string, PlanDbTrigger> = Object.create(null);
   for (const entry of linked.triggers) {
     const spec = entry.manifest.spec;
     if (!isDbTriggerSpec(spec)) continue;
@@ -1120,6 +1120,7 @@ export async function compileLinkedPlan(
         }
       }
     }
+    if (triggerFailed) continue;
 
     const requiredLower = new Set((targetSchema.schema.required ?? []).map(r => r.toLowerCase()));
     const targetScopeCols = new Set([
@@ -1145,7 +1146,7 @@ export async function compileLinkedPlan(
           }),
         );
         triggerFailed = true;
-        continue;
+        break;
       }
       const authoredProp = targetSchema.names[col] ?? rawKey;
       const propSchema = targetSchema.schema.properties?.[authoredProp];
@@ -1173,7 +1174,7 @@ export async function compileLinkedPlan(
           }),
         );
         triggerFailed = true;
-        continue;
+        break;
       }
       compiledValues.push({ column: col, expr: parsed.expr, source: exprText });
       valueByLower.set(col, { rawKey, expr: parsed.expr });
@@ -1200,53 +1201,62 @@ export async function compileLinkedPlan(
           triggerFailed = true;
         }
       }
-      for (const tu of targetSchema.userScopes ?? []) {
-        const su = (sourceSchema.userScopes ?? []).find(u => u.field === tu.field);
-        const entryVal = valueByLower.get(tu.column);
-        const ref = directRowColumnRef(entryVal?.expr);
-        if (!su || !ref || ref.qualifier !== expectedQual || ref.column !== su.column) {
-          diagnostics.push(
-            validateDiagnostic({
-              code: "TRIGGER_DB_SCOPE_MISMATCH",
-              severity: "error",
-              ...atSource(
-                source,
-                entryVal ? `/spec/insert/values/${escapeJsonPointerSegment(entryVal.rawKey)}` : "/spec/insert/values",
-              ),
-              message: `Trigger '${t.metadata.name}' must project '${expectedQual.toUpperCase()}.${su?.column ?? tu.column}' directly into scope column '${tu.column}' (auth.user('${tu.field}')).`,
-            }),
-          );
-          triggerFailed = true;
+      if (!triggerFailed) {
+        for (const tu of targetSchema.userScopes ?? []) {
+          const su = (sourceSchema.userScopes ?? []).find(u => u.field === tu.field);
+          const entryVal = valueByLower.get(tu.column);
+          const ref = directRowColumnRef(entryVal?.expr);
+          if (!su || !ref || ref.qualifier !== expectedQual || ref.column !== su.column) {
+            diagnostics.push(
+              validateDiagnostic({
+                code: "TRIGGER_DB_SCOPE_MISMATCH",
+                severity: "error",
+                ...atSource(
+                  source,
+                  entryVal ? `/spec/insert/values/${escapeJsonPointerSegment(entryVal.rawKey)}` : "/spec/insert/values",
+                ),
+                message: `Trigger '${t.metadata.name}' must project '${expectedQual.toUpperCase()}.${su?.column ?? tu.column}' directly into scope column '${tu.column}' (auth.user('${tu.field}')).`,
+              }),
+            );
+            triggerFailed = true;
+            break;
+          }
         }
       }
       // Verify x-mantle-ref rule (ADR-0048 §2.2): allowed only when referencing on.schema via NEW/OLD.<field>
-      // or when both insert.schema and the referenced Schema are unscoped.
-      const targetIsUnscoped = !targetSchema.scope && !(targetSchema.userScopes?.length ?? 0);
-      for (const { column, expr } of compiledValues) {
-        const authoredProp = targetSchema.names[column] ?? column;
-        const prop = targetSchema.schema.properties?.[authoredProp];
-        const mref = prop ? resolveMantleRef(prop) : undefined;
-        if (!mref) continue;
-        const refSchemaKey = mref.schema.toLowerCase();
-        const refSchema = schemas[refSchemaKey];
-        const directRef = directRowColumnRef(expr);
-        const refsSourceDirectly =
-          refSchemaKey === sourceKey &&
-          directRef !== undefined &&
-          directRef.qualifier === expectedQual &&
-          directRef.column === mref.field.toLowerCase();
-        const unscopedRef = targetIsUnscoped && !refSchema?.scope && !(refSchema?.userScopes?.length ?? 0);
-        if (!refsSourceDirectly && !unscopedRef) {
-          const rawKey = valueByLower.get(column)?.rawKey ?? column;
-          diagnostics.push(
-            validateDiagnostic({
-              code: "TRIGGER_DB_SCOPE_MISMATCH",
-              severity: "error",
-              ...atSource(source, `/spec/insert/values/${escapeJsonPointerSegment(rawKey)}`),
-              message: `Trigger '${t.metadata.name}' writes x-mantle-ref column '${rawKey}' (referencing '${mref.schema}.${mref.field}'); v1 permits x-mantle-ref writes only via ${expectedQual.toUpperCase()}.${mref.field} to source Schema '${sourceSchema.name}' or between unscoped Schemas.`,
-            }),
-          );
-          triggerFailed = true;
+      // or when both insert.schema and the resolved referenced Schema are unscoped.
+      if (!triggerFailed) {
+        const targetIsUnscoped = !targetSchema.scope && !(targetSchema.userScopes?.length ?? 0);
+        for (const { column, expr } of compiledValues) {
+          const authoredProp = targetSchema.names[column] ?? column;
+          const prop = targetSchema.schema.properties?.[authoredProp];
+          const mref = prop ? resolveMantleRef(prop) : undefined;
+          if (!mref) continue;
+          const refSchemaKey = mref.schema.toLowerCase();
+          const refSchema = Object.hasOwn(schemas, refSchemaKey) ? schemas[refSchemaKey] : undefined;
+          const directRef = directRowColumnRef(expr);
+          const refsSourceDirectly =
+            refSchemaKey === sourceKey &&
+            directRef !== undefined &&
+            directRef.qualifier === expectedQual &&
+            directRef.column === mref.field.toLowerCase();
+          const unscopedRef =
+            refSchema !== undefined && targetIsUnscoped && !refSchema.scope && !(refSchema.userScopes?.length ?? 0);
+          if (!refsSourceDirectly && !unscopedRef) {
+            const rawKey = valueByLower.get(column)?.rawKey ?? column;
+            diagnostics.push(
+              validateDiagnostic({
+                code: "TRIGGER_DB_SCOPE_MISMATCH",
+                severity: "error",
+                ...atSource(source, `/spec/insert/values/${escapeJsonPointerSegment(rawKey)}`),
+                message: !refSchema
+                  ? `Trigger '${t.metadata.name}' writes x-mantle-ref column '${rawKey}' referencing undeclared Schema '${mref.schema}'.`
+                  : `Trigger '${t.metadata.name}' writes x-mantle-ref column '${rawKey}' (referencing '${mref.schema}.${mref.field}'); v1 permits x-mantle-ref writes only via ${expectedQual.toUpperCase()}.${mref.field} to source Schema '${sourceSchema.name}' or between unscoped Schemas.`,
+              }),
+            );
+            triggerFailed = true;
+            break;
+          }
         }
       }
     }
@@ -1262,18 +1272,23 @@ export async function compileLinkedPlan(
             ),
           ]
         : undefined;
-      dbTriggers[t.metadata.name] = {
-        on: {
-          schema: sourceSchema.name,
-          events: [...spec.on.events],
-          ...(ofCols ? { of: ofCols } : {}),
+      Object.defineProperty(dbTriggers, t.metadata.name, {
+        value: {
+          on: {
+            schema: sourceSchema.name,
+            events: [...spec.on.events],
+            ...(ofCols ? { of: ofCols } : {}),
+          },
+          ...(compiledWhen ? { when: compiledWhen, whenSource: spec.when } : {}),
+          insert: {
+            schema: targetSchema.name,
+            values: compiledValues,
+          },
         },
-        ...(compiledWhen ? { when: compiledWhen, whenSource: spec.when } : {}),
-        insert: {
-          schema: targetSchema.name,
-          values: compiledValues,
-        },
-      };
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
   }
 
@@ -1331,8 +1346,8 @@ export async function compileLinkedPlan(
     }
   }
   for (const { manifest: t, source } of linked.triggers) {
-    const dbt = dbTriggers[t.metadata.name];
-    if (!dbt) continue;
+    if (!isDbTriggerSpec(t.spec) || !Object.hasOwn(dbTriggers, t.metadata.name)) continue;
+    const dbt = dbTriggers[t.metadata.name]!;
     const sKey = dbt.on.schema.toLowerCase();
     const pgId = dbTriggerIdent(t.metadata.name, sKey);
     claimIdent(sKey, pgId.trigger, pgId.fn, `Trigger '${t.metadata.name}'`, source, "/metadata/name");

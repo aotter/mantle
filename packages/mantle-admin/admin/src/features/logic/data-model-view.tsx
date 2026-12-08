@@ -417,6 +417,20 @@ function SchemaDefinition({
             </ul>
           </section>
         ) : null}
+        {model.transitionChecks?.length ? (
+          <section className="border-t px-5 py-4" aria-label="Transition checks">
+            <h2 className="text-xs font-semibold">Transition checks</h2>
+            <ul className="mt-2 grid gap-2">
+              {model.transitionChecks.map(tc => (
+                <li key={tc.name} className="grid gap-0.5 text-xs">
+                  <span className="font-mono font-medium">{tc.name}</span>
+                  <span className="whitespace-pre-wrap font-mono text-muted-foreground">{tc.when}</span>
+                  <span className="text-muted-foreground">{tc.message}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </DefinitionTabs>
     </>
   );

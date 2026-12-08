@@ -88,7 +88,17 @@ export function validateSchemaSpec(
     throw new ManifestParseError("Schema.spec.checks must be a list of SQL boolean expressions", idx, "/spec/checks");
   }
   if (s["lock"] !== undefined) validateLocks(s["lock"], idx);
-  if (s["transitionChecks"] !== undefined) validateTransitionChecks(s["transitionChecks"], idx);
+  if (s["transitionChecks"] !== undefined) {
+    if (m.metadata.name.includes(":")) {
+      throw new ManifestParseError(
+        `Schema '${m.metadata.name}' cannot declare transitionChecks because its name contains ':' (reserved as the SQLite check-diagnostic delimiter)`,
+        idx,
+        "/spec/transitionChecks",
+        "SCHEMA_TRANSITION_CHECK_INVALID",
+      );
+    }
+    validateTransitionChecks(s["transitionChecks"], idx);
+  }
   if ("localized" in s && typeof s["localized"] !== "boolean") {
     throw new ManifestParseError(
       `Schema.spec.localized must be a boolean; got ${JSON.stringify(s["localized"])}`,

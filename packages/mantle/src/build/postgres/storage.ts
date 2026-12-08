@@ -17,9 +17,36 @@ import { pgType } from "./codec.js";
 import { print, typed } from "./print.js";
 import { fnv } from "../spec/domain/service/PlanFingerprint.js";
 
+/**
+ * PostgreSQL string literal safe under any `standard_conforming_strings` setting:
+ * uses `E'...'` when backslashes are present, otherwise ordinary `'...'` with doubled apostrophes.
+ */
+function pgLit(value: string): string {
+  if (value.includes("\\")) {
+    return `E'${value.replace(/\\/g, "\\\\").replace(/'/g, "''")}'`;
+  }
+  return lit(value);
+}
+
+/** Qualify built-in PG cast types with `pg_catalog.` so `pg_temp` cannot shadow them under `SET search_path = ''`. */
+function pgCatalogType(mantleType: string): string {
+  return `pg_catalog.${pgType(mantleType)}`;
+}
+
 class PgTriggerDeparser extends NativeDeparser {
   override A_Expr(n: SqlNode, ctx: any) {
     return super.A_Expr(parenthesized("A_Expr", n) as never, ctx);
+  }
+  override A_Const(n: SqlNode, ctx: any) {
+    if (n.sval !== undefined) return pgLit(String(n.sval.sval ?? ""));
+    // Cast numeric literals to pg_catalog.int8 / pg_catalog.float8 so 64-bit integer arithmetic
+    // never overflows int4 and decimal arithmetic matches SQLite IEEE-754 float8 instead of PG numeric.
+    if (n.ival !== undefined) return `CAST(${n.ival.ival ?? 0} AS pg_catalog.int8)`;
+    if (n.fval !== undefined) {
+      const raw = String(n.fval.fval);
+      return /^-?\d+$/.test(raw) ? `CAST(${raw} AS pg_catalog.int8)` : `CAST(${raw} AS pg_catalog.float8)`;
+    }
+    return super.A_Const(n, ctx);
   }
   override ColumnRef(n: SqlNode, ctx: any) {
     const f = n.fields;
@@ -135,7 +162,7 @@ function transitionCheckSql(name: string, schema: StorageSchema): string[] {
   for (const tc of schema.transitionChecks ?? []) {
     const { trigger, fn } = transitionCheckIdent(name, tc.name);
     const whenExpr = triggerExprText(tc.when);
-    const body = `BEGIN IF (${whenExpr}) IS NOT TRUE THEN RAISE check_violation USING MESSAGE = ${lit(`MANTLE_CHECK ${name}: ${tc.name}`)}, CONSTRAINT = ${lit(tc.name)}, TABLE = ${lit(name)}; END IF; RETURN NEW; END;`;
+    const body = `BEGIN IF (${whenExpr}) IS NOT TRUE THEN RAISE check_violation USING MESSAGE = ${pgLit(`MANTLE_CHECK ${name}: ${tc.name}`)}, CONSTRAINT = ${pgLit(tc.name)}, TABLE = ${pgLit(name)}; END IF; RETURN NEW; END;`;
     const tag = safeDollarTag(body);
     out.push(
       `CREATE OR REPLACE FUNCTION ${q(fn)}() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS ${tag} ${body} ${tag}`,
@@ -160,18 +187,17 @@ function dbTriggerSql(
     const colsSql = ["id", "created_at", "updated_at", "version", "author_id", ...dbt.insert.values.map(v => v.column)]
       .map(q)
       .join(", ")
-      .replace(/'/g, "''")
       .replace(/%/g, "%%");
     const placeholders = dbt.insert.values.map((_, i) => `$${i + 1}`).join(", ");
-    const insertTemplate = `INSERT INTO %I.%I (${colsSql}) VALUES (pg_catalog.replace(pg_catalog.gen_random_uuid()::text, ''-'', ''''), pg_catalog.statement_timestamp(), pg_catalog.statement_timestamp(), 1, NULL, ${placeholders})`;
+    const insertTemplate = `INSERT INTO %I.%I (${colsSql}) VALUES (pg_catalog.replace(pg_catalog.gen_random_uuid()::pg_catalog.text, '-', ''), pg_catalog.statement_timestamp(), pg_catalog.statement_timestamp(), 1, NULL, ${placeholders})`;
     const usingExprs = dbt.insert.values
       .map(v => {
         const exprSql = triggerExprText(v.expr);
         const colType = targetSchema?.fields[v.column];
-        return colType ? `CAST((${exprSql}) AS ${pgType(colType)})` : `(${exprSql})`;
+        return colType ? `CAST((${exprSql}) AS ${pgCatalogType(colType)})` : `(${exprSql})`;
       })
       .join(", ");
-    const execStmt = `EXECUTE pg_catalog.format('${insertTemplate}', TG_TABLE_SCHEMA, ${lit(targetTable)}) USING ${usingExprs};`;
+    const execStmt = `EXECUTE pg_catalog.format(${pgLit(insertTemplate)}, TG_TABLE_SCHEMA, ${pgLit(targetTable)}) USING ${usingExprs};`;
     const inner = dbt.when ? `IF (${triggerExprText(dbt.when)}) IS TRUE THEN ${execStmt} END IF;` : execStmt;
     const body = `BEGIN ${inner} RETURN NULL; END;`;
     const tag = safeDollarTag(body);
