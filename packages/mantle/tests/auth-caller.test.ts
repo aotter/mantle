@@ -13,7 +13,7 @@ import type { BetterAuthOptions } from "better-auth/types";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { betterAuth } from "better-auth/minimal";
-import { admin as adminFunction, customSession, emailOTP, jwt, magicLink, phoneNumber } from "better-auth/plugins";
+import { admin as adminFunction, bearer, customSession, emailOTP, jwt, magicLink, phoneNumber } from "better-auth/plugins";
 import { createAccessControl } from "better-auth/plugins/access";
 import { defaultStatements } from "better-auth/plugins/admin/access";
 import { oauthProvider } from "@better-auth/oauth-provider";
@@ -67,6 +67,8 @@ async function makeApp(
     managedGrants?: boolean;
     /** `oauthGrantRevocation({ onGrantEnded })`. */
     onGrantEnded?: (userId: string, clientId?: string) => void;
+    /** Better Auth's `bearer()` plugin. */
+    bearer?: boolean;
     /** Adds the test extension grants (tests/apps/managed-grant.ts). */
     extensionGrants?: boolean;
     allowPublicClientPrelogin?: boolean;
@@ -162,6 +164,7 @@ async function makeApp(
         ? adminFunction({ adminRoles: ["admin"], ac, roles: { admin: ac.newRole(defaultStatements) } })
         : adminFunction(),
       jwt({ disableSettingJwtHeader: true, ...options.jwtOptions?.(baseURL) }),
+      ...(options.bearer ? [bearer()] : []),
       oauthGrantRevocation({ managedGrants: options.managedGrants, onGrantEnded: options.onGrantEnded }),
       oauthProvider({
         loginPage: "/sign-in",
@@ -1118,6 +1121,38 @@ describe("OAuth grant revocation and consent routes", () => {
     const [consent] = await consents.listOAuthConsents(userId);
     expect(await consents.revokeOAuthConsent(userId, consent!.id)).toBe(true);
     expect(told.slice(before)).toEqual([[userId, again.clientId, 1]]);
+  });
+
+  test("a bearer-only password change that signs out other devices tells the host after its grants end", async () => {
+    const told: [string, number][] = [];
+    const app = await makeApp({
+      bearer: true,
+      onGrantEnded: userId => {
+        const { n } = app.sqlite.query("SELECT count(*) AS n FROM oauthConsent WHERE userId = ?").get(userId) as {
+          n: number;
+        };
+        told.push([userId, n]);
+      },
+    });
+    const signedUp = await app.post("/sign-up/email", {
+      email: "bearer@example.test",
+      password: "first-password-123",
+      name: "b",
+    });
+    const token = signedUp.headers.get("set-auth-token")!,
+      userId = ((await signedUp.json()) as { user: { id: string } }).user.id;
+    const cookie = signedUp.headers
+      .getSetCookie()
+      .map(line => line.split(";")[0])
+      .join("; ");
+    await oauthAccessToken(app, cookie, "mcp offline_access");
+    const changed = await app.post(
+      "/change-password",
+      { currentPassword: "first-password-123", newPassword: "second-password-456", revokeOtherSessions: true },
+      { authorization: `Bearer ${token}` },
+    );
+    expect(changed.status).toBe(200);
+    expect(told).toEqual([[userId, 0]]);
   });
 
   test("an email OTP or magic-link sign-in that proves an unverified address ends the grants of whoever signed it up first", async () => {

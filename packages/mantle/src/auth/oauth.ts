@@ -286,7 +286,10 @@ const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
  * `onGrantEnded(userId, clientId?)` is told (perhaps more than once) before any of these, or a disconnect through
  * `oauthConsents`, ends a user's grants (one client's, or all with no `clientId`); if it throws, the request fails and
  * nothing is ended. It runs before Better Auth checks the request, so also for one that then fails or is refused: treat it
- * as "check the stored record again", never as proof the grant is gone. Better Auth's own endpoints that change a grant
+ * as "stop answering from your own record until you know the change is over", never as proof the grant is gone; a fresh
+ * read during the request can still see the grant. A password change is the exception: Better Auth resolves its user only
+ * inside the endpoint, so the host is told after it, and if telling fails the grants still end and the request fails.
+ * Better Auth's own endpoints that change a grant
  * (`/oauth2/delete-consent`, `/oauth2/update-consent`, `/oauth2/revoke`, client updates and deletion, user deletion) and
  * session ends do not call it.
  */
@@ -303,21 +306,11 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
         {
           matcher: ctx => ENDING.includes(ctx.path ?? ""),
           handler: createAuthMiddleware(async ctx => {
-            const userId = await endingUser(ctx, async () => {
-              const { getSessionFromCtx } = await import("better-auth/api");
-              return (await getSessionFromCtx(ctx))?.user.id;
-            });
-            if (typeof userId !== "string" || !userId) {
-              // A password change that signs out other devices but whose user could not be read here: the endpoint may
-              // still read it and succeed, so a configured host must not miss it.
-              if (
-                ctx.path === "/change-password" &&
-                (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true &&
-                hostTold(ctx.context)
-              )
-                throw new APIError("UNAUTHORIZED");
-              return;
-            }
+            // A password change's user is known only inside the endpoint (after Better Auth's own request rewrites, such
+            // as bearer()): told after it, below.
+            if (ctx.path === "/change-password") return;
+            const userId = await endingUser(ctx);
+            if (typeof userId !== "string" || !userId) return;
             await grantEnded(ctx.context, userId);
             return { context: { [ENDING_USER]: userId } };
           }),
@@ -350,18 +343,19 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
               path = ctx.path ?? "";
             if (returned instanceof Error || (returned instanceof Response && !returned.ok)) return;
             const told = (ctx as { [ENDING_USER]?: unknown })[ENDING_USER];
-            // Told in the before hook, or (a session the before hook could not read, with no host to tell) read now.
+            // Told in the before hook, or a password change that signed out other devices, whose user Better Auth resolved.
             const userId =
               told ??
-              (path === "/change-password" &&
-              (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
+              (path === "/change-password" && (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
                 ? (ctx.context.session?.user.id ?? (returned as { user?: { id?: unknown } } | null)?.user?.id)
                 : undefined);
             if (typeof userId !== "string" || !userId) return;
             // Sessions first: a live session (perhaps the attacker's) could otherwise authorize a new grant after endGrants.
             if (RESETS.includes(path)) await ctx.context.internalAdapter.deleteUserSessions(userId);
-            // Already told before the action committed: telling again could fail and leave its grants live.
-            await endGrants(ctx.context, userId, undefined, told === undefined);
+            if (told !== undefined) return endGrants(ctx.context, userId, undefined, false);
+            // The password already changed: its grants end first, then the host is told; if that throws, the request fails.
+            await endGrants(ctx.context, userId, undefined, false);
+            await grantEnded(ctx.context, userId);
           }),
         },
       ],
@@ -369,16 +363,12 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
   } satisfies BetterAuthPlugin;
 }
 
-/** The user an ending action names, or none (`/change-password` without `revokeOtherSessions`, an update that does not ban). */
-async function endingUser(
-  ctx: { path?: string; body?: unknown; query?: unknown; context: AuthContext },
-  sessionUser: () => Promise<string | undefined>,
-): Promise<unknown> {
+/** The user an ending action names before it runs, or none (an update that does not ban). */
+async function endingUser(ctx: { path?: string; body?: unknown; query?: unknown; context: AuthContext }): Promise<unknown> {
   const path = ctx.path ?? "";
   const body = ctx.body as
     | {
         userId?: unknown;
-        revokeOtherSessions?: unknown;
         data?: { banned?: unknown };
         email?: unknown;
         phoneNumber?: unknown;
@@ -405,8 +395,6 @@ async function endingUser(
           })
         )?.id
       : undefined;
-  // Better Auth itself ends the other sessions and keeps the current one.
-  if (path === "/change-password") return body?.revokeOtherSessions === true ? sessionUser() : undefined;
   if (path === "/admin/update-user") return body?.data?.banned === true ? body.userId : undefined;
   return body?.userId;
 }
