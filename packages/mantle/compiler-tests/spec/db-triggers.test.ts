@@ -218,7 +218,10 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
       "NEW.ratio = 1e-999",
       "(NEW.ratio + NEW.ratio) >= 0.0",
       "CASE NULL WHEN NEW.flag THEN true ELSE false END",
+      "CASE NEW.flag WHEN NULL THEN true ELSE false END",
       "NULL IN (NEW.flag, true)",
+      "NEW.flag IN (true, NULL)",
+      "NEW.flag NOT IN (true, NULL)",
       "NULL BETWEEN NEW.amount AND 10",
       "NEW.amount BETWEEN NULL AND 10",
     ]) {

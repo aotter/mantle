@@ -315,6 +315,9 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         for (const item of items) {
           const r = visit(item, false);
           if (!r.ok) return r;
+          if (r.info.type === "null") {
+            return fail("IN list items cannot be untyped NULL; use IS [NOT] NULL instead");
+          }
           const problem = typesCompatible(left.info, r.info, false);
           if (problem) return fail(problem);
           nullable ||= r.info.nullable;
@@ -438,6 +441,9 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         const cond = visit(cw.expr, false);
         if (!cond.ok) return cond;
         if (argRes) {
+          if (cond.info.type === "null") {
+            return fail("simple CASE WHEN value cannot be untyped NULL; use searched CASE WHEN <col> IS NULL instead");
+          }
           const p = typesCompatible(argRes.info, cond.info, false);
           if (p) return fail(`CASE WHEN: ${p}`);
         } else if (cond.info.type !== "bool") {
