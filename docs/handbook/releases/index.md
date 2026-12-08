@@ -34,6 +34,18 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.7
+
+Pin the three Mantle packages to `0.2.3-alpha.7` and regenerate. Nothing else changes for an existing application.
+
+- **Fix: `onGrantEnded` is no longer called for a refused email or phone OTP reset (#2257).** Before, a single wrong
+  reset code was enough to call it. An OTP reset now calls it once the code is checked; a reset link still calls it
+  before its first write. If it throws during an OTP reset, nothing ends, but the code may be spent
+  ([OAuth guide](../guides/oauth.md)).
+
+The release checks cover local PostgreSQL and D1, including packaged Worker consumers. Production upgrades,
+Hyperdrive pooling and a production soak remain unverified.
+
 ### Upgrading to 0.2.3-alpha.6
 
 Pin the three Mantle packages to `0.2.3-alpha.6` and regenerate. Nothing else changes for an existing application.
