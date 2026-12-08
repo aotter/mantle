@@ -15,6 +15,11 @@ export interface ParsedSql {
   readonly locations: (number | undefined)[];
 }
 
+export interface SqlScanToken {
+  readonly tokenName: string;
+  readonly text: string;
+}
+
 /** Parse PostgreSQL-syntax text. A parse failure is an `SQL_SYNTAX` refusal at the parser's cursor. */
 export async function parsePgSql(sql: string): Promise<ParsedSql> {
   const { loadModule, parse } = await import("libpg-query");
@@ -39,4 +44,17 @@ export async function parsePgSql(sql: string): Promise<ParsedSql> {
   }
   const raw = tree.stmts as SqlNode[];
   return { stmts: raw.map(s => s.stmt), locations: raw.map(s => s.stmt_location) };
+}
+
+/** Tokenize PostgreSQL-syntax text using PostgreSQL's own lexer (handles dollar-quotes and nested comments). */
+export async function scanPgSql(sql: string): Promise<readonly SqlScanToken[]> {
+  const { loadModule, scan } = await import("libpg-query");
+  await loadModule().catch(cause => {
+    throw new Error(
+      "The SQL parser (libpg-query WASM) cannot load in this runtime; compile SQL manifests with Node.js or Bun.",
+      { cause },
+    );
+  });
+  const result = await scan(sql);
+  return result.tokens.map(token => ({ tokenName: token.tokenName, text: token.text }));
 }

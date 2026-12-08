@@ -195,6 +195,7 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
       "NEW.amount >= 0x10",
       "NEW.amount >= 1_000",
       "NEW.amount >= 0b10000000000000000000000000000000",
+      "NEW.amount >= 1 /* outer /* inner */ -- */ + 0b10",
       "NEW.ratio = 1e-999",
     ]) {
       const bad = await compile([
@@ -211,6 +212,50 @@ describe("ADR-0048: Schema.spec.transitionChecks", () => {
       ]);
       expect(bad.ok).toBe(false);
       if (!bad.ok) expect(bad.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+    }
+
+    // Dollar-quoted strings containing hex/underscore lookalikes are valid string literals in both `when` and `insert.values`,
+    // while non-decimal literals following nested comments are still refused in `insert.values`.
+    const dollarStringOk = await compile([
+      ordersSchema({
+        transitionChecks: [
+          {
+            name: "dollar-quote-text",
+            when: "NEW.orderState <> $$0x10$$ AND NEW.orderState <> $tag$1_000$tag$",
+            message: "m",
+          },
+        ],
+      }),
+      outboxSchema(),
+      doc("Trigger", "t-dollar", {
+        on: { schema: "orders", events: ["insert"] },
+        when: "NEW.orderState = $$0x10$$",
+        insert: {
+          schema: "outbox_events",
+          values: { topic: "$$0x10$$", entityId: "NEW.id", entityVersion: "NEW.version" },
+        },
+      }),
+    ]);
+    expect(dollarStringOk.ok).toBe(true);
+
+    const nestedCommentNonDecimalValue = await compile([
+      ordersSchema(),
+      outboxSchema(),
+      doc("Trigger", "t-nested-comment", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: {
+          schema: "outbox_events",
+          values: {
+            topic: "'ok'",
+            entityId: "NEW.id",
+            entityVersion: "1 /* outer /* inner */ -- */ + 0b10",
+          },
+        },
+      }),
+    ]);
+    expect(nestedCommentNonDecimalValue.ok).toBe(false);
+    if (!nestedCommentNonDecimalValue.ok) {
+      expect(nestedCommentNonDecimalValue.diagnostics[0]?.code).toBe("TRIGGER_DB_VALUE_INVALID");
     }
   });
 

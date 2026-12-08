@@ -50,14 +50,14 @@ import {
 import {
   dbTriggerIdent,
   directRowColumnRef,
-  nonDecimalLiteralProblem,
+  nonDecimalTokenProblem,
   stripLocations,
   transitionCheckIdent,
   validateBooleanTriggerExpr,
   validateDbTriggerValueExpr,
 } from "../../domain/service/DbTriggerChecks.js";
 import { escapeJsonPointerSegment } from "../../domain/service/ManifestFieldChecks.js";
-import { parsePgSql } from "./PgQueryParser.js";
+import { parsePgSql, scanPgSql } from "./PgQueryParser.js";
 import { parseManifestSources, type ManifestSourceSet } from "../../domain/service/ManifestParser.js";
 import { linkManifestSet, type LinkedManifestSet } from "../../domain/service/ManifestLinker.js";
 import { d1Dialect as d1 } from "../../../d1/dialect.js";
@@ -1445,10 +1445,9 @@ export async function compileLinkedPlan(
 async function parseTriggerWhen(
   text: string,
 ): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
-  const litProblem = nonDecimalLiteralProblem(text);
-  if (litProblem) return { ok: false, message: litProblem };
   try {
-    const { stmts } = await parsePgSql(`SELECT 1 WHERE ${text}`);
+    const wrapped = `SELECT 1 WHERE ${text}`;
+    const { stmts } = await parsePgSql(wrapped);
     if (stmts.length !== 1) return { ok: false, message: "must be a single SQL boolean expression" };
     const sel = stmts[0]?.SelectStmt;
     const tail = Object.keys(sel ?? {}).find(k => !["targetList", "whereClause", "op", "limitOption"].includes(k));
@@ -1460,6 +1459,8 @@ async function parseTriggerWhen(
           : "must be a single SQL boolean expression",
       };
     }
+    const litProblem = nonDecimalTokenProblem(await scanPgSql(wrapped));
+    if (litProblem) return { ok: false, message: litProblem };
     return { ok: true, expr: stripLocations(sel.whereClause) };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };
@@ -1470,10 +1471,9 @@ async function parseTriggerWhen(
 async function parseTriggerScalarExpr(
   text: string,
 ): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
-  const litProblem = nonDecimalLiteralProblem(text);
-  if (litProblem) return { ok: false, message: litProblem };
   try {
-    const { stmts } = await parsePgSql(`SELECT ${text}`);
+    const wrapped = `SELECT ${text}`;
+    const { stmts } = await parsePgSql(wrapped);
     if (stmts.length !== 1) return { ok: false, message: "must be a single scalar SQL expression" };
     const sel = stmts[0]?.SelectStmt;
     const tail = Object.keys(sel ?? {}).find(k => !["targetList", "op", "limitOption"].includes(k));
@@ -1488,6 +1488,8 @@ async function parseTriggerScalarExpr(
             : "must be a single scalar SQL expression",
       };
     }
+    const litProblem = nonDecimalTokenProblem(await scanPgSql(wrapped));
+    if (litProblem) return { ok: false, message: litProblem };
     return { ok: true, expr: stripLocations(target.val) };
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : String(error) };

@@ -157,13 +157,22 @@ function commonType(a: ExprTypeInfo, b: ExprTypeInfo): string {
   return a.type;
 }
 
-/** Reject PG-only numeric literal spellings (`0b..`, `0o..`, `0x..`, `1_000`) consistently regardless of magnitude. */
-export function nonDecimalLiteralProblem(sql: string): string | undefined {
-  const stripped = sql.replace(/'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
-  const m = /(?<![A-Za-z0-9_])(0[bBoOxX][0-9A-Fa-f_]+|\d[\d_]*_\d[\d_]*)/.exec(stripped);
-  return m
-    ? `unsupported numeric literal '${m[1]}' (use plain decimal digits without base prefixes or underscores)`
-    : undefined;
+/** Reject PG-only numeric literal spellings (`0b..`, `0o..`, `0x..`, `1_000`) using real PostgreSQL lexer tokens. */
+export function nonDecimalTokenProblem(
+  tokens: readonly { readonly tokenName: string; readonly text: string }[],
+): string | undefined {
+  for (const token of tokens) {
+    if (token.tokenName === "ICONST") {
+      if (!/^\d+$/.test(token.text)) {
+        return `unsupported numeric literal '${token.text}' (use plain decimal digits without base prefixes or underscores)`;
+      }
+    } else if (token.tokenName === "FCONST") {
+      if (!/^(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?$/.test(token.text)) {
+        return `unsupported numeric literal '${token.text}' (use plain decimal digits without base prefixes or underscores)`;
+      }
+    }
+  }
+  return undefined;
 }
 
 const INT64_MIN = -(1n << 63n);
