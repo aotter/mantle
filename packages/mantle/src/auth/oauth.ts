@@ -322,8 +322,8 @@ const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
  * fails or is refused: treat it as "stop answering from your own record until you know the change is over", never as
  * proof the grant is gone; a fresh read during the request can still see the grant. It can run inside Better Auth's
  * transaction: read the database there through `getCurrentAdapter` (`@better-auth/core/context`), never a second
- * connection. Better Auth's own endpoints that change a grant (`/oauth2/delete-consent`, `/oauth2/update-consent`, `/oauth2/revoke`, client updates and deletion, user deletion) and
- * session ends do not call it.
+ * connection. Better Auth's own endpoints that change a grant (`/oauth2/delete-consent`, `/oauth2/update-consent`,
+ * `/oauth2/revoke`, client updates and deletion, user deletion) and session ends do not call it.
  */
 // Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
 export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
