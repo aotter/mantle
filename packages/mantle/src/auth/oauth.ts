@@ -345,11 +345,13 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
             session: { delete: { before } },
             account: { create: { before }, update: { before } },
             // A reset link is checked before its row is deleted; an OTP row is consumed before its code is checked, so an OTP
-            // reset tells at its session or credential write.
+            // reset tells at its session or credential write, for the user named here: before Better Auth's own lookup, so an
+            // email or phone change during the request cannot move the tell off the account it resets.
             verification: {
               delete: {
                 before: async (data: unknown, ctx: EndingContext | null) => {
                   if (ctx?.path === "/reset-password") await before(data, ctx);
+                  else if (ctx && ENDING.includes(ctx.path ?? "")) await actingUser(ctx);
                 },
               },
             },
