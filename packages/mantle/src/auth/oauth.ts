@@ -284,7 +284,6 @@ async function actingUser(ctx: EndingContext) {
           ? ctx.context.session?.user.id
           : undefined
         : await endingUser(ctx).finally(() => resolving.delete(ctx.context));
-    resolving.delete(ctx.context);
     // Only a resolved user is kept: a later write may still name one.
     if (typeof userId === "string" && userId) acting.set(ctx.context, userId);
   }
@@ -320,12 +319,10 @@ const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
  * `onGrantEnded(userId, clientId?)` is told (perhaps more than once) before any of these, or a disconnect through
  * `oauthConsents`, ends a user's grants (one client's, or all with no `clientId`): before the action's first write, with
  * the user Better Auth acts on. If it throws, the request fails and nothing is ended. It can run for a request that then
- * fails or is refused: treat it
- * as "stop answering from your own record until you know the change is over", never as proof the grant is gone; a fresh
- * read during the request can still see the grant. It can run inside Better Auth's transaction: read the database there
- * through `getCurrentAdapter` (`@better-auth/core/context`), never a second connection.
- * Better Auth's own endpoints that change a grant
- * (`/oauth2/delete-consent`, `/oauth2/update-consent`, `/oauth2/revoke`, client updates and deletion, user deletion) and
+ * fails or is refused: treat it as "stop answering from your own record until you know the change is over", never as
+ * proof the grant is gone; a fresh read during the request can still see the grant. It can run inside Better Auth's
+ * transaction: read the database there through `getCurrentAdapter` (`@better-auth/core/context`), never a second
+ * connection. Better Auth's own endpoints that change a grant (`/oauth2/delete-consent`, `/oauth2/update-consent`, `/oauth2/revoke`, client updates and deletion, user deletion) and
  * session ends do not call it.
  */
 // Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
