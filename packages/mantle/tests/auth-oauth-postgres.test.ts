@@ -379,13 +379,16 @@ const url = process.env.MANTLE_NEXT_BUN_PG_URL;
       for (const ddl of authSchemaSql(options, "postgres")) await sql.unsafe(ddl);
       auth = betterAuth(options);
       const context = await auth.$context;
-      const user = await context.internalAdapter.createUser({
-        email: "phone@example.test",
-        name: "Phone",
-        emailVerified: true,
-        phoneNumber: "+886900000001",
-        phoneNumberVerified: true,
-      });
+      const user = await context.internalAdapter.createUser(
+        {
+          email: "phone@example.test",
+          name: "Phone",
+          emailVerified: true,
+          phoneNumber: "+886900000001",
+          phoneNumberVerified: true,
+        },
+        { method: "admin" } as never,
+      );
       await context.internalAdapter.linkAccount({
         userId: user.id,
         providerId: "credential",

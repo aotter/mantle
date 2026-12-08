@@ -270,21 +270,21 @@ const RESETS = [
 const ENDING = [...RESETS, "/change-password", "/admin/ban-user", "/admin/update-user", "/admin/revoke-user-sessions"];
 type EndingContext = { path?: string; body?: unknown; query?: unknown; context: AuthContext };
 // Per request: Better Auth shares `ctx.context` between an endpoint's database hooks and its after hooks.
-/** The user an ending action acts on, resolved at its first write (Better Auth consumes a reset token); null for none. */
-const acting = new WeakMap<object, string | null>();
+/** The user an ending action acts on, resolved at its first write that names one. */
+const acting = new WeakMap<object, string>();
 const toldOf = new WeakMap<object, Set<string>>();
 async function actingUser(ctx: EndingContext) {
   if (!acting.has(ctx.context)) {
-    acting.set(ctx.context, null);
     const userId =
       ctx.path === "/change-password"
         ? (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
           ? ctx.context.session?.user.id
           : undefined
         : await endingUser(ctx);
+    // Only a resolved user is kept: a later write may still name one.
     if (typeof userId === "string" && userId) acting.set(ctx.context, userId);
   }
-  return acting.get(ctx.context) ?? undefined;
+  return acting.get(ctx.context);
 }
 /** Tells the host of each user once per request. */
 async function tell(ctx: EndingContext, userId: string) {
@@ -292,7 +292,12 @@ async function tell(ctx: EndingContext, userId: string) {
   toldOf.set(ctx.context, told);
   if (told.has(userId)) return;
   told.add(userId);
-  await grantEnded(ctx.context, userId);
+  try {
+    await grantEnded(ctx.context, userId);
+  } catch (error) {
+    told.delete(userId);
+    throw error;
+  }
 }
 /** Better Auth's email-proof sign-ins: on an unverified user they delete its accounts and sessions (revokeUnprovenAccountAccess). */
 const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
@@ -429,8 +434,10 @@ async function endingUser(ctx: EndingContext): Promise<unknown> {
           })
         )?.id
       : undefined;
-  if (path === "/admin/update-user") return body?.data?.banned === true ? body.userId : undefined;
-  return body?.userId;
+  // Better Auth coerces an admin body's userId to a string.
+  const userId = typeof body?.userId === "number" ? String(body.userId) : body?.userId;
+  if (path === "/admin/update-user") return body?.data?.banned === true ? userId : undefined;
+  return userId;
 }
 
 /** The email a magic-link token names, read without consuming it; the token is stored as the magic-link plugin's `storeToken` says. */

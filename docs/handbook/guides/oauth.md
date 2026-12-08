@@ -223,12 +223,16 @@ Database failures remain server errors, rather than silently authenticating.
 
 `oauthGrantRevocation({ onGrantEnded })` calls `onGrantEnded(userId, clientId?)`
 before any of these events, or a disconnect (which names its client), ends a
-user's grants. If it throws, the request fails and nothing ends. It runs before
-Better Auth checks the request, and can run more than once, so it also runs for a
-request that then fails or is refused: treat it as a reason to check the stored
-grant again, never as proof that the grant ended. A host that answers from its own
-record of live grants, such as a copy kept close to its requests, uses it to stop
-answering from that record. Better Auth's own endpoints that change a grant
+user's grants. It runs before the action's first database write, with the user
+Better Auth acts on. If it throws, the request fails and nothing ends. It can run
+more than once, and also for a request that then fails, such as a wrong reset
+code: treat it as a reason to stop answering from a stored record until the change
+is over, never as proof that the grant ended. A host that answers from its own
+record of live grants, such as a copy kept close to its requests, uses it that way.
+It can run inside Better Auth's transaction, and anyone who knows an email address
+or phone number can trigger it: keep it short, and read the database there only
+through `getCurrentAdapter` from `@better-auth/core/context`, never a second
+connection. Better Auth's own endpoints that change a grant
 (`/oauth2/delete-consent`, `/oauth2/update-consent`, `/oauth2/revoke`, client
 updates and deletion, user deletion) and session ends do not call it; such a host
 hooks or disables them itself.
