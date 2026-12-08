@@ -1069,10 +1069,9 @@ describe("OAuth grant revocation and consent routes", () => {
         // Past the allowed attempts Better Auth deletes the OTP row before refusing.
         "wrong-otp",
         async ({ email }) => {
-          await resetOtp(email);
+          const otp = (await resetOtp(email)) === "000000" ? "111111" : "000000";
           let last!: Response;
-          for (let i = 0; i < 4; i++)
-            last = await app.post("/email-otp/reset-password", { email, otp: "000000", password });
+          for (let i = 0; i < 4; i++) last = await app.post("/email-otp/reset-password", { email, otp, password });
           return last;
         },
       ],
