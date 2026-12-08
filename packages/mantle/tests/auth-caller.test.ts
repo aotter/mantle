@@ -922,7 +922,8 @@ describe("OAuth grant revocation and consent routes", () => {
     expect((await refresh(deleted.body.refresh_token)).status).toBe(400);
   });
   test("password resets, admin bans, session revocation and password changes end a user's grants for good", async () => {
-    const app = await makeApp(),
+    const told: string[] = [];
+    const app = await makeApp({ onGrantEnded: userId => void told.push(userId) }),
       root = await app.signIn("root@example.test");
     app.sqlite.run("UPDATE user SET role = 'admin' WHERE id = ?", [root.userId]);
     const asAdmin = (path: string, body: object) => app.post(path, body, { cookie: root.cookie });
@@ -1019,6 +1020,7 @@ describe("OAuth grant revocation and consent routes", () => {
       expect(codes(), name).toEqual({ n: 1 });
       const ended = await end({ userId, email, cookie });
       expect(ended.status, name).toBe(200);
+      expect(told, name).toContain(userId);
       // Better Auth replaces the current session of a password change with a new one; every other session ends.
       const current = name === "change" ? cookieOf(ended) : null;
       if (name.endsWith("ban")) expect((await asAdmin("/admin/unban-user", { userId })).status).toBe(200);
@@ -1120,7 +1122,8 @@ describe("OAuth grant revocation and consent routes", () => {
 
   test("an email OTP or magic-link sign-in that proves an unverified address ends the grants of whoever signed it up first", async () => {
     for (const store of ["plain", "hashed"] as const) {
-      const app = await makeApp({ magicLinkStore: store });
+      const told: string[] = [];
+      const app = await makeApp({ magicLinkStore: store, onGrantEnded: userId => void told.push(userId) });
       const cookieOf = (response: Response) =>
         response.headers
           .getSetCookie()
@@ -1171,6 +1174,7 @@ describe("OAuth grant revocation and consent routes", () => {
         expect(pending.location, name).toStartWith(REDIRECT);
         const proved = await prove(email);
         expect(proved.status, name).toBe(kind === "link-redirect" ? 302 : 200);
+        expect(told, name).toContain(userId);
         expect(app.sqlite.query("SELECT emailVerified AS v FROM user WHERE id = ?").get(userId), name).toEqual({
           v: 1,
         });

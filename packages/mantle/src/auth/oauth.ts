@@ -1,6 +1,7 @@
 /** Optional provider integration. Better Auth owns signatures, PKCE, redirects and token rotation. */
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "@better-auth/core";
 import { createAuthMiddleware } from "@better-auth/core/api";
+import { APIError } from "@better-auth/core/error";
 import type { oauthProvider } from "@better-auth/oauth-provider";
 import { isBanned, type AuthInstance } from "./caller.js";
 import { nativeAuthRead } from "./adapter.js";
@@ -252,12 +253,13 @@ type GrantRevocationOptions = {
   managedGrants?: boolean;
   onGrantEnded?: (userId: string, clientId?: string) => Promise<void> | void;
 };
-const grantEnded = (context: AuthContext, userId: string, clientId?: string) =>
+const hostTold = (context: AuthContext) =>
   (
     context.options.plugins?.find(plugin => plugin.id === OAUTH_GRANT_REVOCATION) as
       | { options?: GrantRevocationOptions }
       | undefined
-  )?.options?.onGrantEnded?.(userId, clientId);
+  )?.options?.onGrantEnded;
+const grantEnded = (context: AuthContext, userId: string, clientId?: string) => hostTold(context)?.(userId, clientId);
 /** Password resets (all channels) and an admin password change: the old credential may be compromised, so every session ends too. */
 const RESETS = [
   "/reset-password",
@@ -281,11 +283,14 @@ const PROVING = ["/sign-in/email-otp", "/magic-link/verify"];
  * `managedGrants: true` opts in to managed grants (`issueManagedGrant`): it declares their table, so `schema.sql` gains it, and
  * the same events, and a disconnect, end them. Sign-out and session expiry do not.
  *
- * `onGrantEnded(userId, clientId?)` is told (perhaps more than once) before any of these ends a user's grants (one client's, or all with no
- * `clientId`); if it throws, the request fails and nothing is ended. It can come before an action that then fails, so treat
- * it as "check the stored record again", never as proof the grant is gone. A host that keeps its own record of live grants
- * uses it to stop answering from that record.
+ * `onGrantEnded(userId, clientId?)` is told (perhaps more than once) before any of these, or a disconnect through
+ * `oauthConsents`, ends a user's grants (one client's, or all with no `clientId`); if it throws, the request fails and
+ * nothing is ended. It runs before Better Auth checks the request, so also for one that then fails or is refused: treat it
+ * as "check the stored record again", never as proof the grant is gone. Better Auth's own endpoints that change a grant
+ * (`/oauth2/delete-consent`, `/oauth2/update-consent`, `/oauth2/revoke`, client updates and deletion, user deletion) and
+ * session ends do not call it.
  */
+// Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
 export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
   return {
     id: OAUTH_GRANT_REVOCATION,
@@ -302,7 +307,17 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
               const { getSessionFromCtx } = await import("better-auth/api");
               return (await getSessionFromCtx(ctx))?.user.id;
             });
-            if (typeof userId !== "string" || !userId) return;
+            if (typeof userId !== "string" || !userId) {
+              // A password change that signs out other devices but whose user could not be read here: the endpoint may
+              // still read it and succeed, so a configured host must not miss it.
+              if (
+                ctx.path === "/change-password" &&
+                (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true &&
+                hostTold(ctx.context)
+              )
+                throw new APIError("UNAUTHORIZED");
+              return;
+            }
             await grantEnded(ctx.context, userId);
             return { context: { [ENDING_USER]: userId } };
           }),
@@ -334,11 +349,19 @@ export function oauthGrantRevocation(options: GrantRevocationOptions = {}) {
             const returned = ctx.context.returned,
               path = ctx.path ?? "";
             if (returned instanceof Error || (returned instanceof Response && !returned.ok)) return;
-            const userId = (ctx as { [ENDING_USER]?: unknown })[ENDING_USER];
+            const told = (ctx as { [ENDING_USER]?: unknown })[ENDING_USER];
+            // Told in the before hook, or (a session the before hook could not read, with no host to tell) read now.
+            const userId =
+              told ??
+              (path === "/change-password" &&
+              (ctx.body as { revokeOtherSessions?: unknown } | undefined)?.revokeOtherSessions === true
+                ? (ctx.context.session?.user.id ?? (returned as { user?: { id?: unknown } } | null)?.user?.id)
+                : undefined);
             if (typeof userId !== "string" || !userId) return;
             // Sessions first: a live session (perhaps the attacker's) could otherwise authorize a new grant after endGrants.
             if (RESETS.includes(path)) await ctx.context.internalAdapter.deleteUserSessions(userId);
-            await endGrants(ctx.context, userId);
+            // Already told before the action committed: telling again could fail and leave its grants live.
+            await endGrants(ctx.context, userId, undefined, told === undefined);
           }),
         },
       ],
@@ -447,8 +470,8 @@ const MANAGED_SCHEMA = {
 } satisfies BetterAuthPlugin["schema"];
 
 /** Ends a user's grants (for one client, or all): consents, managed grants, tokens and unredeemed authorization codes. */
-async function endGrants(context: AuthContext, userId: string, clientId?: string) {
-  await grantEnded(context, userId, clientId);
+async function endGrants(context: AuthContext, userId: string, clientId?: string, tell = true) {
+  if (tell) await grantEnded(context, userId, clientId);
   const db = context.adapter;
   const where = [pair("userId", userId), ...(clientId ? [pair("clientId", clientId)] : [])];
   // Delete first: even if cleanup fails, every issued JWT fails the live-grant check immediately.
