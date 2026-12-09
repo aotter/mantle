@@ -768,6 +768,16 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
             bothEnumAndOneOf: { type: "string", enum: ["a", "b"], oneOf: [{ const: "a" }] },
             dupOneOf: { type: "integer", oneOf: [{ minimum: 0 }, { maximum: 10 }] },
             refChoice: { type: "string", $ref: "#/$defs/choice" },
+            pctRefChoice: { type: "string", $ref: "#/$defs/%63hoice" },
+            dateOrTimestamp: {
+              type: "string",
+              oneOf: [
+                { type: "string", format: "date" },
+                { type: "string", format: "date-time" },
+              ],
+            },
+            optNote: { type: "string" },
+            optNum: { type: "integer" },
             priority: { type: "integer", minimum: 1, maximum: 5 },
             boundedFloat: { type: "number", exclusiveMaximum: 9007199254740996 },
             cents: { type: "number", multipleOf: 0.01 },
@@ -787,15 +797,19 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
         insert: {
           schema: "strict_outbox",
           values: {
-            eventState: "CASE WHEN NEW.amount > 0 THEN 'pending' ELSE 'delivered' END",
+            eventState: "CASE WHEN TRUE THEN 'pending' ELSE NULL END",
             kind: "COALESCE(NULL, 'order.created')",
             intChoice: "2",
             bothEnumAndOneOf: "'a'",
             refChoice: "'a'",
+            pctRefChoice: "'a'",
+            dateOrTimestamp: "'2026-12-09'",
+            optNote: "CASE WHEN NEW.amount > 0 THEN 'note' END",
+            optNum: "NULL",
             priority: "3",
             cents: "10000000.03",
             code: "'ABC'",
-            tag: "'ab'",
+            tag: "COALESCE(NEW.notes, NULL)",
             optState: "CASE WHEN TRUE THEN 'pending' END",
             nullableState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
           },
@@ -835,6 +849,20 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
       [
         "local $ref enum enforced",
         { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", refChoice: "'b'" },
+      ],
+      [
+        "percent-encoded local $ref enum enforced",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", pctRefChoice: "'b'" },
+      ],
+      [
+        "oneOf date vs date-time rejects invalid string",
+        {
+          eventState: "'pending'",
+          kind: "'order.created'",
+          priority: "1",
+          code: "'ABC'",
+          dateOrTimestamp: "'2026-02-30'",
+        },
       ],
       [
         "minimum violated by negative literal",
@@ -916,6 +944,37 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     ]);
     expect(surrogateWhen.ok).toBe(false);
     if (!surrogateWhen.ok) expect(surrogateWhen.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+
+    // Deep shared-$ref oneOf DAG stays linear via memoization (depth 30 would be 2^30 without memoization)
+    const defs: Record<string, unknown> = { base: { type: "integer" } };
+    let ref = "#/$defs/base";
+    for (let i = 0; i < 30; i++) {
+      defs[`step${i}`] = {
+        oneOf: [
+          { $ref: ref, minimum: 0 },
+          { $ref: ref, exclusiveMaximum: 0 },
+        ],
+      };
+      ref = `#/$defs/step${i}`;
+    }
+    const deepDag = await compile([
+      ordersSchema(),
+      doc("Schema", "deep_dag", {
+        title: "Deep DAG",
+        lifecycle: "operational",
+        schema: {
+          $defs: defs,
+          type: "object",
+          required: ["value"],
+          properties: { value: { type: "integer", $ref: ref } },
+        },
+      }),
+      doc("Trigger", "t-dag", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: { schema: "deep_dag", values: { value: "1" } },
+      }),
+    ]);
+    expect(deepDag.ok).toBe(true);
   });
 
   it("enforces strict scope matching and x-mantle-ref rules", async () => {

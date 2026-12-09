@@ -4,9 +4,11 @@
  *
  * Pure module: no parser import, no I/O, no runtime side effects.
  */
+import { encodeDate, encodeTimestamptz } from "../../../../kernel/scalars.js";
 import type { DbTriggerEvent, JsonSchema } from "../model/ManifestGrammar.js";
 import { CHECK_FUNCTIONS, notNullColumns, storageColumns, type SqlNode, type SqlSchemaDef } from "../model/SqlIr.js";
 import { fnv } from "./PlanFingerprint.js";
+import { lookupLocalRef } from "./RootRefChain.js";
 import { parseNumeric } from "./SqlTypes.js";
 
 /** Native & internal storage columns that `insert.values` may never supply (compiler fills or forbids them). */
@@ -433,7 +435,8 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
       const whens: SqlNode[] = c.args ?? [];
       if (!whens.length) return fail("CASE requires at least one WHEN branch");
       let resultType: ExprTypeInfo | undefined;
-      let nullable = !c.defresult && !hasUnconditionalTrueWhen(c);
+      let nullable = false;
+      let reachedUnconditional = false;
       for (const w of whens) {
         const cw = w.CaseWhen;
         if (!cw) return fail("invalid CASE branch");
@@ -450,7 +453,12 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         }
         const thenRes = visit(cw.result, false);
         if (!thenRes.ok) return thenRes;
-        nullable ||= thenRes.info.nullable;
+        const isStaticFalse = !argRes && cw.expr?.A_Const?.boolval?.boolval === false;
+        const isStaticTrue = !argRes && cw.expr?.A_Const?.boolval?.boolval === true;
+        if (!reachedUnconditional && !isStaticFalse) {
+          nullable ||= thenRes.info.nullable;
+        }
+        if (isStaticTrue) reachedUnconditional = true;
         if (!resultType) {
           resultType = thenRes.info;
         } else if (resultType.type === "json" && thenRes.info.type === "json") {
@@ -464,7 +472,9 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
       if (c.defresult) {
         const elseRes = visit(c.defresult, false);
         if (!elseRes.ok) return elseRes;
-        nullable ||= elseRes.info.nullable;
+        if (!reachedUnconditional) {
+          nullable ||= elseRes.info.nullable;
+        }
         if (resultType) {
           if (resultType.type === "json" && elseRes.info.type === "json") {
             resultType = { type: "json", nullable };
@@ -476,6 +486,8 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         } else {
           resultType = elseRes.info;
         }
+      } else if (!reachedUnconditional) {
+        nullable = true;
       }
       if (!resultType || resultType.type === "null") {
         return fail("CASE must produce a typed value");
@@ -540,11 +552,6 @@ export function validateBooleanTriggerExpr(node: SqlNode | undefined, opts: Expr
   return undefined;
 }
 
-function hasUnconditionalTrueWhen(caseExpr: SqlNode): boolean {
-  if (caseExpr.arg) return false;
-  return (caseExpr.args ?? []).some((w: SqlNode) => w?.CaseWhen?.expr?.A_Const?.boolval?.boolval === true);
-}
-
 type StaticLiteral =
   | { readonly kind: "null" }
   | { readonly kind: "string"; readonly value: string }
@@ -603,30 +610,34 @@ function collectStaticValueLiterals(node: SqlNode | undefined, allowNullOutput: 
   }
   if (node?.CaseExpr) {
     const out: StaticLiteral[] = [];
+    const isSearched = !node.CaseExpr.arg;
+    let reachedUnconditional = false;
     for (const w of node.CaseExpr.args ?? []) {
-      if (w?.CaseWhen) out.push(...collectStaticValueLiterals(w.CaseWhen.result, allowNullOutput));
+      const cw = w?.CaseWhen;
+      if (!cw) continue;
+      if (isSearched && cw.expr?.A_Const?.boolval?.boolval === false) continue;
+      out.push(...collectStaticValueLiterals(cw.result, allowNullOutput));
+      if (isSearched && cw.expr?.A_Const?.boolval?.boolval === true) {
+        reachedUnconditional = true;
+        break;
+      }
     }
-    if (node.CaseExpr.defresult) {
-      out.push(...collectStaticValueLiterals(node.CaseExpr.defresult, allowNullOutput));
-    } else if (allowNullOutput && !hasUnconditionalTrueWhen(node.CaseExpr)) {
-      out.push({ kind: "null" });
+    if (!reachedUnconditional) {
+      if (node.CaseExpr.defresult) {
+        out.push(...collectStaticValueLiterals(node.CaseExpr.defresult, allowNullOutput));
+      } else if (allowNullOutput) {
+        out.push({ kind: "null" });
+      }
     }
     return out;
   }
   return [];
 }
 
-function resolveLocalRef(root: JsonSchema | undefined, ref: string): JsonSchema | undefined {
-  if (!root || !ref.startsWith("#")) return undefined;
+function resolvePropertyRef(root: JsonSchema | undefined, ref: string): JsonSchema | undefined {
+  if (!root) return undefined;
   if (ref === "#") return root;
-  if (!ref.startsWith("#/")) return undefined;
-  let cur: unknown = root;
-  for (const seg of ref.slice(2).split("/")) {
-    const key = seg.replace(/~1/g, "/").replace(/~0/g, "~");
-    if (!cur || typeof cur !== "object" || !Object.hasOwn(cur, key)) return undefined;
-    cur = (cur as Record<string, unknown>)[key];
-  }
-  return cur && typeof cur === "object" ? (cur as JsonSchema) : undefined;
+  return lookupLocalRef(root, ref);
 }
 
 function literalMatchesType(lit: StaticLiteral, schemaType: string): boolean {
@@ -707,112 +718,151 @@ function formatStaticLiteral(lit: StaticLiteral): string {
 function validateStaticLiteralAgainstSchema(
   lit: StaticLiteral,
   propSchema: JsonSchema,
-  rootSchema?: JsonSchema,
-  seenRefs: ReadonlySet<string> = new Set(),
+  rootSchema: JsonSchema | undefined,
+  isRoot: boolean,
+  memoRoot: Map<JsonSchema, string | undefined>,
+  memoBranch: Map<JsonSchema, string | undefined>,
+  active: Set<JsonSchema>,
 ): string | undefined {
-  if (lit.kind === "null" && propSchema.nullable) return undefined;
+  const memo = isRoot ? memoRoot : memoBranch;
+  if (memo.has(propSchema)) return memo.get(propSchema);
+  if (active.has(propSchema)) return undefined;
+  active.add(propSchema);
 
-  if (typeof propSchema.$ref === "string" && !seenRefs.has(propSchema.$ref)) {
-    const resolved = resolveLocalRef(rootSchema, propSchema.$ref);
-    if (resolved) {
-      const nextSeen = new Set(seenRefs);
-      nextSeen.add(propSchema.$ref);
-      const refProblem = validateStaticLiteralAgainstSchema(lit, resolved, rootSchema, nextSeen);
-      if (refProblem) return refProblem;
-    }
-  }
+  const run = (): string | undefined => {
+    if (lit.kind === "null" && propSchema.nullable) return undefined;
 
-  if (propSchema.type !== undefined) {
-    const types = Array.isArray(propSchema.type) ? propSchema.type : [propSchema.type];
-    if (types.length && !types.some(t => literalMatchesType(lit, t))) {
-      return `literal ${formatStaticLiteral(lit)} does not match type ${types.join(" | ")}`;
+    if (typeof propSchema.$ref === "string") {
+      const resolved = resolvePropertyRef(rootSchema, propSchema.$ref);
+      if (resolved) {
+        const refProblem = validateStaticLiteralAgainstSchema(
+          lit,
+          resolved,
+          rootSchema,
+          isRoot,
+          memoRoot,
+          memoBranch,
+          active,
+        );
+        if (refProblem) return refProblem;
+      }
     }
-  }
 
-  if (propSchema.enum && !propSchema.enum.some(option => literalMatchesJson(lit, option))) {
-    return `literal ${formatStaticLiteral(lit)} is not in enum [${propSchema.enum.map(v => JSON.stringify(v)).join(", ")}]`;
-  }
-  if (propSchema.const !== undefined && !literalMatchesJson(lit, propSchema.const)) {
-    return `literal ${formatStaticLiteral(lit)} violates const ${JSON.stringify(propSchema.const)}`;
-  }
-  if (propSchema.oneOf?.length) {
-    let matches = 0;
-    for (const branch of propSchema.oneOf) {
-      if (!validateStaticLiteralAgainstSchema(lit, branch, rootSchema, seenRefs)) matches++;
+    // At the root of an optional target column, SQL NULL represents an omitted field (not a type mismatch),
+    // while sub-schemas inside oneOf still check `type` so `{ type: "null" }` vs `{ type: "string" }` distinguish cleanly.
+    if (propSchema.type !== undefined && !(isRoot && lit.kind === "null")) {
+      const types = Array.isArray(propSchema.type) ? propSchema.type : [propSchema.type];
+      if (types.length && !types.some(t => literalMatchesType(lit, t))) {
+        return `literal ${formatStaticLiteral(lit)} does not match type ${types.join(" | ")}`;
+      }
     }
-    if (matches !== 1) {
-      return matches === 0
-        ? `literal ${formatStaticLiteral(lit)} does not match any oneOf branch`
-        : `literal ${formatStaticLiteral(lit)} matches ${matches} oneOf branches (must match exactly one)`;
-    }
-  }
 
-  if (lit.kind === "string") {
-    if (/\0|\p{Cs}/u.test(lit.value)) {
-      return "string literal cannot contain NUL or unpaired surrogates";
+    if (propSchema.enum && !propSchema.enum.some(option => literalMatchesJson(lit, option))) {
+      return `literal ${formatStaticLiteral(lit)} is not in enum [${propSchema.enum.map(v => JSON.stringify(v)).join(", ")}]`;
     }
-    const codePoints = [...lit.value].length;
-    if (typeof propSchema.minLength === "number" && codePoints < propSchema.minLength) {
-      return `literal ${JSON.stringify(lit.value)} violates minLength (${propSchema.minLength})`;
+    if (propSchema.const !== undefined && !literalMatchesJson(lit, propSchema.const)) {
+      return `literal ${formatStaticLiteral(lit)} violates const ${JSON.stringify(propSchema.const)}`;
     }
-    if (typeof propSchema.maxLength === "number" && codePoints > propSchema.maxLength) {
-      return `literal ${JSON.stringify(lit.value)} violates maxLength (${propSchema.maxLength})`;
-    }
-    const maxBytes = propSchema["x-mantle-maxBytes"];
-    if (typeof maxBytes === "number" && UTF8.encode(lit.value).length > maxBytes) {
-      return `literal ${JSON.stringify(lit.value)} violates x-mantle-maxBytes (${maxBytes})`;
-    }
-    if (typeof propSchema.pattern === "string") {
-      try {
-        if (!new RegExp(propSchema.pattern).test(lit.value)) {
-          return `literal ${JSON.stringify(lit.value)} does not match pattern ${JSON.stringify(propSchema.pattern)}`;
+    if (propSchema.oneOf?.length) {
+      let matches = 0;
+      for (const branch of propSchema.oneOf) {
+        if (!validateStaticLiteralAgainstSchema(lit, branch, rootSchema, false, memoRoot, memoBranch, active)) {
+          matches++;
         }
-      } catch {
-        // Invalid patterns are already reported by SchemaSpecChecks.
+      }
+      if (matches !== 1) {
+        return matches === 0
+          ? `literal ${formatStaticLiteral(lit)} does not match any oneOf branch`
+          : `literal ${formatStaticLiteral(lit)} matches ${matches} oneOf branches (must match exactly one)`;
       }
     }
-    if (propSchema.format === "email" && !/^[^\s@]+@[^\s@]+$/u.test(lit.value)) {
-      return `literal ${JSON.stringify(lit.value)} is not a valid email`;
-    }
-    if (propSchema.format === "uri") {
-      let ok = false;
-      try {
-        const u = new URL(lit.value);
-        ok = u.protocol === "http:" || u.protocol === "https:";
-      } catch {}
-      if (!ok) return `literal ${JSON.stringify(lit.value)} is not an absolute http/https URI`;
-    }
-  } else if (lit.kind === "integer" || lit.kind === "real") {
-    if (typeof propSchema.minimum === "number" && Number.isFinite(propSchema.minimum)) {
-      if (compareNumericLiteral(lit, propSchema.minimum) < 0) {
-        return `literal ${formatStaticLiteral(lit)} violates minimum (${propSchema.minimum})`;
+
+    if (lit.kind === "string") {
+      if (/\0|\p{Cs}/u.test(lit.value)) {
+        return "string literal cannot contain NUL or unpaired surrogates";
+      }
+      const codePoints = [...lit.value].length;
+      if (typeof propSchema.minLength === "number" && codePoints < propSchema.minLength) {
+        return `literal ${JSON.stringify(lit.value)} violates minLength (${propSchema.minLength})`;
+      }
+      if (typeof propSchema.maxLength === "number" && codePoints > propSchema.maxLength) {
+        return `literal ${JSON.stringify(lit.value)} violates maxLength (${propSchema.maxLength})`;
+      }
+      const maxBytes = propSchema["x-mantle-maxBytes"];
+      if (typeof maxBytes === "number" && UTF8.encode(lit.value).length > maxBytes) {
+        return `literal ${JSON.stringify(lit.value)} violates x-mantle-maxBytes (${maxBytes})`;
+      }
+      if (typeof propSchema.pattern === "string") {
+        try {
+          if (!new RegExp(propSchema.pattern).test(lit.value)) {
+            return `literal ${JSON.stringify(lit.value)} does not match pattern ${JSON.stringify(propSchema.pattern)}`;
+          }
+        } catch {
+          // Invalid patterns are already reported by SchemaSpecChecks.
+        }
+      }
+      if (propSchema.format === "email" && !/^[^\s@]+@[^\s@]+$/u.test(lit.value)) {
+        return `literal ${JSON.stringify(lit.value)} is not a valid email`;
+      }
+      if (propSchema.format === "uri") {
+        let ok = false;
+        try {
+          const u = new URL(lit.value);
+          ok = u.protocol === "http:" || u.protocol === "https:";
+        } catch {}
+        if (!ok) return `literal ${JSON.stringify(lit.value)} is not an absolute http/https URI`;
+      }
+      if (propSchema.format === "date") {
+        try {
+          encodeDate(lit.value);
+        } catch {
+          return `literal ${JSON.stringify(lit.value)} is not a valid date`;
+        }
+      }
+      if (propSchema.format === "date-time") {
+        try {
+          encodeTimestamptz(lit.value);
+        } catch {
+          return `literal ${JSON.stringify(lit.value)} is not a valid date-time`;
+        }
+      }
+    } else if (lit.kind === "integer" || lit.kind === "real") {
+      if (typeof propSchema.minimum === "number" && Number.isFinite(propSchema.minimum)) {
+        if (compareNumericLiteral(lit, propSchema.minimum) < 0) {
+          return `literal ${formatStaticLiteral(lit)} violates minimum (${propSchema.minimum})`;
+        }
+      }
+      if (typeof propSchema.maximum === "number" && Number.isFinite(propSchema.maximum)) {
+        if (compareNumericLiteral(lit, propSchema.maximum) > 0) {
+          return `literal ${formatStaticLiteral(lit)} violates maximum (${propSchema.maximum})`;
+        }
+      }
+      const exclMin = propSchema.exclusiveMinimum;
+      if (typeof exclMin === "number" && Number.isFinite(exclMin)) {
+        if (compareNumericLiteral(lit, exclMin) <= 0) {
+          return `literal ${formatStaticLiteral(lit)} violates exclusiveMinimum (${exclMin})`;
+        }
+      }
+      const exclMax = propSchema.exclusiveMaximum;
+      if (typeof exclMax === "number" && Number.isFinite(exclMax)) {
+        if (compareNumericLiteral(lit, exclMax) >= 0) {
+          return `literal ${formatStaticLiteral(lit)} violates exclusiveMaximum (${exclMax})`;
+        }
+      }
+      const mult = propSchema.multipleOf;
+      if (typeof mult === "number" && Number.isFinite(mult) && mult > 0) {
+        if (!isExactMultipleOf(lit, mult)) {
+          return `literal ${formatStaticLiteral(lit)} violates multipleOf (${mult})`;
+        }
       }
     }
-    if (typeof propSchema.maximum === "number" && Number.isFinite(propSchema.maximum)) {
-      if (compareNumericLiteral(lit, propSchema.maximum) > 0) {
-        return `literal ${formatStaticLiteral(lit)} violates maximum (${propSchema.maximum})`;
-      }
-    }
-    const exclMin = propSchema.exclusiveMinimum;
-    if (typeof exclMin === "number" && Number.isFinite(exclMin)) {
-      if (compareNumericLiteral(lit, exclMin) <= 0) {
-        return `literal ${formatStaticLiteral(lit)} violates exclusiveMinimum (${exclMin})`;
-      }
-    }
-    const exclMax = propSchema.exclusiveMaximum;
-    if (typeof exclMax === "number" && Number.isFinite(exclMax)) {
-      if (compareNumericLiteral(lit, exclMax) >= 0) {
-        return `literal ${formatStaticLiteral(lit)} violates exclusiveMaximum (${exclMax})`;
-      }
-    }
-    const mult = propSchema.multipleOf;
-    if (typeof mult === "number" && Number.isFinite(mult) && mult > 0) {
-      if (!isExactMultipleOf(lit, mult)) {
-        return `literal ${formatStaticLiteral(lit)} violates multipleOf (${mult})`;
-      }
-    }
-  }
-  return undefined;
+    return undefined;
+  };
+
+  const result = run();
+  active.delete(propSchema);
+  memo.set(propSchema, result);
+  return result;
 }
 
 /** Validate one `insert.values.<col>` scalar expression against the target column's type, requiredness, and static schema constraints. */
@@ -852,6 +902,10 @@ export function validateDbTriggerValueExpr(
         lit,
         opts.targetPropertySchema,
         opts.targetRootSchema,
+        true,
+        new Map(),
+        new Map(),
+        new Set(),
       );
       if (constraintProblem) {
         return `${opts.contextLabel}: ${constraintProblem} for '${opts.targetSchemaName}.${opts.targetColumn}'`;
