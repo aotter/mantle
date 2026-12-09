@@ -744,12 +744,15 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     if (!typeMismatch.ok) expect(typeMismatch.diagnostics[0]?.code).toBe("TRIGGER_DB_VALUE_INVALID");
   });
 
-  it("validates static literal values (including COALESCE/CASE branches) against target JSON Schema constraints", async () => {
+  it("validates static literal values (including COALESCE/CASE branches, unary signs, $ref, oneOf, float8 coercion, multipleOf, and lone surrogates) against target JSON Schema constraints", async () => {
     const strictTarget = () =>
       doc("Schema", "strict_outbox", {
         title: "Strict outbox",
         lifecycle: "operational",
         schema: {
+          $defs: {
+            choice: { enum: ["a"] },
+          },
           type: "object",
           additionalProperties: false,
           required: ["eventState", "kind", "priority", "code"],
@@ -761,7 +764,13 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
                 { const: "order.paid", title: "Paid" },
               ],
             },
+            intChoice: { type: "integer", oneOf: [{ const: 1 }, { const: 2 }] },
+            bothEnumAndOneOf: { type: "string", enum: ["a", "b"], oneOf: [{ const: "a" }] },
+            dupOneOf: { type: "integer", oneOf: [{ minimum: 0 }, { maximum: 10 }] },
+            refChoice: { type: "string", $ref: "#/$defs/choice" },
             priority: { type: "integer", minimum: 1, maximum: 5 },
+            boundedFloat: { type: "number", exclusiveMaximum: 9007199254740996 },
+            cents: { type: "number", multipleOf: 0.01 },
             code: { type: "string", minLength: 3, maxLength: 8, pattern: "^[A-Z]+$" },
             tag: { type: "string", "x-mantle-maxBytes": 4 },
             optState: { type: ["string", "null"], enum: ["pending", "delivered"] },
@@ -780,9 +789,14 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
           values: {
             eventState: "CASE WHEN NEW.amount > 0 THEN 'pending' ELSE 'delivered' END",
             kind: "COALESCE(NULL, 'order.created')",
+            intChoice: "2",
+            bothEnumAndOneOf: "'a'",
+            refChoice: "'a'",
             priority: "3",
+            cents: "10000000.03",
             code: "'ABC'",
             tag: "'ab'",
+            optState: "CASE WHEN TRUE THEN 'pending' END",
             nullableState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
           },
         },
@@ -807,16 +821,63 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
       ],
       ["oneOf const mismatch", { eventState: "'pending'", kind: "'order.unknown'", priority: "1", code: "'ABC'" }],
       [
+        "integer oneOf const mismatch",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", intChoice: "3" },
+      ],
+      [
+        "enum + oneOf both enforced",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", bothEnumAndOneOf: "'b'" },
+      ],
+      [
+        "oneOf duplicate branch match rejected",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", dupOneOf: "5" },
+      ],
+      [
+        "local $ref enum enforced",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", refChoice: "'b'" },
+      ],
+      [
         "minimum violated by negative literal",
         { eventState: "'pending'", kind: "'order.created'", priority: "-1", code: "'ABC'" },
       ],
+      [
+        "minimum violated by unary minus over COALESCE",
+        { eventState: "'pending'", kind: "'order.created'", priority: "-COALESCE(NULL, 2)", code: "'ABC'" },
+      ],
+      [
+        "minimum violated by unary plus over CASE",
+        {
+          eventState: "'pending'",
+          kind: "'order.created'",
+          priority: "+(CASE WHEN NEW.flagged THEN -1 ELSE 2 END)",
+          code: "'ABC'",
+        },
+      ],
       ["maximum violated", { eventState: "'pending'", kind: "'order.created'", priority: "9", code: "'ABC'" }],
+      [
+        "integer coerced to float8 violates exclusiveMaximum",
+        {
+          eventState: "'pending'",
+          kind: "'order.created'",
+          priority: "1",
+          code: "'ABC'",
+          boundedFloat: "9007199254740995",
+        },
+      ],
+      [
+        "multipleOf rejects 1e-12 for 0.01",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", cents: "1e-12" },
+      ],
       ["minLength violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'AB'" }],
       ["maxLength violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABCDEFGHI'" }],
       ["pattern violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'abc'" }],
       [
         "x-mantle-maxBytes violated",
         { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", tag: "'你好'" },
+      ],
+      [
+        "unpaired surrogate rejected before parser in insert.values",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", tag: "'\uD800'" },
       ],
       [
         "NULL literal rejected when enum omits null without nullable:true",
@@ -834,7 +895,7 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
       ],
     ];
 
-    for (const [_label, values] of invalidCases) {
+    for (const [label, values] of invalidCases) {
       const res = await compile([
         ordersSchema(),
         strictTarget(),
@@ -843,9 +904,18 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
           insert: { schema: "strict_outbox", values },
         }),
       ]);
-      expect(res.ok).toBe(false);
-      if (!res.ok) expect(res.diagnostics[0]?.code).toBe("TRIGGER_DB_VALUE_INVALID");
+      expect(res.ok, label).toBe(false);
+      if (!res.ok) expect(res.diagnostics[0]?.code, label).toBe("TRIGGER_DB_VALUE_INVALID");
     }
+
+    // Unpaired surrogate also rejected before parser in `when`
+    const surrogateWhen = await compile([
+      ordersSchema({
+        transitionChecks: [{ name: "bad-surrogate", when: "NEW.orderState <> '\uD800'", message: "m" }],
+      }),
+    ]);
+    expect(surrogateWhen.ok).toBe(false);
+    if (!surrogateWhen.ok) expect(surrogateWhen.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
   });
 
   it("enforces strict scope matching and x-mantle-ref rules", async () => {

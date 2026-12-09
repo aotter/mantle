@@ -1165,6 +1165,7 @@ export async function compileLinkedPlan(
         targetType,
         targetRequired,
         targetPropertySchema: propSchema,
+        targetRootSchema: targetSchema.schema,
       });
       if (problem) {
         diagnostics.push(
@@ -1446,6 +1447,9 @@ export async function compileLinkedPlan(
 async function parseTriggerWhen(
   text: string,
 ): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
+  if (/\0|\p{Cs}/u.test(text)) {
+    return { ok: false, message: "SQL expression cannot contain NUL or unpaired Unicode surrogates" };
+  }
   try {
     const wrapped = `SELECT 1 WHERE ${text}`;
     const { stmts } = await parsePgSql(wrapped);
@@ -1472,6 +1476,9 @@ async function parseTriggerWhen(
 async function parseTriggerScalarExpr(
   text: string,
 ): Promise<{ readonly ok: true; readonly expr: SqlNode } | { readonly ok: false; readonly message: string }> {
+  if (/\0|\p{Cs}/u.test(text)) {
+    return { ok: false, message: "SQL expression cannot contain NUL or unpaired Unicode surrogates" };
+  }
   try {
     const wrapped = `SELECT ${text}`;
     const { stmts } = await parsePgSql(wrapped);
