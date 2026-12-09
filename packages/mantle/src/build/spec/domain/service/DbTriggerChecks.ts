@@ -183,13 +183,26 @@ const INT64_MAX = (1n << 63n) - 1n;
  * Check whether an expression is valid in a trigger `when` or `insert.values` context.
  * Mutates `ColumnRef.fields` in place to normalize `[old|new, physicalLowercaseColumn]`.
  */
-export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptions): ExprCheckResult {
+export function checkTriggerExpr(
+  node: SqlNode | undefined,
+  opts: ExprCheckOptions,
+  nullableMap?: WeakMap<SqlNode, boolean>,
+): ExprCheckResult {
   const columns = storageColumns(opts.sourceSchema);
   const fail = (message: string): ExprCheckResult => ({ ok: false, message: `${opts.contextLabel}: ${message}` });
 
+  const record = (n: SqlNode, res: ExprCheckResult): ExprCheckResult => {
+    if (res.ok && nullableMap) nullableMap.set(n, res.info.nullable);
+    return res;
+  };
+
   const visit = (n: SqlNode | undefined, allowNativeTemporal: boolean): ExprCheckResult => {
     if (!n || typeof n !== "object") return fail("expression is empty");
+    const res = visitNode(n, allowNativeTemporal);
+    return record(n, res);
+  };
 
+  const visitNode = (n: SqlNode, allowNativeTemporal: boolean): ExprCheckResult => {
     if (n.A_Const) {
       const c = n.A_Const;
       if (c.isnull === true) return { ok: true, info: { type: "null", nullable: true } };
@@ -453,12 +466,11 @@ export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptio
         }
         const thenRes = visit(cw.result, false);
         if (!thenRes.ok) return thenRes;
-        const isStaticFalse = !argRes && cw.expr?.A_Const?.boolval?.boolval === false;
-        const isStaticTrue = !argRes && cw.expr?.A_Const?.boolval?.boolval === true;
-        if (!reachedUnconditional && !isStaticFalse) {
+        const staticCond = !argRes ? staticBoolConst(cw.expr) : undefined;
+        if (!reachedUnconditional && staticCond !== false) {
           nullable ||= thenRes.info.nullable;
         }
-        if (isStaticTrue) reachedUnconditional = true;
+        if (staticCond === true) reachedUnconditional = true;
         if (!resultType) {
           resultType = thenRes.info;
         } else if (resultType.type === "json" && thenRes.info.type === "json") {
@@ -552,6 +564,11 @@ export function validateBooleanTriggerExpr(node: SqlNode | undefined, opts: Expr
   return undefined;
 }
 
+function staticBoolConst(node: SqlNode | undefined): boolean | undefined {
+  if (!node?.A_Const || node.A_Const.boolval === undefined) return undefined;
+  return node.A_Const.boolval.boolval === true;
+}
+
 type StaticLiteral =
   | { readonly kind: "null" }
   | { readonly kind: "string"; readonly value: string }
@@ -589,13 +606,17 @@ function extractDirectLiteral(node: SqlNode | undefined): StaticLiteral | undefi
   return undefined;
 }
 
-function collectStaticValueLiterals(node: SqlNode | undefined, allowNullOutput: boolean): StaticLiteral[] {
+function collectStaticValueLiterals(
+  node: SqlNode | undefined,
+  allowNullOutput: boolean,
+  nullableMap?: WeakMap<SqlNode, boolean>,
+): StaticLiteral[] {
   const direct = extractDirectLiteral(node);
   if (direct) return direct.kind === "null" && !allowNullOutput ? [] : [direct];
   if (node?.A_Expr?.kind === "AEXPR_OP" && !node.A_Expr.lexpr) {
     const op = node.A_Expr.name?.[0]?.String?.sval;
     if (op === "+" || op === "-") {
-      const inner = collectStaticValueLiterals(node.A_Expr.rexpr, allowNullOutput);
+      const inner = collectStaticValueLiterals(node.A_Expr.rexpr, allowNullOutput, nullableMap);
       return op === "-" ? inner.map(negateStaticLiteral) : inner;
     }
   }
@@ -603,8 +624,10 @@ function collectStaticValueLiterals(node: SqlNode | undefined, allowNullOutput: 
     const args: SqlNode[] = node.CoalesceExpr.args ?? [];
     const out: StaticLiteral[] = [];
     for (let i = 0; i < args.length; i++) {
+      const arg = args[i]!;
       const isLast = i === args.length - 1;
-      out.push(...collectStaticValueLiterals(args[i], isLast && allowNullOutput));
+      out.push(...collectStaticValueLiterals(arg, isLast && allowNullOutput, nullableMap));
+      if (nullableMap?.get(arg) === false) break;
     }
     return out;
   }
@@ -615,16 +638,17 @@ function collectStaticValueLiterals(node: SqlNode | undefined, allowNullOutput: 
     for (const w of node.CaseExpr.args ?? []) {
       const cw = w?.CaseWhen;
       if (!cw) continue;
-      if (isSearched && cw.expr?.A_Const?.boolval?.boolval === false) continue;
-      out.push(...collectStaticValueLiterals(cw.result, allowNullOutput));
-      if (isSearched && cw.expr?.A_Const?.boolval?.boolval === true) {
+      const staticCond = isSearched ? staticBoolConst(cw.expr) : undefined;
+      if (staticCond === false) continue;
+      out.push(...collectStaticValueLiterals(cw.result, allowNullOutput, nullableMap));
+      if (staticCond === true) {
         reachedUnconditional = true;
         break;
       }
     }
     if (!reachedUnconditional) {
       if (node.CaseExpr.defresult) {
-        out.push(...collectStaticValueLiterals(node.CaseExpr.defresult, allowNullOutput));
+        out.push(...collectStaticValueLiterals(node.CaseExpr.defresult, allowNullOutput, nullableMap));
       } else if (allowNullOutput) {
         out.push({ kind: "null" });
       }
@@ -719,12 +743,9 @@ function validateStaticLiteralAgainstSchema(
   lit: StaticLiteral,
   propSchema: JsonSchema,
   rootSchema: JsonSchema | undefined,
-  isRoot: boolean,
-  memoRoot: Map<JsonSchema, string | undefined>,
-  memoBranch: Map<JsonSchema, string | undefined>,
+  memo: Map<JsonSchema, string | undefined>,
   active: Set<JsonSchema>,
 ): string | undefined {
-  const memo = isRoot ? memoRoot : memoBranch;
   if (memo.has(propSchema)) return memo.get(propSchema);
   if (active.has(propSchema)) return undefined;
   active.add(propSchema);
@@ -735,22 +756,12 @@ function validateStaticLiteralAgainstSchema(
     if (typeof propSchema.$ref === "string") {
       const resolved = resolvePropertyRef(rootSchema, propSchema.$ref);
       if (resolved) {
-        const refProblem = validateStaticLiteralAgainstSchema(
-          lit,
-          resolved,
-          rootSchema,
-          isRoot,
-          memoRoot,
-          memoBranch,
-          active,
-        );
+        const refProblem = validateStaticLiteralAgainstSchema(lit, resolved, rootSchema, memo, active);
         if (refProblem) return refProblem;
       }
     }
 
-    // At the root of an optional target column, SQL NULL represents an omitted field (not a type mismatch),
-    // while sub-schemas inside oneOf still check `type` so `{ type: "null" }` vs `{ type: "string" }` distinguish cleanly.
-    if (propSchema.type !== undefined && !(isRoot && lit.kind === "null")) {
+    if (propSchema.type !== undefined) {
       const types = Array.isArray(propSchema.type) ? propSchema.type : [propSchema.type];
       if (types.length && !types.some(t => literalMatchesType(lit, t))) {
         return `literal ${formatStaticLiteral(lit)} does not match type ${types.join(" | ")}`;
@@ -766,7 +777,7 @@ function validateStaticLiteralAgainstSchema(
     if (propSchema.oneOf?.length) {
       let matches = 0;
       for (const branch of propSchema.oneOf) {
-        if (!validateStaticLiteralAgainstSchema(lit, branch, rootSchema, false, memoRoot, memoBranch, active)) {
+        if (!validateStaticLiteralAgainstSchema(lit, branch, rootSchema, memo, active)) {
           matches++;
         }
       }
@@ -873,11 +884,14 @@ export function validateDbTriggerValueExpr(
     readonly targetColumn: string;
     readonly targetType: string;
     readonly targetRequired: boolean;
+    /** Whether the target property is listed in `required` (or is a scope column), even if nullable. */
+    readonly targetInRequired?: boolean;
     readonly targetPropertySchema?: JsonSchema;
     readonly targetRootSchema?: JsonSchema;
   },
 ): string | undefined {
-  const res = checkTriggerExpr(node, opts);
+  const nullableMap = new WeakMap<SqlNode, boolean>();
+  const res = checkTriggerExpr(node, opts, nullableMap);
   if (!res.ok) return res.message;
   const info = res.info;
   if (opts.targetRequired && info.nullable) {
@@ -893,8 +907,11 @@ export function validateDbTriggerValueExpr(
     }
   }
   if (opts.targetPropertySchema) {
-    const literals = collectStaticValueLiterals(node, info.nullable);
+    const inRequired = opts.targetInRequired ?? opts.targetRequired;
+    const literals = collectStaticValueLiterals(node, info.nullable, nullableMap);
     for (const rawLit of literals) {
+      // For an optional column (not in `required`), SQL NULL represents an omitted property (matching Store writes).
+      if (rawLit.kind === "null" && !inRequired) continue;
       // Integer literals written into a floating-point `number` (`real` / `float8`) column convert to IEEE-754 float8 at storage time.
       const lit: StaticLiteral =
         opts.targetType === "real" && rawLit.kind === "integer" ? { kind: "real", num: Number(rawLit.big) } : rawLit;
@@ -902,8 +919,6 @@ export function validateDbTriggerValueExpr(
         lit,
         opts.targetPropertySchema,
         opts.targetRootSchema,
-        true,
-        new Map(),
         new Map(),
         new Set(),
       );

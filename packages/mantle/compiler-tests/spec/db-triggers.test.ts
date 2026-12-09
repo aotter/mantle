@@ -755,7 +755,7 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
           },
           type: "object",
           additionalProperties: false,
-          required: ["eventState", "kind", "priority", "code"],
+          required: ["eventState", "kind", "priority", "code", "reqNullEnum"],
           properties: {
             eventState: { type: "string", enum: ["pending", "delivered"] },
             kind: {
@@ -778,12 +778,15 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
             },
             optNote: { type: "string" },
             optNum: { type: "integer" },
+            optEnum: { type: "string", enum: ["a", "b"] },
+            optOneOf: { type: "string", oneOf: [{ const: "a" }, { const: "b" }] },
+            optConst: { type: "string", const: "a" },
             priority: { type: "integer", minimum: 1, maximum: 5 },
             boundedFloat: { type: "number", exclusiveMaximum: 9007199254740996 },
             cents: { type: "number", multipleOf: 0.01 },
             code: { type: "string", minLength: 3, maxLength: 8, pattern: "^[A-Z]+$" },
             tag: { type: "string", "x-mantle-maxBytes": 4 },
-            optState: { type: ["string", "null"], enum: ["pending", "delivered"] },
+            reqNullEnum: { type: ["string", "null"], enum: ["pending", "delivered"] },
             nullableState: { type: "string", nullable: true, enum: ["pending", "delivered"] },
           },
         },
@@ -797,8 +800,8 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
         insert: {
           schema: "strict_outbox",
           values: {
-            eventState: "CASE WHEN TRUE THEN 'pending' ELSE NULL END",
-            kind: "COALESCE(NULL, 'order.created')",
+            eventState: "CASE WHEN FALSE THEN NULL ELSE 'pending' END",
+            kind: "COALESCE('order.created', 'unreachable-typo')",
             intChoice: "2",
             bothEnumAndOneOf: "'a'",
             refChoice: "'a'",
@@ -806,11 +809,14 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
             dateOrTimestamp: "'2026-12-09'",
             optNote: "CASE WHEN NEW.amount > 0 THEN 'note' END",
             optNum: "NULL",
+            optEnum: "CASE WHEN NEW.amount > 0 THEN 'a' END",
+            optOneOf: "CASE WHEN NEW.amount > 0 THEN 'b' END",
+            optConst: "COALESCE(NEW.notes, NULL)",
             priority: "3",
             cents: "10000000.03",
             code: "'ABC'",
             tag: "COALESCE(NEW.notes, NULL)",
-            optState: "CASE WHEN TRUE THEN 'pending' END",
+            reqNullEnum: "CASE WHEN TRUE THEN 'pending' ELSE NULL END",
             nullableState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
           },
         },
@@ -818,108 +824,52 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     ]);
     expect(valid.ok).toBe(true);
 
+    const baseReq = {
+      eventState: "'pending'",
+      kind: "'order.created'",
+      priority: "1",
+      code: "'ABC'",
+      reqNullEnum: "'pending'",
+    };
     const invalidCases: [string, Record<string, string>][] = [
-      ["enum typo literal", { eventState: "'pendng'", kind: "'order.created'", priority: "1", code: "'ABC'" }],
-      [
-        "enum typo in COALESCE fallback",
-        { eventState: "COALESCE(NEW.notes, 'pendng')", kind: "'order.created'", priority: "1", code: "'ABC'" },
-      ],
+      ["enum typo literal", { ...baseReq, eventState: "'pendng'" }],
+      ["enum typo in COALESCE fallback", { ...baseReq, eventState: "COALESCE(NEW.notes, 'pendng')" }],
       [
         "enum typo in CASE ELSE branch",
-        {
-          eventState: "CASE WHEN NEW.amount > 0 THEN 'pending' ELSE 'typo' END",
-          kind: "'order.created'",
-          priority: "1",
-          code: "'ABC'",
-        },
-      ],
-      ["oneOf const mismatch", { eventState: "'pending'", kind: "'order.unknown'", priority: "1", code: "'ABC'" }],
-      [
-        "integer oneOf const mismatch",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", intChoice: "3" },
+        { ...baseReq, eventState: "CASE WHEN NEW.amount > 0 THEN 'pending' ELSE 'typo' END" },
       ],
       [
-        "enum + oneOf both enforced",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", bothEnumAndOneOf: "'b'" },
+        "optional enum still rejects invalid non-null literal branch",
+        { ...baseReq, optEnum: "CASE WHEN NEW.amount > 0 THEN 'typo' END" },
       ],
-      [
-        "oneOf duplicate branch match rejected",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", dupOneOf: "5" },
-      ],
-      [
-        "local $ref enum enforced",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", refChoice: "'b'" },
-      ],
-      [
-        "percent-encoded local $ref enum enforced",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", pctRefChoice: "'b'" },
-      ],
-      [
-        "oneOf date vs date-time rejects invalid string",
-        {
-          eventState: "'pending'",
-          kind: "'order.created'",
-          priority: "1",
-          code: "'ABC'",
-          dateOrTimestamp: "'2026-02-30'",
-        },
-      ],
-      [
-        "minimum violated by negative literal",
-        { eventState: "'pending'", kind: "'order.created'", priority: "-1", code: "'ABC'" },
-      ],
-      [
-        "minimum violated by unary minus over COALESCE",
-        { eventState: "'pending'", kind: "'order.created'", priority: "-COALESCE(NULL, 2)", code: "'ABC'" },
-      ],
+      ["oneOf const mismatch", { ...baseReq, kind: "'order.unknown'" }],
+      ["integer oneOf const mismatch", { ...baseReq, intChoice: "3" }],
+      ["enum + oneOf both enforced", { ...baseReq, bothEnumAndOneOf: "'b'" }],
+      ["oneOf duplicate branch match rejected", { ...baseReq, dupOneOf: "5" }],
+      ["local $ref enum enforced", { ...baseReq, refChoice: "'b'" }],
+      ["percent-encoded local $ref enum enforced", { ...baseReq, pctRefChoice: "'b'" }],
+      ["oneOf date vs date-time rejects invalid string", { ...baseReq, dateOrTimestamp: "'2026-02-30'" }],
+      ["minimum violated by negative literal", { ...baseReq, priority: "-1" }],
+      ["minimum violated by unary minus over COALESCE", { ...baseReq, priority: "-COALESCE(NULL, 2)" }],
       [
         "minimum violated by unary plus over CASE",
-        {
-          eventState: "'pending'",
-          kind: "'order.created'",
-          priority: "+(CASE WHEN NEW.flagged THEN -1 ELSE 2 END)",
-          code: "'ABC'",
-        },
+        { ...baseReq, priority: "+(CASE WHEN NEW.flagged THEN -1 ELSE 2 END)" },
       ],
-      ["maximum violated", { eventState: "'pending'", kind: "'order.created'", priority: "9", code: "'ABC'" }],
+      ["maximum violated", { ...baseReq, priority: "9" }],
+      ["integer coerced to float8 violates exclusiveMaximum", { ...baseReq, boundedFloat: "9007199254740995" }],
+      ["multipleOf rejects 1e-12 for 0.01", { ...baseReq, cents: "1e-12" }],
+      ["minLength violated", { ...baseReq, code: "'AB'" }],
+      ["maxLength violated", { ...baseReq, code: "'ABCDEFGHI'" }],
+      ["pattern violated", { ...baseReq, code: "'abc'" }],
+      ["x-mantle-maxBytes violated", { ...baseReq, tag: "'你好'" }],
+      ["unpaired surrogate rejected before parser in insert.values", { ...baseReq, tag: "'\uD800'" }],
       [
-        "integer coerced to float8 violates exclusiveMaximum",
-        {
-          eventState: "'pending'",
-          kind: "'order.created'",
-          priority: "1",
-          code: "'ABC'",
-          boundedFloat: "9007199254740995",
-        },
+        "NULL literal rejected on required field when enum omits null without nullable:true",
+        { ...baseReq, reqNullEnum: "NULL" },
       ],
       [
-        "multipleOf rejects 1e-12 for 0.01",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", cents: "1e-12" },
-      ],
-      ["minLength violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'AB'" }],
-      ["maxLength violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABCDEFGHI'" }],
-      ["pattern violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'abc'" }],
-      [
-        "x-mantle-maxBytes violated",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", tag: "'你好'" },
-      ],
-      [
-        "unpaired surrogate rejected before parser in insert.values",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", tag: "'\uD800'" },
-      ],
-      [
-        "NULL literal rejected when enum omits null without nullable:true",
-        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", optState: "NULL" },
-      ],
-      [
-        "implicit CASE NULL rejected when enum omits null without nullable:true",
-        {
-          eventState: "'pending'",
-          kind: "'order.created'",
-          priority: "1",
-          code: "'ABC'",
-          optState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
-        },
+        "implicit CASE NULL rejected on required field when enum omits null without nullable:true",
+        { ...baseReq, reqNullEnum: "CASE WHEN NEW.amount > 0 THEN 'pending' END" },
       ],
     ];
 

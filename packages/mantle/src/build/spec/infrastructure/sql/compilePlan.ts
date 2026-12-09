@@ -1153,6 +1153,7 @@ export async function compileLinkedPlan(
       const propSchema = targetSchema.schema.properties?.[authoredProp];
       const allowsNull =
         propSchema?.nullable === true || (Array.isArray(propSchema?.type) && propSchema.type.includes("null"));
+      const targetInRequired = requiredLower.has(col) || targetScopeCols.has(col);
       const targetRequired = (requiredLower.has(col) && !allowsNull) || targetScopeCols.has(col);
       const problem = validateDbTriggerValueExpr(parsed.expr, {
         sourceSchemaName: sourceSchema.name,
@@ -1164,6 +1165,7 @@ export async function compileLinkedPlan(
         targetColumn: rawKey,
         targetType,
         targetRequired,
+        targetInRequired,
         targetPropertySchema: propSchema,
         targetRootSchema: targetSchema.schema,
       });
