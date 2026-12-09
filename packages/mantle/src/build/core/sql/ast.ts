@@ -59,3 +59,24 @@ export function writeTarget(ast: N): string | undefined {
 
 export const q = (id: string) => `"${id.replace(/"/g, '""')}"`;
 export const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/** Wrap a trigger expression AST in a single-target SELECT so dialect deparsers can print it. */
+export const triggerSelectAst = (expr: N): N => ({
+  SelectStmt: {
+    targetList: [{ ResTarget: { val: expr } }],
+    limitOption: "LIMIT_OPTION_DEFAULT",
+    op: "SETOP_NONE",
+  },
+});
+
+/** Format a trigger `OLD.<col>` / `NEW.<col>` ColumnRef as double-quoted `OLD."col"` / `NEW."col"`, or `undefined`. */
+export function formatTriggerRowRef(node: N): string | undefined {
+  const f = node.fields;
+  if (f?.length === 2 && f[0]?.String?.sval && f[1]?.String?.sval) {
+    const qual = String(f[0].String.sval).toLowerCase();
+    if (qual === "old" || qual === "new") {
+      return `${qual.toUpperCase()}.${q(String(f[1].String.sval))}`;
+    }
+  }
+  return undefined;
+}

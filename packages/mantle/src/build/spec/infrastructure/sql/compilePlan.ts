@@ -1164,6 +1164,7 @@ export async function compileLinkedPlan(
         targetColumn: rawKey,
         targetType,
         targetRequired,
+        targetPropertySchema: propSchema,
       });
       if (problem) {
         diagnostics.push(

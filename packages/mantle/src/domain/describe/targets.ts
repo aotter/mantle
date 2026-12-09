@@ -10,6 +10,7 @@ import {
 import { canonical } from "../../build/spec/domain/service/PlanFingerprint.js";
 import { mediaDefinitions, publishingInput, publishingTransitions } from "../generated-tools.js";
 import { pathTemplate } from "../../kernel/route-pattern.js";
+import { readSchemaProjection, writeSchemaProjection } from "./target-hash.js";
 
 export interface TargetDefinition {
   id: string;
@@ -315,18 +316,9 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
         });
         generated.push(d);
       }
-  const readSchemasMap = Object.fromEntries(
-    Object.entries(plan.schemas).map(([k, s]) => [
-      k,
-      s.transitionChecks ? (({ transitionChecks: _tc, ...rest }) => rest)(s) : s,
-    ]),
-  );
-  // Writer behavior projection keeps transitionCheck IR (`name`, `when`) without raw source/message churn.
+  const readSchemasMap = Object.fromEntries(Object.entries(plan.schemas).map(([k, s]) => [k, readSchemaProjection(s)]));
   const writeSchemasMap = Object.fromEntries(
-    Object.entries(plan.schemas).map(([k, s]) => [
-      k,
-      s.transitionChecks ? { ...s, transitionChecks: s.transitionChecks.map(({ name, when }) => ({ name, when })) } : s,
-    ]),
+    Object.entries(plan.schemas).map(([k, s]) => [k, writeSchemaProjection(s)]),
   );
   // Optional mounted media tools are included conservatively: the plan does not record router composition.
   for (const tool of mediaDefinitions()) {

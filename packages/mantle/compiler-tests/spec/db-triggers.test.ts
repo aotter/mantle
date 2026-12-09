@@ -744,6 +744,110 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     if (!typeMismatch.ok) expect(typeMismatch.diagnostics[0]?.code).toBe("TRIGGER_DB_VALUE_INVALID");
   });
 
+  it("validates static literal values (including COALESCE/CASE branches) against target JSON Schema constraints", async () => {
+    const strictTarget = () =>
+      doc("Schema", "strict_outbox", {
+        title: "Strict outbox",
+        lifecycle: "operational",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["eventState", "kind", "priority", "code"],
+          properties: {
+            eventState: { type: "string", enum: ["pending", "delivered"] },
+            kind: {
+              oneOf: [
+                { const: "order.created", title: "Created" },
+                { const: "order.paid", title: "Paid" },
+              ],
+            },
+            priority: { type: "integer", minimum: 1, maximum: 5 },
+            code: { type: "string", minLength: 3, maxLength: 8, pattern: "^[A-Z]+$" },
+            tag: { type: "string", "x-mantle-maxBytes": 4 },
+            optState: { type: ["string", "null"], enum: ["pending", "delivered"] },
+            nullableState: { type: "string", nullable: true, enum: ["pending", "delivered"] },
+          },
+        },
+      });
+
+    const valid = await compile([
+      ordersSchema(),
+      strictTarget(),
+      doc("Trigger", "t-ok", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: {
+          schema: "strict_outbox",
+          values: {
+            eventState: "CASE WHEN NEW.amount > 0 THEN 'pending' ELSE 'delivered' END",
+            kind: "COALESCE(NULL, 'order.created')",
+            priority: "3",
+            code: "'ABC'",
+            tag: "'ab'",
+            nullableState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
+          },
+        },
+      }),
+    ]);
+    expect(valid.ok).toBe(true);
+
+    const invalidCases: [string, Record<string, string>][] = [
+      ["enum typo literal", { eventState: "'pendng'", kind: "'order.created'", priority: "1", code: "'ABC'" }],
+      [
+        "enum typo in COALESCE fallback",
+        { eventState: "COALESCE(NEW.notes, 'pendng')", kind: "'order.created'", priority: "1", code: "'ABC'" },
+      ],
+      [
+        "enum typo in CASE ELSE branch",
+        {
+          eventState: "CASE WHEN NEW.amount > 0 THEN 'pending' ELSE 'typo' END",
+          kind: "'order.created'",
+          priority: "1",
+          code: "'ABC'",
+        },
+      ],
+      ["oneOf const mismatch", { eventState: "'pending'", kind: "'order.unknown'", priority: "1", code: "'ABC'" }],
+      [
+        "minimum violated by negative literal",
+        { eventState: "'pending'", kind: "'order.created'", priority: "-1", code: "'ABC'" },
+      ],
+      ["maximum violated", { eventState: "'pending'", kind: "'order.created'", priority: "9", code: "'ABC'" }],
+      ["minLength violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'AB'" }],
+      ["maxLength violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABCDEFGHI'" }],
+      ["pattern violated", { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'abc'" }],
+      [
+        "x-mantle-maxBytes violated",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", tag: "'你好'" },
+      ],
+      [
+        "NULL literal rejected when enum omits null without nullable:true",
+        { eventState: "'pending'", kind: "'order.created'", priority: "1", code: "'ABC'", optState: "NULL" },
+      ],
+      [
+        "implicit CASE NULL rejected when enum omits null without nullable:true",
+        {
+          eventState: "'pending'",
+          kind: "'order.created'",
+          priority: "1",
+          code: "'ABC'",
+          optState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
+        },
+      ],
+    ];
+
+    for (const [_label, values] of invalidCases) {
+      const res = await compile([
+        ordersSchema(),
+        strictTarget(),
+        doc("Trigger", "t-bad", {
+          on: { schema: "orders", events: ["insert"] },
+          insert: { schema: "strict_outbox", values },
+        }),
+      ]);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.diagnostics[0]?.code).toBe("TRIGGER_DB_VALUE_INVALID");
+    }
+  });
+
   it("enforces strict scope matching and x-mantle-ref rules", async () => {
     const scopedOrders = doc("Schema", "orders", {
       title: "Orders",

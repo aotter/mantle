@@ -1,5 +1,5 @@
 import { indexDefinitions } from "../core/sql/storage.js";
-import { q, lit, parenthesized } from "../core/sql/ast.js";
+import { formatTriggerRowRef, lit, parenthesized, q, triggerSelectAst } from "../core/sql/ast.js";
 import { NativeDeparser } from "../core/sql/print.js";
 /** Build-time initial PostgreSQL DDL; applications own migrations. */
 import {
@@ -49,14 +49,7 @@ class PgTriggerDeparser extends NativeDeparser {
     return super.A_Const(n, ctx);
   }
   override ColumnRef(n: SqlNode, ctx: any) {
-    const f = n.fields;
-    if (f?.length === 2 && f[0]?.String?.sval && f[1]?.String?.sval) {
-      const qual = String(f[0].String.sval).toLowerCase();
-      if (qual === "old" || qual === "new") {
-        return `${qual.toUpperCase()}.${q(String(f[1].String.sval))}`;
-      }
-    }
-    return super.ColumnRef(n, ctx);
+    return formatTriggerRowRef(n) ?? super.ColumnRef(n, ctx);
   }
   override FuncCall(n: SqlNode, ctx: any) {
     if (n.funcname?.length === 1 && n.funcname[0]?.String?.sval) {
@@ -72,14 +65,9 @@ class PgTriggerDeparser extends NativeDeparser {
 }
 
 function triggerExprText(expr: SqlNode): string {
-  const select: SqlNode = {
-    SelectStmt: {
-      targetList: [{ ResTarget: { val: expr } }],
-      limitOption: "LIMIT_OPTION_DEFAULT",
-      op: "SETOP_NONE",
-    },
-  };
-  return new PgTriggerDeparser([select] as any, { pretty: false }).deparseQuery().replace(/^SELECT\s+/i, "");
+  return new PgTriggerDeparser([triggerSelectAst(expr)] as any, { pretty: false })
+    .deparseQuery()
+    .replace(/^SELECT\s+/i, "");
 }
 
 // PostgreSQL identifiers are limited to 63 bytes; retain the existing deterministic names.
