@@ -768,6 +768,14 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
             optEnum: { type: "string", enum: ["a", "b"] },
             optOneOf: { type: "string", oneOf: [{ const: "a" }, { const: "b" }] },
             bothEnumAndOneOf: { type: "string", enum: ["a", "b"], oneOf: [{ const: "a", title: "A" }] },
+            constrainedOneOf: {
+              type: "string",
+              enum: ["aa"],
+              oneOf: [
+                { const: "aa", minLength: 2 },
+                { const: "aa", maxLength: 1 },
+              ],
+            },
             optConst: { type: "string", const: "a" },
             reqNullEnum: { type: ["string", "null"], enum: ["pending", "delivered"] },
             nullableState: { type: "string", nullable: true, enum: ["pending", "delivered"] },
@@ -791,6 +799,7 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
             optNote: "CASE WHEN NEW.amount > 0 THEN 'note' END",
             optEnum: "NULL",
             optOneOf: "CASE WHEN NEW.amount > 0 THEN 'b' END",
+            constrainedOneOf: "'aa'",
             optConst: "COALESCE(NEW.notes, NULL)",
             reqNullEnum: "'delivered'",
             nullableState: "NULL",
