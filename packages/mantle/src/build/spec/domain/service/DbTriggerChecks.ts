@@ -603,10 +603,13 @@ function directLiteralEnumConstProblem(lit: DirectLiteral, propSchema: JsonSchem
   if (propSchema.const !== undefined && !literalMatchesJson(lit, propSchema.const)) {
     return `literal ${formatDirectLiteral(lit)} violates const ${JSON.stringify(propSchema.const)}`;
   }
-  if (!propSchema.enum) {
-    const opts = enumOptions(propSchema);
-    if (opts?.length && !opts.some(option => literalMatchesJson(lit, option.value))) {
-      return `literal ${formatDirectLiteral(lit)} is not in allowed options [${opts.map(o => JSON.stringify(o.value)).join(", ")}]`;
+  const opts = propSchema.oneOf ? enumOptions({ oneOf: propSchema.oneOf }) : undefined;
+  if (opts?.length) {
+    const matches = opts.filter(option => literalMatchesJson(lit, option.value)).length;
+    if (matches !== 1) {
+      return matches === 0
+        ? `literal ${formatDirectLiteral(lit)} is not in allowed options [${opts.map(o => JSON.stringify(o.value)).join(", ")}]`
+        : `literal ${formatDirectLiteral(lit)} matches ${matches} oneOf options (must match exactly one)`;
     }
   }
   return undefined;

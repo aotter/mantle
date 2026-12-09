@@ -767,6 +767,7 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
             optNote: { type: "string" },
             optEnum: { type: "string", enum: ["a", "b"] },
             optOneOf: { type: "string", oneOf: [{ const: "a" }, { const: "b" }] },
+            bothEnumAndOneOf: { type: "string", enum: ["a", "b"], oneOf: [{ const: "a", title: "A" }] },
             optConst: { type: "string", const: "a" },
             reqNullEnum: { type: ["string", "null"], enum: ["pending", "delivered"] },
             nullableState: { type: "string", nullable: true, enum: ["pending", "delivered"] },
@@ -809,6 +810,7 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     const invalidCases: [string, Record<string, string>][] = [
       ["enum typo literal", { ...baseReq, eventState: "'pendng'" }],
       ["string-const oneOf (enumOptions) mismatch", { ...baseReq, kind: "'order.unknown'" }],
+      ["sibling enum and string-const oneOf both enforced", { ...baseReq, bothEnumAndOneOf: "'b'" }],
       ["integer enum mismatch", { ...baseReq, tier: "-2" }],
       ["const mismatch", { ...baseReq, fixedTag: "'v2'" }],
       ["optional enum direct literal mismatch", { ...baseReq, optEnum: "'typo'" }],
