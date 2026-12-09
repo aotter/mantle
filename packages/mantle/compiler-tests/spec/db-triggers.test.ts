@@ -868,6 +868,21 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
         { ...baseReq, reqNullEnum: "NULL" },
       ],
       [
+        "NOT BETWEEN 3VL: 5 NOT BETWEEN NULL AND 1 is TRUE so typo branch is reachable and rejected",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 5 NOT BETWEEN (CASE WHEN FALSE THEN 0 END) AND 1 THEN 'typo' ELSE 'pending' END",
+        },
+      ],
+      [
+        "string literal ordering is locale-dependent on PG so 'a' < 'B' branch is not pruned",
+        { ...baseReq, eventState: "CASE WHEN 'a' < 'B' THEN 'typo' ELSE 'pending' END" },
+      ],
+      [
+        "string literal ordering does not hide potential NULL on required column",
+        { ...baseReq, eventState: "CASE WHEN 'a' < 'B' THEN NULL ELSE 'pending' END" },
+      ],
+      [
         "implicit CASE NULL rejected on required field when enum omits null without nullable:true",
         { ...baseReq, reqNullEnum: "CASE WHEN NEW.amount > 0 THEN 'pending' END" },
       ],
@@ -925,6 +940,29 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
       }),
     ]);
     expect(deepDag.ok).toBe(true);
+
+    // Deeply nested simple CASE stays linear via evalCache memoization (depth 25 would be 2^25 without caching)
+    let nestedCase = "0";
+    for (let i = 0; i < 25; i++) {
+      nestedCase = `CASE ${nestedCase} WHEN 1 THEN 1 WHEN 2 THEN 2 ELSE 0 END`;
+    }
+    const deepSimpleCase = await compile([
+      ordersSchema(),
+      doc("Schema", "deep_case", {
+        title: "Deep CASE",
+        lifecycle: "operational",
+        schema: {
+          type: "object",
+          required: ["value"],
+          properties: { value: { type: "integer", minimum: 0 } },
+        },
+      }),
+      doc("Trigger", "t-case", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: { schema: "deep_case", values: { value: nestedCase } },
+      }),
+    ]);
+    expect(deepSimpleCase.ok).toBe(true);
   });
 
   it("enforces strict scope matching and x-mantle-ref rules", async () => {
