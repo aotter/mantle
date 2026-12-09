@@ -744,6 +744,285 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
     if (!typeMismatch.ok) expect(typeMismatch.diagnostics[0]?.code).toBe("TRIGGER_DB_VALUE_INVALID");
   });
 
+  it("validates static literal values (including COALESCE/CASE branches, unary signs, $ref, oneOf, float8 coercion, multipleOf, and lone surrogates) against target JSON Schema constraints", async () => {
+    const strictTarget = () =>
+      doc("Schema", "strict_outbox", {
+        title: "Strict outbox",
+        lifecycle: "operational",
+        schema: {
+          $defs: {
+            choice: { enum: ["a"] },
+          },
+          type: "object",
+          additionalProperties: false,
+          required: ["eventState", "kind", "priority", "code", "reqNullEnum"],
+          properties: {
+            eventState: { type: "string", enum: ["pending", "delivered"] },
+            kind: {
+              oneOf: [
+                { const: "order.created", title: "Created" },
+                { const: "order.paid", title: "Paid" },
+              ],
+            },
+            intChoice: { type: "integer", oneOf: [{ const: 1 }, { const: 2 }] },
+            bothEnumAndOneOf: { type: "string", enum: ["a", "b"], oneOf: [{ const: "a" }] },
+            dupOneOf: { type: "integer", oneOf: [{ minimum: 0 }, { maximum: 10 }] },
+            refChoice: { type: "string", $ref: "#/$defs/choice" },
+            pctRefChoice: { type: "string", $ref: "#/$defs/%63hoice" },
+            dateOrTimestamp: {
+              type: "string",
+              oneOf: [
+                { type: "string", format: "date" },
+                { type: "string", format: "date-time" },
+              ],
+            },
+            optNote: { type: "string" },
+            optNum: { type: "integer" },
+            optEnum: { type: "string", enum: ["a", "b"] },
+            optOneOf: { type: "string", oneOf: [{ const: "a" }, { const: "b" }] },
+            optConst: { type: "string", const: "a" },
+            priority: { type: "integer", minimum: 1, maximum: 5 },
+            boundedFloat: { type: "number", exclusiveMaximum: 9007199254740996 },
+            cents: { type: "number", multipleOf: 0.01 },
+            code: { type: "string", minLength: 3, maxLength: 8, pattern: "^[A-Z]+$" },
+            tag: { type: "string", "x-mantle-maxBytes": 4 },
+            reqNullEnum: { type: ["string", "null"], enum: ["pending", "delivered"] },
+            nullableState: { type: "string", nullable: true, enum: ["pending", "delivered"] },
+          },
+        },
+      });
+
+    const valid = await compile([
+      ordersSchema(),
+      strictTarget(),
+      doc("Trigger", "t-ok", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: {
+          schema: "strict_outbox",
+          values: {
+            eventState: "CASE WHEN NOT FALSE THEN 'pending' ELSE 'unreachable-typo' END",
+            kind: "COALESCE('order.created', 'unreachable-typo')",
+            intChoice: "CASE 1 WHEN 1 THEN 2 ELSE NULL END",
+            bothEnumAndOneOf: "CASE FALSE WHEN TRUE THEN 'unreachable-typo' ELSE 'a' END",
+            refChoice: "'a'",
+            pctRefChoice: "'a'",
+            dateOrTimestamp: "'2026-12-09'",
+            optNote: "CASE WHEN NEW.amount > 0 THEN 'note' END",
+            optNum: "NULL",
+            optEnum: "CASE WHEN NEW.amount > 0 THEN 'a' END",
+            optOneOf: "CASE WHEN NEW.amount > 0 THEN 'b' END",
+            optConst: "COALESCE(NEW.notes, NULL)",
+            priority: "3",
+            cents: "10000000.03",
+            code: "'ABC'",
+            tag: "COALESCE(NEW.notes, NULL)",
+            reqNullEnum: "CASE WHEN FALSE THEN NULL ELSE 'pending' END",
+            nullableState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
+          },
+        },
+      }),
+    ]);
+    expect(valid.ok).toBe(true);
+
+    const baseReq = {
+      eventState: "'pending'",
+      kind: "'order.created'",
+      priority: "1",
+      code: "'ABC'",
+      reqNullEnum: "'pending'",
+    };
+    const invalidCases: [string, Record<string, string>][] = [
+      ["enum typo literal", { ...baseReq, eventState: "'pendng'" }],
+      ["enum typo in COALESCE fallback", { ...baseReq, eventState: "COALESCE(NEW.notes, 'pendng')" }],
+      [
+        "enum typo in CASE ELSE branch",
+        { ...baseReq, eventState: "CASE WHEN NEW.amount > 0 THEN 'pending' ELSE 'typo' END" },
+      ],
+      [
+        "optional enum still rejects invalid non-null literal branch",
+        { ...baseReq, optEnum: "CASE WHEN NEW.amount > 0 THEN 'typo' END" },
+      ],
+      ["oneOf const mismatch", { ...baseReq, kind: "'order.unknown'" }],
+      ["integer oneOf const mismatch", { ...baseReq, intChoice: "3" }],
+      ["enum + oneOf both enforced", { ...baseReq, bothEnumAndOneOf: "'b'" }],
+      ["oneOf duplicate branch match rejected", { ...baseReq, dupOneOf: "5" }],
+      ["local $ref enum enforced", { ...baseReq, refChoice: "'b'" }],
+      ["percent-encoded local $ref enum enforced", { ...baseReq, pctRefChoice: "'b'" }],
+      ["oneOf date vs date-time rejects invalid string", { ...baseReq, dateOrTimestamp: "'2026-02-30'" }],
+      ["minimum violated by negative literal", { ...baseReq, priority: "-1" }],
+      ["minimum violated by unary minus over COALESCE", { ...baseReq, priority: "-COALESCE(NULL, 2)" }],
+      [
+        "minimum violated by unary plus over CASE",
+        { ...baseReq, priority: "+(CASE WHEN NEW.flagged THEN -1 ELSE 2 END)" },
+      ],
+      ["maximum violated", { ...baseReq, priority: "9" }],
+      ["integer coerced to float8 violates exclusiveMaximum", { ...baseReq, boundedFloat: "9007199254740995" }],
+      ["multipleOf rejects 1e-12 for 0.01", { ...baseReq, cents: "1e-12" }],
+      ["minLength violated", { ...baseReq, code: "'AB'" }],
+      ["maxLength violated", { ...baseReq, code: "'ABCDEFGHI'" }],
+      ["pattern violated", { ...baseReq, code: "'abc'" }],
+      ["x-mantle-maxBytes violated", { ...baseReq, tag: "'你好'" }],
+      ["unpaired surrogate rejected before parser in insert.values", { ...baseReq, tag: "'\uD800'" }],
+      [
+        "NULL literal rejected on required field when enum omits null without nullable:true",
+        { ...baseReq, reqNullEnum: "NULL" },
+      ],
+      [
+        "NOT BETWEEN 3VL: 5 NOT BETWEEN NULL AND 1 is TRUE so typo branch is reachable and rejected",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 5 NOT BETWEEN (CASE WHEN FALSE THEN 0 END) AND 1 THEN 'typo' ELSE 'pending' END",
+        },
+      ],
+      [
+        "string literal ordering is locale-dependent on PG so 'a' < 'B' branch is not pruned",
+        { ...baseReq, eventState: "CASE WHEN 'a' < 'B' THEN 'typo' ELSE 'pending' END" },
+      ],
+      [
+        "string literal ordering does not hide potential NULL on required column",
+        { ...baseReq, eventState: "CASE WHEN 'a' < 'B' THEN NULL ELSE 'pending' END" },
+      ],
+      [
+        "float comparison does not prune CASE branch on high-precision decimal literals",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 1.00000000000000011103 < 1.0000000000000002 THEN 'typo' ELSE 'pending' END",
+        },
+      ],
+      [
+        "simple CASE over float literals does not prune ELSE branch",
+        {
+          ...baseReq,
+          eventState: "CASE 1.00000000000000011103 WHEN 1.0000000000000002 THEN 'pending' ELSE 'typo' END",
+        },
+      ],
+      [
+        "float IN does not treat unknown equality as definite non-match",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 1.00000000000000011103 IN (1.0000000000000002) THEN 'typo' ELSE 'pending' END",
+        },
+      ],
+      [
+        "float NOT IN does not prune ELSE branch",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 1.00000000000000011103 NOT IN (1.0000000000000002) THEN 'pending' ELSE 'typo' END",
+        },
+      ],
+      [
+        "implicit CASE NULL rejected on required field when enum omits null without nullable:true",
+        { ...baseReq, reqNullEnum: "CASE WHEN NEW.amount > 0 THEN 'pending' END" },
+      ],
+    ];
+
+    for (const [label, values] of invalidCases) {
+      const res = await compile([
+        ordersSchema(),
+        strictTarget(),
+        doc("Trigger", "t-bad", {
+          on: { schema: "orders", events: ["insert"] },
+          insert: { schema: "strict_outbox", values },
+        }),
+      ]);
+      expect(res.ok, label).toBe(false);
+      if (!res.ok) expect(res.diagnostics[0]?.code, label).toBe("TRIGGER_DB_VALUE_INVALID");
+    }
+
+    // Unpaired surrogate also rejected before parser in `when`
+    const surrogateWhen = await compile([
+      ordersSchema({
+        transitionChecks: [{ name: "bad-surrogate", when: "NEW.orderState <> '\uD800'", message: "m" }],
+      }),
+    ]);
+    expect(surrogateWhen.ok).toBe(false);
+    if (!surrogateWhen.ok) expect(surrogateWhen.diagnostics[0]?.code).toBe("SCHEMA_TRANSITION_CHECK_INVALID");
+
+    // Deep shared-$ref oneOf DAG stays linear via memoization (depth 30 would be 2^30 without memoization)
+    const defs: Record<string, unknown> = { base: { type: "integer" } };
+    let ref = "#/$defs/base";
+    for (let i = 0; i < 30; i++) {
+      defs[`step${i}`] = {
+        oneOf: [
+          { $ref: ref, minimum: 0 },
+          { $ref: ref, exclusiveMaximum: 0 },
+        ],
+      };
+      ref = `#/$defs/step${i}`;
+    }
+    const deepDag = await compile([
+      ordersSchema(),
+      doc("Schema", "deep_dag", {
+        title: "Deep DAG",
+        lifecycle: "operational",
+        schema: {
+          $defs: defs,
+          type: "object",
+          required: ["value"],
+          properties: { value: { type: "integer", $ref: ref } },
+        },
+      }),
+      doc("Trigger", "t-dag", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: { schema: "deep_dag", values: { value: "1" } },
+      }),
+    ]);
+    expect(deepDag.ok).toBe(true);
+
+    // Deeply nested simple CASE stays linear via evalCache memoization (depth 25 would be 2^25 without caching)
+    let nestedCase = "0";
+    for (let i = 0; i < 25; i++) {
+      nestedCase = `CASE ${nestedCase} WHEN 1 THEN 1 WHEN 2 THEN 2 ELSE 0 END`;
+    }
+    const deepSimpleCase = await compile([
+      ordersSchema(),
+      doc("Schema", "deep_case", {
+        title: "Deep CASE",
+        lifecycle: "operational",
+        schema: {
+          type: "object",
+          required: ["value"],
+          properties: { value: { type: "integer", minimum: 0 } },
+        },
+      }),
+      doc("Trigger", "t-case", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: { schema: "deep_case", values: { value: nestedCase } },
+      }),
+    ]);
+    expect(deepSimpleCase.ok).toBe(true);
+
+    // High-precision decimal literals canonicalize to shortest IEEE-754 float8 in both SQLite and PG DDL
+    const hiPrecDocs = [
+      ordersSchema(),
+      doc("Schema", "hi_prec", {
+        title: "High precision",
+        lifecycle: "operational",
+        schema: {
+          type: "object",
+          required: ["v"],
+          properties: { v: { type: "number", minimum: 1.0000000000000002 } },
+        },
+      }),
+      doc("Trigger", "t-prec", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: { schema: "hi_prec", values: { v: "1.00000000000000011103" } },
+      }),
+    ];
+    const hiPrecD1 = await compile(hiPrecDocs);
+    expect(hiPrecD1.ok).toBe(true);
+    if (hiPrecD1.ok) {
+      expect(sqliteSchema(hiPrecD1.plan.schemas, hiPrecD1.plan.dbTriggers).join(";\n")).toContain("1.0000000000000002");
+    }
+    const hiPrecPg = await compile(hiPrecDocs, "postgres");
+    expect(hiPrecPg.ok).toBe(true);
+    if (hiPrecPg.ok) {
+      expect(postgresSchema(hiPrecPg.plan.schemas, hiPrecPg.plan.dbTriggers).join(";\n")).toContain(
+        "CAST(1.0000000000000002 AS pg_catalog.float8)",
+      );
+    }
+  });
+
   it("enforces strict scope matching and x-mantle-ref rules", async () => {
     const scopedOrders = doc("Schema", "orders", {
       title: "Orders",

@@ -1,5 +1,5 @@
 import { indexDefinitions } from "../core/sql/storage.js";
-import { q, lit } from "../core/sql/ast.js";
+import { canonicalFloatSql, formatTriggerRowRef, lit, q, triggerSelectAst } from "../core/sql/ast.js";
 /** Build-time initial SQLite DDL; applications own migrations. */
 import {
   ftsTableName,
@@ -19,27 +19,22 @@ import { SqliteDeparser, print } from "./print.js";
 export type { StorageSchema };
 
 class SqliteTriggerDeparser extends SqliteDeparser {
-  override ColumnRef(n: SqlNode, ctx: any) {
-    const f = n.fields;
-    if (f?.length === 2 && f[0]?.String?.sval && f[1]?.String?.sval) {
-      const qual = String(f[0].String.sval).toLowerCase();
-      if (qual === "old" || qual === "new") {
-        return `${qual.toUpperCase()}.${q(String(f[1].String.sval))}`;
-      }
+  override A_Const(n: SqlNode, ctx: any) {
+    if (n.fval !== undefined) {
+      const raw = String(n.fval.fval);
+      if (!/^-?\d+$/.test(raw)) return canonicalFloatSql(raw);
     }
-    return super.ColumnRef(n, ctx);
+    return super.A_Const(n, ctx);
+  }
+  override ColumnRef(n: SqlNode, ctx: any) {
+    return formatTriggerRowRef(n) ?? super.ColumnRef(n, ctx);
   }
 }
 
 function triggerExprText(expr: SqlNode): string {
-  const select: SqlNode = {
-    SelectStmt: {
-      targetList: [{ ResTarget: { val: expr } }],
-      limitOption: "LIMIT_OPTION_DEFAULT",
-      op: "SETOP_NONE",
-    },
-  };
-  return new SqliteTriggerDeparser([select] as any, { pretty: false }).deparseQuery().replace(/^SELECT\s+/i, "");
+  return new SqliteTriggerDeparser([triggerSelectAst(expr)] as any, { pretty: false })
+    .deparseQuery()
+    .replace(/^SELECT\s+/i, "");
 }
 
 /** `stock >= 0` as IR -> `"new"."stock" >= 0`: the same printer as everything else. */

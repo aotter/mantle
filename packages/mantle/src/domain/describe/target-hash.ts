@@ -10,11 +10,11 @@ export async function hash(value: unknown): Promise<string> {
 }
 
 /** Read-only Schema projection: strips write-only `transitionChecks` so read Views never churn pins (ADR-0048). */
-const readSchemaProjection = (s: PlanSchema | undefined) =>
+export const readSchemaProjection = (s: PlanSchema | undefined) =>
   s?.transitionChecks ? (({ transitionChecks: _tc, ...rest }) => rest)(s) : s;
 
 /** Writer Schema projection: keeps transitionCheck IR (`name`, `when`) without raw source/message text churn. */
-const writeSchemaProjection = (s: PlanSchema | undefined) =>
+export const writeSchemaProjection = (s: PlanSchema | undefined) =>
   s?.transitionChecks ? { ...s, transitionChecks: s.transitionChecks.map(({ name, when }) => ({ name, when })) } : s;
 
 /** DB trigger projection: hashes IR and target INSERT contract (no raw SQL text, no target UPDATE transitionChecks). */
