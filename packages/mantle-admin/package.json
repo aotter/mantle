@@ -142,7 +142,7 @@
   "devDependencies": {
     "@aotter/mantle": "workspace:*",
     "@types/node": "catalog:",
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.2",
     "@types/react-dom": "^19.3.0",
     "playwright": "catalog:",
     "playwright-core": "catalog:",
