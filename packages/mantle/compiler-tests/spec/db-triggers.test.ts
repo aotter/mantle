@@ -800,10 +800,10 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
         insert: {
           schema: "strict_outbox",
           values: {
-            eventState: "CASE WHEN FALSE THEN NULL ELSE 'pending' END",
+            eventState: "CASE WHEN NOT FALSE THEN 'pending' ELSE 'unreachable-typo' END",
             kind: "COALESCE('order.created', 'unreachable-typo')",
-            intChoice: "2",
-            bothEnumAndOneOf: "'a'",
+            intChoice: "CASE 1 WHEN 1 THEN 2 ELSE NULL END",
+            bothEnumAndOneOf: "CASE FALSE WHEN TRUE THEN 'unreachable-typo' ELSE 'a' END",
             refChoice: "'a'",
             pctRefChoice: "'a'",
             dateOrTimestamp: "'2026-12-09'",
@@ -816,7 +816,7 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
             cents: "10000000.03",
             code: "'ABC'",
             tag: "COALESCE(NEW.notes, NULL)",
-            reqNullEnum: "CASE WHEN TRUE THEN 'pending' ELSE NULL END",
+            reqNullEnum: "CASE WHEN FALSE THEN NULL ELSE 'pending' END",
             nullableState: "CASE WHEN NEW.amount > 0 THEN 'pending' END",
           },
         },
