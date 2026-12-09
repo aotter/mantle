@@ -4,11 +4,9 @@
  *
  * Pure module: no parser import, no I/O, no runtime side effects.
  */
-import { encodeDate, encodeTimestamptz } from "../../../../kernel/scalars.js";
-import type { DbTriggerEvent, JsonSchema } from "../model/ManifestGrammar.js";
+import { enumOptions, type DbTriggerEvent, type JsonSchema } from "../model/ManifestGrammar.js";
 import { CHECK_FUNCTIONS, notNullColumns, storageColumns, type SqlNode, type SqlSchemaDef } from "../model/SqlIr.js";
 import { fnv } from "./PlanFingerprint.js";
-import { lookupLocalRef } from "./RootRefChain.js";
 import { parseNumeric } from "./SqlTypes.js";
 
 /** Native & internal storage columns that `insert.values` may never supply (compiler fills or forbids them). */
@@ -183,27 +181,12 @@ const INT64_MAX = (1n << 63n) - 1n;
  * Check whether an expression is valid in a trigger `when` or `insert.values` context.
  * Mutates `ColumnRef.fields` in place to normalize `[old|new, physicalLowercaseColumn]`.
  */
-export function checkTriggerExpr(
-  node: SqlNode | undefined,
-  opts: ExprCheckOptions,
-  nullableMap?: WeakMap<SqlNode, boolean>,
-  evalCache: EvalCache = new WeakMap(),
-): ExprCheckResult {
+export function checkTriggerExpr(node: SqlNode | undefined, opts: ExprCheckOptions): ExprCheckResult {
   const columns = storageColumns(opts.sourceSchema);
   const fail = (message: string): ExprCheckResult => ({ ok: false, message: `${opts.contextLabel}: ${message}` });
 
-  const record = (n: SqlNode, res: ExprCheckResult): ExprCheckResult => {
-    if (res.ok && nullableMap) nullableMap.set(n, res.info.nullable);
-    return res;
-  };
-
   const visit = (n: SqlNode | undefined, allowNativeTemporal: boolean): ExprCheckResult => {
     if (!n || typeof n !== "object") return fail("expression is empty");
-    const res = visitNode(n, allowNativeTemporal);
-    return record(n, res);
-  };
-
-  const visitNode = (n: SqlNode, allowNativeTemporal: boolean): ExprCheckResult => {
     if (n.A_Const) {
       const c = n.A_Const;
       if (c.isnull === true) return { ok: true, info: { type: "null", nullable: true } };
@@ -449,9 +432,7 @@ export function checkTriggerExpr(
       const whens: SqlNode[] = c.args ?? [];
       if (!whens.length) return fail("CASE requires at least one WHEN branch");
       let resultType: ExprTypeInfo | undefined;
-      let nullable = false;
-      let reachedUnconditional = false;
-      const selectorVal = c.arg ? evalStaticScalar(c.arg, evalCache) : undefined;
+      let nullable = !c.defresult;
       for (const w of whens) {
         const cw = w.CaseWhen;
         if (!cw) return fail("invalid CASE branch");
@@ -468,11 +449,7 @@ export function checkTriggerExpr(
         }
         const thenRes = visit(cw.result, false);
         if (!thenRes.ok) return thenRes;
-        const match = evalCaseBranchMatch(c.arg !== undefined, selectorVal, cw.expr, evalCache);
-        if (!reachedUnconditional && match !== false) {
-          nullable ||= thenRes.info.nullable;
-        }
-        if (match === true) reachedUnconditional = true;
+        nullable ||= thenRes.info.nullable;
         if (!resultType) {
           resultType = thenRes.info;
         } else if (resultType.type === "json" && thenRes.info.type === "json") {
@@ -486,9 +463,7 @@ export function checkTriggerExpr(
       if (c.defresult) {
         const elseRes = visit(c.defresult, false);
         if (!elseRes.ok) return elseRes;
-        if (!reachedUnconditional) {
-          nullable ||= elseRes.info.nullable;
-        }
+        nullable ||= elseRes.info.nullable;
         if (resultType) {
           if (resultType.type === "json" && elseRes.info.type === "json") {
             resultType = { type: "json", nullable };
@@ -500,8 +475,6 @@ export function checkTriggerExpr(
         } else {
           resultType = elseRes.info;
         }
-      } else if (!reachedUnconditional) {
-        nullable = true;
       }
       if (!resultType || resultType.type === "null") {
         return fail("CASE must produce a typed value");
@@ -566,360 +539,40 @@ export function validateBooleanTriggerExpr(node: SqlNode | undefined, opts: Expr
   return undefined;
 }
 
-type EvalCache = WeakMap<SqlNode, StaticLiteral | undefined>;
-
-function equalStaticScalars(a: StaticLiteral, b: StaticLiteral): boolean | undefined {
-  if (a.kind === "null" || b.kind === "null" || a.kind === "real" || b.kind === "real") return undefined;
-  if (a.kind === "boolean" && b.kind === "boolean") return a.value === b.value;
-  if (a.kind === "string" && b.kind === "string") return a.value === b.value;
-  if (a.kind === "integer" && b.kind === "integer") return a.big === b.big;
-  return undefined;
-}
-
-/** Collation- and float-rounding-independent ordering for constant scalars (integers & booleans only). */
-function orderStaticScalars(a: StaticLiteral, b: StaticLiteral): -1 | 0 | 1 | undefined {
-  if (a.kind === "boolean" && b.kind === "boolean") return a.value === b.value ? 0 : a.value ? 1 : -1;
-  if (a.kind === "integer" && b.kind === "integer") return a.big < b.big ? -1 : a.big > b.big ? 1 : 0;
-  return undefined;
-}
-
-/** Evaluate a constant trigger SQL expression under shared SQLite/PG semantics (memoized per AST node), or `undefined` if dynamic. */
-function evalStaticScalar(node: SqlNode | undefined, cache: EvalCache): StaticLiteral | undefined {
-  if (!node || typeof node !== "object") return undefined;
-  if (cache.has(node)) return cache.get(node);
-  const result = evalStaticScalarUncached(node, cache);
-  cache.set(node, result);
-  return result;
-}
-
-function evalStaticScalarUncached(node: SqlNode, cache: EvalCache): StaticLiteral | undefined {
-  const direct = extractDirectLiteral(node);
-  if (direct) return direct;
-  if (node.BoolExpr) {
-    const op = node.BoolExpr.boolop;
-    const args: SqlNode[] = node.BoolExpr.args ?? [];
-    if (op === "NOT_EXPR" && args.length === 1) {
-      const v = evalStaticScalar(args[0], cache);
-      if (!v) return undefined;
-      if (v.kind === "null") return v;
-      return v.kind === "boolean" ? { kind: "boolean", value: !v.value } : undefined;
-    }
-    if (op === "AND_EXPR") {
-      let sawNull = false;
-      let sawDynamic = false;
-      for (const arg of args) {
-        const v = evalStaticScalar(arg, cache);
-        if (v?.kind === "boolean" && !v.value) return { kind: "boolean", value: false };
-        if (!v) sawDynamic = true;
-        else if (v.kind === "null") sawNull = true;
-        else if (v.kind !== "boolean") return undefined;
-      }
-      if (sawDynamic) return undefined;
-      return sawNull ? { kind: "null" } : { kind: "boolean", value: true };
-    }
-    if (op === "OR_EXPR") {
-      let sawNull = false;
-      let sawDynamic = false;
-      for (const arg of args) {
-        const v = evalStaticScalar(arg, cache);
-        if (v?.kind === "boolean" && v.value) return { kind: "boolean", value: true };
-        if (!v) sawDynamic = true;
-        else if (v.kind === "null") sawNull = true;
-        else if (v.kind !== "boolean") return undefined;
-      }
-      if (sawDynamic) return undefined;
-      return sawNull ? { kind: "null" } : { kind: "boolean", value: false };
-    }
-    return undefined;
-  }
-  if (node.NullTest) {
-    const v = evalStaticScalar(node.NullTest.arg, cache);
-    if (!v) return undefined;
-    const isNull = v.kind === "null";
-    return { kind: "boolean", value: node.NullTest.nulltesttype === "IS_NULL" ? isNull : !isNull };
-  }
-  if (node.BooleanTest) {
-    const v = evalStaticScalar(node.BooleanTest.arg, cache);
-    if (!v) return undefined;
-    const t = node.BooleanTest.booltesttype;
-    const isTrue = v.kind === "boolean" && v.value;
-    const isFalse = v.kind === "boolean" && !v.value;
-    if (t === "IS_TRUE") return { kind: "boolean", value: isTrue };
-    if (t === "IS_NOT_TRUE") return { kind: "boolean", value: !isTrue };
-    if (t === "IS_FALSE") return { kind: "boolean", value: isFalse };
-    if (t === "IS_NOT_FALSE") return { kind: "boolean", value: !isFalse };
-    return undefined;
-  }
-  if (node.A_Expr) {
-    const e = node.A_Expr;
-    if (e.kind === "AEXPR_OP" && !e.lexpr) {
-      const op = e.name?.[0]?.String?.sval;
-      const r = evalStaticScalar(e.rexpr, cache);
-      if (!r) return undefined;
-      if (r.kind === "null") return r;
-      if (op === "+") return r;
-      if (op === "-") {
-        if (r.kind === "integer") {
-          const neg = -r.big;
-          return neg >= INT64_MIN && neg <= INT64_MAX ? { kind: "integer", big: neg, num: Number(neg) } : undefined;
-        }
-        if (r.kind === "real") return { kind: "real", num: -r.num };
-      }
-      return undefined;
-    }
-    if (e.kind === "AEXPR_DISTINCT" || e.kind === "AEXPR_NOT_DISTINCT") {
-      const l = evalStaticScalar(e.lexpr, cache);
-      const r = evalStaticScalar(e.rexpr, cache);
-      if (!l || !r) return undefined;
-      const equal =
-        l.kind === "null" && r.kind === "null"
-          ? true
-          : l.kind === "null" || r.kind === "null"
-            ? false
-            : equalStaticScalars(l, r);
-      if (equal === undefined) return undefined;
-      return { kind: "boolean", value: e.kind === "AEXPR_DISTINCT" ? !equal : equal };
-    }
-    if (e.kind === "AEXPR_OP" && e.lexpr && e.rexpr) {
-      const op = e.name?.[0]?.String?.sval;
-      const l = evalStaticScalar(e.lexpr, cache);
-      const r = evalStaticScalar(e.rexpr, cache);
-      if (!l || !r) return undefined;
-      if (l.kind === "null" || r.kind === "null") return { kind: "null" };
-      if (op === "=" || op === "<>" || op === "!=") {
-        const eq = equalStaticScalars(l, r);
-        return eq === undefined ? undefined : { kind: "boolean", value: op === "=" ? eq : !eq };
-      }
-      if (op && COMPARISONS.has(op)) {
-        const cmp = orderStaticScalars(l, r);
-        if (cmp === undefined) return undefined;
-        const ok = op === "<" ? cmp < 0 : op === "<=" ? cmp <= 0 : op === ">" ? cmp > 0 : cmp >= 0;
-        return { kind: "boolean", value: ok };
-      }
-      if ((op === "+" || op === "-") && l.kind === "integer" && r.kind === "integer") {
-        const val = op === "+" ? l.big + r.big : l.big - r.big;
-        return val >= INT64_MIN && val <= INT64_MAX ? { kind: "integer", big: val, num: Number(val) } : undefined;
-      }
-    }
-    if (e.kind === "AEXPR_IN") {
-      const l = evalStaticScalar(e.lexpr, cache);
-      if (!l) return undefined;
-      if (l.kind === "null") return { kind: "null" };
-      const negated = e.name?.[0]?.String?.sval === "<>";
-      let sawDynamic = false;
-      let sawNull = false;
-      for (const item of e.rexpr?.List?.items ?? []) {
-        const r = evalStaticScalar(item, cache);
-        if (!r) sawDynamic = true;
-        else if (r.kind === "null") sawNull = true;
-        else {
-          const eq = equalStaticScalars(l, r);
-          if (eq === true) return { kind: "boolean", value: !negated };
-          if (eq === undefined) sawDynamic = true;
-        }
-      }
-      if (sawDynamic) return undefined;
-      return sawNull ? { kind: "null" } : { kind: "boolean", value: negated };
-    }
-    if (e.kind === "AEXPR_BETWEEN" || e.kind === "AEXPR_NOT_BETWEEN") {
-      const l = evalStaticScalar(e.lexpr, cache);
-      const items: SqlNode[] = e.rexpr?.List?.items ?? [];
-      if (!l || items.length !== 2) return undefined;
-      if (l.kind === "null") return { kind: "null" };
-      const lo = evalStaticScalar(items[0], cache);
-      const hi = evalStaticScalar(items[1], cache);
-      // SQL 3VL: `x BETWEEN lo AND hi` is `(x >= lo) AND (x <= hi)`; a FALSE side dominates NULL/dynamic.
-      const loCmp = lo ? (lo.kind === "null" ? null : orderStaticScalars(l, lo)) : undefined;
-      const hiCmp = hi ? (hi.kind === "null" ? null : orderStaticScalars(l, hi)) : undefined;
-      const loOk: boolean | null | undefined = loCmp === null ? null : loCmp === undefined ? undefined : loCmp >= 0;
-      const hiOk: boolean | null | undefined = hiCmp === null ? null : hiCmp === undefined ? undefined : hiCmp <= 0;
-      const inside: boolean | null | undefined =
-        loOk === false || hiOk === false
-          ? false
-          : loOk === true && hiOk === true
-            ? true
-            : loOk === undefined || hiOk === undefined
-              ? undefined
-              : null;
-      if (inside === undefined) return undefined;
-      if (inside === null) return { kind: "null" };
-      return { kind: "boolean", value: e.kind === "AEXPR_BETWEEN" ? inside : !inside };
-    }
-    return undefined;
-  }
-  if (node.CoalesceExpr) {
-    for (const arg of node.CoalesceExpr.args ?? []) {
-      const v = evalStaticScalar(arg, cache);
-      if (!v) return undefined;
-      if (v.kind !== "null") return v;
-    }
-    return { kind: "null" };
-  }
-  if (node.CaseExpr) {
-    const hasSelector = node.CaseExpr.arg !== undefined;
-    const selectorVal = hasSelector ? evalStaticScalar(node.CaseExpr.arg, cache) : undefined;
-    for (const w of node.CaseExpr.args ?? []) {
-      const cw = w?.CaseWhen;
-      if (!cw) return undefined;
-      const match = evalCaseBranchMatch(hasSelector, selectorVal, cw.expr, cache);
-      if (match === undefined) return undefined;
-      if (match) return evalStaticScalar(cw.result, cache);
-    }
-    return node.CaseExpr.defresult ? evalStaticScalar(node.CaseExpr.defresult, cache) : { kind: "null" };
-  }
-  if (node.FuncCall) {
-    const fn = node.FuncCall.funcname?.[0]?.String?.sval?.toLowerCase();
-    const arg = node.FuncCall.args?.length === 1 ? evalStaticScalar(node.FuncCall.args[0], cache) : undefined;
-    if (!fn || !arg) return undefined;
-    if (arg.kind === "null") return arg;
-    if (fn === "lower" && arg.kind === "string") {
-      return { kind: "string", value: arg.value.replace(/[A-Z]/g, c => c.toLowerCase()) };
-    }
-    if (fn === "upper" && arg.kind === "string") {
-      return { kind: "string", value: arg.value.replace(/[a-z]/g, c => c.toUpperCase()) };
-    }
-    if (fn === "length" && arg.kind === "string") {
-      const n = [...arg.value].length;
-      return { kind: "integer", big: BigInt(n), num: n };
-    }
-    if (fn === "abs" && arg.kind === "integer") {
-      const v = arg.big < 0n ? -arg.big : arg.big;
-      return v <= INT64_MAX ? { kind: "integer", big: v, num: Number(v) } : undefined;
-    }
-    if (fn === "abs" && arg.kind === "real") {
-      return { kind: "real", num: Math.abs(arg.num) };
-    }
-  }
-  return undefined;
-}
-
-/** Shared reachability check for one CASE WHEN branch (handles searched and simple constant CASE). */
-function evalCaseBranchMatch(
-  hasSelector: boolean,
-  selectorVal: StaticLiteral | undefined,
-  cond: SqlNode | undefined,
-  cache: EvalCache,
-): boolean | undefined {
-  if (!hasSelector) {
-    const v = evalStaticScalar(cond, cache);
-    if (!v) return undefined;
-    if (v.kind === "null") return false;
-    return v.kind === "boolean" ? v.value : undefined;
-  }
-  if (!selectorVal) return undefined;
-  const w = evalStaticScalar(cond, cache);
-  if (!w) return undefined;
-  if (selectorVal.kind === "null" || w.kind === "null") return false;
-  return equalStaticScalars(selectorVal, w);
-}
-
-type StaticLiteral =
+type DirectLiteral =
   | { readonly kind: "null" }
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "boolean"; readonly value: boolean }
-  | { readonly kind: "integer"; readonly big: bigint; readonly num: number }
+  | { readonly kind: "integer"; readonly big: bigint }
   | { readonly kind: "real"; readonly num: number };
 
-function negateStaticLiteral(lit: StaticLiteral): StaticLiteral {
-  if (lit.kind === "integer") {
-    const neg = -lit.big;
-    return { kind: "integer", big: neg, num: Number(neg) };
-  }
-  if (lit.kind === "real") return { kind: "real", num: -lit.num };
-  return lit;
-}
-
-function extractDirectLiteral(node: SqlNode | undefined): StaticLiteral | undefined {
-  if (!node || typeof node !== "object" || !node.A_Const) return undefined;
-  const c = node.A_Const;
-  if (c.isnull === true) return { kind: "null" };
-  if (c.sval !== undefined) return { kind: "string", value: String(c.sval.sval ?? "") };
-  if (c.boolval !== undefined) return { kind: "boolean", value: c.boolval.boolval === true };
-  if (c.ival !== undefined) {
-    const n = Number(c.ival.ival ?? 0);
-    return { kind: "integer", big: BigInt(n), num: n };
-  }
-  if (c.fval !== undefined) {
-    const raw = String(c.fval.fval);
-    if (/^-?\d+$/.test(raw)) {
-      const big = BigInt(raw);
-      return { kind: "integer", big, num: Number(big) };
+function extractDirectLiteral(node: SqlNode | undefined): DirectLiteral | undefined {
+  if (!node || typeof node !== "object") return undefined;
+  if (node.A_Const) {
+    const c = node.A_Const;
+    if (c.isnull === true) return { kind: "null" };
+    if (c.sval !== undefined) return { kind: "string", value: String(c.sval.sval ?? "") };
+    if (c.boolval !== undefined) return { kind: "boolean", value: c.boolval.boolval === true };
+    if (c.ival !== undefined) return { kind: "integer", big: BigInt(c.ival.ival ?? 0) };
+    if (c.fval !== undefined) {
+      const raw = String(c.fval.fval);
+      return /^-?\d+$/.test(raw) ? { kind: "integer", big: BigInt(raw) } : { kind: "real", num: Number(raw) };
     }
-    return { kind: "real", num: Number(raw) };
+    return undefined;
+  }
+  if (node.A_Expr?.kind === "AEXPR_OP" && !node.A_Expr.lexpr) {
+    const op = node.A_Expr.name?.[0]?.String?.sval;
+    if (op === "+" || op === "-") {
+      const inner = extractDirectLiteral(node.A_Expr.rexpr);
+      if (!inner || (inner.kind !== "integer" && inner.kind !== "real")) return undefined;
+      if (op === "+") return inner;
+      return inner.kind === "integer" ? { kind: "integer", big: -inner.big } : { kind: "real", num: -inner.num };
+    }
   }
   return undefined;
 }
 
-function collectStaticValueLiterals(
-  node: SqlNode | undefined,
-  allowNullOutput: boolean,
-  nullableMap: WeakMap<SqlNode, boolean>,
-  evalCache: EvalCache,
-): StaticLiteral[] {
-  const constant = evalStaticScalar(node, evalCache);
-  if (constant) return constant.kind === "null" && !allowNullOutput ? [] : [constant];
-  if (node?.A_Expr?.kind === "AEXPR_OP" && !node.A_Expr.lexpr) {
-    const op = node.A_Expr.name?.[0]?.String?.sval;
-    if (op === "+" || op === "-") {
-      const inner = collectStaticValueLiterals(node.A_Expr.rexpr, allowNullOutput, nullableMap, evalCache);
-      return op === "-" ? inner.map(negateStaticLiteral) : inner;
-    }
-  }
-  if (node?.CoalesceExpr) {
-    const args: SqlNode[] = node.CoalesceExpr.args ?? [];
-    const out: StaticLiteral[] = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i]!;
-      const isLast = i === args.length - 1;
-      out.push(...collectStaticValueLiterals(arg, isLast && allowNullOutput, nullableMap, evalCache));
-      if (nullableMap.get(arg) === false) break;
-    }
-    return out;
-  }
-  if (node?.CaseExpr) {
-    const out: StaticLiteral[] = [];
-    let reachedUnconditional = false;
-    const hasSelector = node.CaseExpr.arg !== undefined;
-    const selectorVal = hasSelector ? evalStaticScalar(node.CaseExpr.arg, evalCache) : undefined;
-    for (const w of node.CaseExpr.args ?? []) {
-      const cw = w?.CaseWhen;
-      if (!cw) continue;
-      const match = evalCaseBranchMatch(hasSelector, selectorVal, cw.expr, evalCache);
-      if (match === false) continue;
-      out.push(...collectStaticValueLiterals(cw.result, allowNullOutput, nullableMap, evalCache));
-      if (match === true) {
-        reachedUnconditional = true;
-        break;
-      }
-    }
-    if (!reachedUnconditional) {
-      if (node.CaseExpr.defresult) {
-        out.push(...collectStaticValueLiterals(node.CaseExpr.defresult, allowNullOutput, nullableMap, evalCache));
-      } else if (allowNullOutput) {
-        out.push({ kind: "null" });
-      }
-    }
-    return out;
-  }
-  return [];
-}
-
-function resolvePropertyRef(root: JsonSchema | undefined, ref: string): JsonSchema | undefined {
-  if (!root) return undefined;
-  if (ref === "#") return root;
-  return lookupLocalRef(root, ref);
-}
-
-function literalMatchesType(lit: StaticLiteral, schemaType: string): boolean {
-  if (schemaType === "null") return lit.kind === "null";
-  if (schemaType === "string") return lit.kind === "string";
-  if (schemaType === "boolean") return lit.kind === "boolean";
-  if (schemaType === "integer") return lit.kind === "integer" || (lit.kind === "real" && Number.isInteger(lit.num));
-  if (schemaType === "number") return lit.kind === "integer" || lit.kind === "real";
-  return false;
-}
-
-function literalMatchesJson(lit: StaticLiteral, expected: unknown): boolean {
+function literalMatchesJson(lit: DirectLiteral, expected: unknown): boolean {
   if (lit.kind === "null") return expected === null;
   if (lit.kind === "string") return expected === lit.value;
   if (lit.kind === "boolean") return expected === lit.value;
@@ -934,195 +587,30 @@ function literalMatchesJson(lit: StaticLiteral, expected: unknown): boolean {
   return typeof expected === "number" && expected === lit.num;
 }
 
-/** Parse a finite JS decimal/scientific string into exact `{ coeff, exp }` representing `coeff * 10^exp`. */
-function toExactDecimal(raw: string): { readonly coeff: bigint; readonly exp: number } {
-  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(raw);
-  if (!m) return { coeff: 0n, exp: 0 };
-  const sign = m[1] === "-" ? -1n : 1n;
-  const whole = m[2]!;
-  const frac = m[3] ?? "";
-  const exp = Number(m[4] ?? "0") - frac.length;
-  return { coeff: sign * BigInt(whole + frac), exp };
-}
-
-/** Exact base-10 divisibility check for JSON Schema `multipleOf` without float division rounding drift. */
-function isExactMultipleOf(lit: Extract<StaticLiteral, { kind: "integer" | "real" }>, mult: number): boolean {
-  const a = lit.kind === "integer" ? { coeff: lit.big, exp: 0 } : toExactDecimal(String(lit.num));
-  if (a.coeff === 0n) return true;
-  const b = toExactDecimal(String(mult));
-  if (b.coeff === 0n) return false;
-  const absA = a.coeff < 0n ? -a.coeff : a.coeff;
-  const absB = b.coeff < 0n ? -b.coeff : b.coeff;
-  const minExp = Math.min(a.exp, b.exp);
-  // If `a` has strictly smaller magnitude than `mult` (for non-zero `a`), it can never be a multiple.
-  if (lit.kind === "real" && Math.abs(lit.num) < mult) return false;
-  if (lit.kind === "integer" && Number.isInteger(mult)) {
-    return absA % BigInt(mult) === 0n;
-  }
-  const aScaled = absA * 10n ** BigInt(a.exp - minExp);
-  const bScaled = absB * 10n ** BigInt(b.exp - minExp);
-  return aScaled % bScaled === 0n;
-}
-
-/** Exact comparison between a numeric StaticLiteral and a finite JS number bound (-1 | 0 | 1). */
-function compareNumericLiteral(lit: Extract<StaticLiteral, { kind: "integer" | "real" }>, bound: number): -1 | 0 | 1 {
-  if (lit.kind === "integer") {
-    if (Number.isInteger(bound)) {
-      const b = BigInt(bound);
-      return lit.big < b ? -1 : lit.big > b ? 1 : 0;
-    }
-    const fl = BigInt(Math.floor(bound));
-    return lit.big <= fl ? -1 : 1;
-  }
-  return lit.num < bound ? -1 : lit.num > bound ? 1 : 0;
-}
-
-function formatStaticLiteral(lit: StaticLiteral): string {
+function formatDirectLiteral(lit: DirectLiteral): string {
   if (lit.kind === "null") return "NULL";
   if (lit.kind === "integer") return lit.big.toString();
   if (lit.kind === "real") return String(lit.num);
   return JSON.stringify(lit.value);
 }
 
-/** Validate a static literal against target JSON Schema constraints ($ref, type, enum, const, oneOf, bounds, length, pattern, format). */
-function validateStaticLiteralAgainstSchema(
-  lit: StaticLiteral,
-  propSchema: JsonSchema,
-  rootSchema: JsonSchema | undefined,
-  memo: Map<JsonSchema, string | undefined>,
-  active: Set<JsonSchema>,
-): string | undefined {
-  if (memo.has(propSchema)) return memo.get(propSchema);
-  if (active.has(propSchema)) return undefined;
-  active.add(propSchema);
-
-  const run = (): string | undefined => {
-    if (lit.kind === "null" && propSchema.nullable) return undefined;
-
-    if (typeof propSchema.$ref === "string") {
-      const resolved = resolvePropertyRef(rootSchema, propSchema.$ref);
-      if (resolved) {
-        const refProblem = validateStaticLiteralAgainstSchema(lit, resolved, rootSchema, memo, active);
-        if (refProblem) return refProblem;
-      }
-    }
-
-    if (propSchema.type !== undefined) {
-      const types = Array.isArray(propSchema.type) ? propSchema.type : [propSchema.type];
-      if (types.length && !types.some(t => literalMatchesType(lit, t))) {
-        return `literal ${formatStaticLiteral(lit)} does not match type ${types.join(" | ")}`;
-      }
-    }
-
-    if (propSchema.enum && !propSchema.enum.some(option => literalMatchesJson(lit, option))) {
-      return `literal ${formatStaticLiteral(lit)} is not in enum [${propSchema.enum.map(v => JSON.stringify(v)).join(", ")}]`;
-    }
-    if (propSchema.const !== undefined && !literalMatchesJson(lit, propSchema.const)) {
-      return `literal ${formatStaticLiteral(lit)} violates const ${JSON.stringify(propSchema.const)}`;
-    }
-    if (propSchema.oneOf?.length) {
-      let matches = 0;
-      for (const branch of propSchema.oneOf) {
-        if (!validateStaticLiteralAgainstSchema(lit, branch, rootSchema, memo, active)) {
-          matches++;
-        }
-      }
-      if (matches !== 1) {
-        return matches === 0
-          ? `literal ${formatStaticLiteral(lit)} does not match any oneOf branch`
-          : `literal ${formatStaticLiteral(lit)} matches ${matches} oneOf branches (must match exactly one)`;
-      }
-    }
-
-    if (lit.kind === "string") {
-      if (/\0|\p{Cs}/u.test(lit.value)) {
-        return "string literal cannot contain NUL or unpaired surrogates";
-      }
-      const codePoints = [...lit.value].length;
-      if (typeof propSchema.minLength === "number" && codePoints < propSchema.minLength) {
-        return `literal ${JSON.stringify(lit.value)} violates minLength (${propSchema.minLength})`;
-      }
-      if (typeof propSchema.maxLength === "number" && codePoints > propSchema.maxLength) {
-        return `literal ${JSON.stringify(lit.value)} violates maxLength (${propSchema.maxLength})`;
-      }
-      const maxBytes = propSchema["x-mantle-maxBytes"];
-      if (typeof maxBytes === "number" && UTF8.encode(lit.value).length > maxBytes) {
-        return `literal ${JSON.stringify(lit.value)} violates x-mantle-maxBytes (${maxBytes})`;
-      }
-      if (typeof propSchema.pattern === "string") {
-        try {
-          if (!new RegExp(propSchema.pattern).test(lit.value)) {
-            return `literal ${JSON.stringify(lit.value)} does not match pattern ${JSON.stringify(propSchema.pattern)}`;
-          }
-        } catch {
-          // Invalid patterns are already reported by SchemaSpecChecks.
-        }
-      }
-      if (propSchema.format === "email" && !/^[^\s@]+@[^\s@]+$/u.test(lit.value)) {
-        return `literal ${JSON.stringify(lit.value)} is not a valid email`;
-      }
-      if (propSchema.format === "uri") {
-        let ok = false;
-        try {
-          const u = new URL(lit.value);
-          ok = u.protocol === "http:" || u.protocol === "https:";
-        } catch {}
-        if (!ok) return `literal ${JSON.stringify(lit.value)} is not an absolute http/https URI`;
-      }
-      if (propSchema.format === "date") {
-        try {
-          encodeDate(lit.value);
-        } catch {
-          return `literal ${JSON.stringify(lit.value)} is not a valid date`;
-        }
-      }
-      if (propSchema.format === "date-time") {
-        try {
-          encodeTimestamptz(lit.value);
-        } catch {
-          return `literal ${JSON.stringify(lit.value)} is not a valid date-time`;
-        }
-      }
-    } else if (lit.kind === "integer" || lit.kind === "real") {
-      if (typeof propSchema.minimum === "number" && Number.isFinite(propSchema.minimum)) {
-        if (compareNumericLiteral(lit, propSchema.minimum) < 0) {
-          return `literal ${formatStaticLiteral(lit)} violates minimum (${propSchema.minimum})`;
-        }
-      }
-      if (typeof propSchema.maximum === "number" && Number.isFinite(propSchema.maximum)) {
-        if (compareNumericLiteral(lit, propSchema.maximum) > 0) {
-          return `literal ${formatStaticLiteral(lit)} violates maximum (${propSchema.maximum})`;
-        }
-      }
-      const exclMin = propSchema.exclusiveMinimum;
-      if (typeof exclMin === "number" && Number.isFinite(exclMin)) {
-        if (compareNumericLiteral(lit, exclMin) <= 0) {
-          return `literal ${formatStaticLiteral(lit)} violates exclusiveMinimum (${exclMin})`;
-        }
-      }
-      const exclMax = propSchema.exclusiveMaximum;
-      if (typeof exclMax === "number" && Number.isFinite(exclMax)) {
-        if (compareNumericLiteral(lit, exclMax) >= 0) {
-          return `literal ${formatStaticLiteral(lit)} violates exclusiveMaximum (${exclMax})`;
-        }
-      }
-      const mult = propSchema.multipleOf;
-      if (typeof mult === "number" && Number.isFinite(mult) && mult > 0) {
-        if (!isExactMultipleOf(lit, mult)) {
-          return `literal ${formatStaticLiteral(lit)} violates multipleOf (${mult})`;
-        }
-      }
-    }
-    return undefined;
-  };
-
-  const result = run();
-  active.delete(propSchema);
-  memo.set(propSchema, result);
-  return result;
+/** Check a direct scalar literal against the target property's `enum`, `const`, or `enumOptions` (string-const `oneOf`). */
+function directLiteralEnumConstProblem(lit: DirectLiteral, propSchema: JsonSchema): string | undefined {
+  if (lit.kind === "null" && propSchema.nullable) return undefined;
+  if (propSchema.enum && !propSchema.enum.some(option => literalMatchesJson(lit, option))) {
+    return `literal ${formatDirectLiteral(lit)} is not in enum [${propSchema.enum.map(v => JSON.stringify(v)).join(", ")}]`;
+  }
+  if (propSchema.const !== undefined && !literalMatchesJson(lit, propSchema.const)) {
+    return `literal ${formatDirectLiteral(lit)} violates const ${JSON.stringify(propSchema.const)}`;
+  }
+  const opts = propSchema.oneOf ? enumOptions({ oneOf: propSchema.oneOf }) : undefined;
+  if (opts?.length && !opts.some(option => literalMatchesJson(lit, option.value))) {
+    return `literal ${formatDirectLiteral(lit)} is not in allowed options [${opts.map(o => JSON.stringify(o.value)).join(", ")}]`;
+  }
+  return undefined;
 }
 
-/** Validate one `insert.values.<col>` scalar expression against the target column's type, requiredness, and static schema constraints. */
+/** Validate one `insert.values.<col>` scalar expression against the target column's type, requiredness, and direct-literal enum/const. */
 export function validateDbTriggerValueExpr(
   node: SqlNode | undefined,
   opts: ExprCheckOptions & {
@@ -1133,12 +621,9 @@ export function validateDbTriggerValueExpr(
     /** Whether the target property is listed in `required` (or is a scope column), even if nullable. */
     readonly targetInRequired?: boolean;
     readonly targetPropertySchema?: JsonSchema;
-    readonly targetRootSchema?: JsonSchema;
   },
 ): string | undefined {
-  const nullableMap = new WeakMap<SqlNode, boolean>();
-  const evalCache: EvalCache = new WeakMap();
-  const res = checkTriggerExpr(node, opts, nullableMap, evalCache);
+  const res = checkTriggerExpr(node, opts);
   if (!res.ok) return res.message;
   const info = res.info;
   if (opts.targetRequired && info.nullable) {
@@ -1154,23 +639,16 @@ export function validateDbTriggerValueExpr(
     }
   }
   if (opts.targetPropertySchema) {
-    const inRequired = opts.targetInRequired ?? opts.targetRequired;
-    const literals = collectStaticValueLiterals(node, info.nullable, nullableMap, evalCache);
-    for (const rawLit of literals) {
-      // For an optional column (not in `required`), SQL NULL represents an omitted property (matching Store writes).
-      if (rawLit.kind === "null" && !inRequired) continue;
-      // Integer literals written into a floating-point `number` (`real` / `float8`) column convert to IEEE-754 float8 at storage time.
-      const lit: StaticLiteral =
-        opts.targetType === "real" && rawLit.kind === "integer" ? { kind: "real", num: Number(rawLit.big) } : rawLit;
-      const constraintProblem = validateStaticLiteralAgainstSchema(
-        lit,
-        opts.targetPropertySchema,
-        opts.targetRootSchema,
-        new Map(),
-        new Set(),
-      );
-      if (constraintProblem) {
-        return `${opts.contextLabel}: ${constraintProblem} for '${opts.targetSchemaName}.${opts.targetColumn}'`;
+    const rawLit = extractDirectLiteral(node);
+    if (rawLit) {
+      const inRequired = opts.targetInRequired ?? opts.targetRequired;
+      if (rawLit.kind !== "null" || inRequired) {
+        const lit: DirectLiteral =
+          opts.targetType === "real" && rawLit.kind === "integer" ? { kind: "real", num: Number(rawLit.big) } : rawLit;
+        const problem = directLiteralEnumConstProblem(lit, opts.targetPropertySchema);
+        if (problem) {
+          return `${opts.contextLabel}: ${problem} for '${opts.targetSchemaName}.${opts.targetColumn}'`;
+        }
       }
     }
   }
