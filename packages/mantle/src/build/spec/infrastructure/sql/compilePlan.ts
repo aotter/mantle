@@ -1167,7 +1167,6 @@ export async function compileLinkedPlan(
         targetRequired,
         targetInRequired,
         targetPropertySchema: propSchema,
-        targetRootSchema: targetSchema.schema,
       });
       if (problem) {
         diagnostics.push(
