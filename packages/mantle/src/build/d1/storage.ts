@@ -1,5 +1,5 @@
 import { indexDefinitions } from "../core/sql/storage.js";
-import { formatTriggerRowRef, lit, q, triggerSelectAst } from "../core/sql/ast.js";
+import { canonicalFloatSql, formatTriggerRowRef, lit, q, triggerSelectAst } from "../core/sql/ast.js";
 /** Build-time initial SQLite DDL; applications own migrations. */
 import {
   ftsTableName,
@@ -19,6 +19,13 @@ import { SqliteDeparser, print } from "./print.js";
 export type { StorageSchema };
 
 class SqliteTriggerDeparser extends SqliteDeparser {
+  override A_Const(n: SqlNode, ctx: any) {
+    if (n.fval !== undefined) {
+      const raw = String(n.fval.fval);
+      if (!/^-?\d+$/.test(raw)) return canonicalFloatSql(raw);
+    }
+    return super.A_Const(n, ctx);
+  }
   override ColumnRef(n: SqlNode, ctx: any) {
     return formatTriggerRowRef(n) ?? super.ColumnRef(n, ctx);
   }

@@ -1,5 +1,5 @@
 import { indexDefinitions } from "../core/sql/storage.js";
-import { formatTriggerRowRef, lit, parenthesized, q, triggerSelectAst } from "../core/sql/ast.js";
+import { canonicalFloatSql, formatTriggerRowRef, lit, parenthesized, q, triggerSelectAst } from "../core/sql/ast.js";
 import { NativeDeparser } from "../core/sql/print.js";
 /** Build-time initial PostgreSQL DDL; applications own migrations. */
 import {
@@ -44,7 +44,9 @@ class PgTriggerDeparser extends NativeDeparser {
     if (n.ival !== undefined) return `CAST(${n.ival.ival ?? 0} AS pg_catalog.int8)`;
     if (n.fval !== undefined) {
       const raw = String(n.fval.fval);
-      return /^-?\d+$/.test(raw) ? `CAST(${raw} AS pg_catalog.int8)` : `CAST(${raw} AS pg_catalog.float8)`;
+      return /^-?\d+$/.test(raw)
+        ? `CAST(${raw} AS pg_catalog.int8)`
+        : `CAST(${canonicalFloatSql(raw)} AS pg_catalog.float8)`;
     }
     return super.A_Const(n, ctx);
   }

@@ -883,6 +883,20 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
         { ...baseReq, eventState: "CASE WHEN 'a' < 'B' THEN NULL ELSE 'pending' END" },
       ],
       [
+        "float comparison does not prune CASE branch on high-precision decimal literals",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 1.00000000000000011103 < 1.0000000000000002 THEN 'typo' ELSE 'pending' END",
+        },
+      ],
+      [
+        "simple CASE over float literals does not prune ELSE branch",
+        {
+          ...baseReq,
+          eventState: "CASE 1.00000000000000011103 WHEN 1.0000000000000002 THEN 'pending' ELSE 'typo' END",
+        },
+      ],
+      [
         "implicit CASE NULL rejected on required field when enum omits null without nullable:true",
         { ...baseReq, reqNullEnum: "CASE WHEN NEW.amount > 0 THEN 'pending' END" },
       ],
@@ -963,6 +977,36 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
       }),
     ]);
     expect(deepSimpleCase.ok).toBe(true);
+
+    // High-precision decimal literals canonicalize to shortest IEEE-754 float8 in both SQLite and PG DDL
+    const hiPrecDocs = [
+      ordersSchema(),
+      doc("Schema", "hi_prec", {
+        title: "High precision",
+        lifecycle: "operational",
+        schema: {
+          type: "object",
+          required: ["v"],
+          properties: { v: { type: "number", minimum: 1.0000000000000002 } },
+        },
+      }),
+      doc("Trigger", "t-prec", {
+        on: { schema: "orders", events: ["insert"] },
+        insert: { schema: "hi_prec", values: { v: "1.00000000000000011103" } },
+      }),
+    ];
+    const hiPrecD1 = await compile(hiPrecDocs);
+    expect(hiPrecD1.ok).toBe(true);
+    if (hiPrecD1.ok) {
+      expect(sqliteSchema(hiPrecD1.plan.schemas, hiPrecD1.plan.dbTriggers).join(";\n")).toContain("1.0000000000000002");
+    }
+    const hiPrecPg = await compile(hiPrecDocs, "postgres");
+    expect(hiPrecPg.ok).toBe(true);
+    if (hiPrecPg.ok) {
+      expect(postgresSchema(hiPrecPg.plan.schemas, hiPrecPg.plan.dbTriggers).join(";\n")).toContain(
+        "CAST(1.0000000000000002 AS pg_catalog.float8)",
+      );
+    }
   });
 
   it("enforces strict scope matching and x-mantle-ref rules", async () => {

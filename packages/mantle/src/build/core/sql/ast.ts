@@ -69,6 +69,14 @@ export const triggerSelectAst = (expr: N): N => ({
   },
 });
 
+/** Canonical shortest IEEE-754 float8 SQL literal so SQLite (`sqlite3AtoF`) and PostgreSQL (`float8`) parse identical values. */
+export function canonicalFloatSql(raw: string): string {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return raw;
+  const text = String(n);
+  return /[.eE]/.test(text) ? text : `${text}.0`;
+}
+
 /** Format a trigger `OLD.<col>` / `NEW.<col>` ColumnRef as double-quoted `OLD."col"` / `NEW."col"`, or `undefined`. */
 export function formatTriggerRowRef(node: N): string | undefined {
   const f = node.fields;

@@ -569,20 +569,17 @@ export function validateBooleanTriggerExpr(node: SqlNode | undefined, opts: Expr
 type EvalCache = WeakMap<SqlNode, StaticLiteral | undefined>;
 
 function equalStaticScalars(a: StaticLiteral, b: StaticLiteral): boolean | undefined {
-  if (a.kind === "null" || b.kind === "null") return undefined;
+  if (a.kind === "null" || b.kind === "null" || a.kind === "real" || b.kind === "real") return undefined;
   if (a.kind === "boolean" && b.kind === "boolean") return a.value === b.value;
   if (a.kind === "string" && b.kind === "string") return a.value === b.value;
   if (a.kind === "integer" && b.kind === "integer") return a.big === b.big;
-  if (a.kind === "real" && b.kind === "real") return a.num === b.num;
   return undefined;
 }
 
-/** Collation-independent ordering for constant scalars; strings return `undefined` (PG literal ordering depends on DB locale). */
+/** Collation- and float-rounding-independent ordering for constant scalars (integers & booleans only). */
 function orderStaticScalars(a: StaticLiteral, b: StaticLiteral): -1 | 0 | 1 | undefined {
-  if (a.kind === "null" || b.kind === "null" || a.kind === "string" || b.kind === "string") return undefined;
   if (a.kind === "boolean" && b.kind === "boolean") return a.value === b.value ? 0 : a.value ? 1 : -1;
   if (a.kind === "integer" && b.kind === "integer") return a.big < b.big ? -1 : a.big > b.big ? 1 : 0;
-  if (a.kind === "real" && b.kind === "real") return a.num < b.num ? -1 : a.num > b.num ? 1 : 0;
   return undefined;
 }
 
