@@ -712,7 +712,11 @@ function evalStaticScalarUncached(node: SqlNode, cache: EvalCache): StaticLitera
         const r = evalStaticScalar(item, cache);
         if (!r) sawDynamic = true;
         else if (r.kind === "null") sawNull = true;
-        else if (equalStaticScalars(l, r) === true) return { kind: "boolean", value: !negated };
+        else {
+          const eq = equalStaticScalars(l, r);
+          if (eq === true) return { kind: "boolean", value: !negated };
+          if (eq === undefined) sawDynamic = true;
+        }
       }
       if (sawDynamic) return undefined;
       return sawNull ? { kind: "null" } : { kind: "boolean", value: negated };

@@ -897,6 +897,20 @@ describe("ADR-0048: Database-event Triggers (on / when / insert)", () => {
         },
       ],
       [
+        "float IN does not treat unknown equality as definite non-match",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 1.00000000000000011103 IN (1.0000000000000002) THEN 'typo' ELSE 'pending' END",
+        },
+      ],
+      [
+        "float NOT IN does not prune ELSE branch",
+        {
+          ...baseReq,
+          eventState: "CASE WHEN 1.00000000000000011103 NOT IN (1.0000000000000002) THEN 'pending' ELSE 'typo' END",
+        },
+      ],
+      [
         "implicit CASE NULL rejected on required field when enum omits null without nullable:true",
         { ...baseReq, reqNullEnum: "CASE WHEN NEW.amount > 0 THEN 'pending' END" },
       ],
