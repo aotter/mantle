@@ -200,7 +200,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Trigger
 metadata: { name: touch-pinned-item }
 spec:
-  source: { kind: schedule, cron: "0 9 * jan mon-fri" }
+  source: { kind: schedule, cron: "0 9 * jan sun" }
   target: { procedure: touch-item, input: { id: "item-1", expectedVersion: 1 } }
 `;
 
@@ -306,10 +306,10 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
     const sqlite = new Database(":memory:");
     sqlite.exec(files["schema.sql"]!);
     sqlite.run("INSERT INTO items (id, version, created_at, updated_at, title) VALUES ('item-1', 1, 0, 0, 'before')");
-    await mod.runSchedule(sqlite, "0 9 * jan mon-fri");
+    await mod.runSchedule(sqlite, "0 9 * jan sun");
     expect(sqlite.query("SELECT title FROM items WHERE id = 'item-1'").get()).toEqual({ title: "touched" });
-    await expect(mod.runSchedule(sqlite, "0 9 * JAN MON-FRI\n")).rejects.toThrow("No scheduled work for cron");
-    // Non-ASCII long-s (`ſ` U+017F) must never fold to ASCII `SUN`
+    await expect(mod.runSchedule(sqlite, "0 9 * JAN SUN\n")).rejects.toThrow("No scheduled work for cron");
+    // Non-ASCII long-s (`ſ` U+017F) must never fold to ASCII `SUN` even when `0 9 * JAN SUN` IS registered
     await expect(mod.runSchedule(sqlite, "0 9 * JAN \u017fUN")).rejects.toThrow("No scheduled work for cron");
 
     // Zero churn: without schedule Triggers, a publishingInput-shaped Procedure keeps the original validate-only fast path
@@ -445,6 +445,20 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
       expect((wrappedThrowingCode as { schedule: string }).schedule).toBe("dispatch-outbox-job");
       expect((wrappedThrowingCode as { cause?: unknown }).cause).toBe(throwingCodeErr);
       expect((wrappedThrowingCode as { code?: unknown }).code).toBeUndefined();
+
+      const symbolMsgErr = Object.assign(new Error("placeholder"), {
+        message: Symbol("sym") as unknown as string,
+        code: "OUTCOME_UNKNOWN",
+      });
+      failDispatchWith = symbolMsgErr;
+      const wrappedSymbolMsg = await mod
+        .runScheduleByName(db, "dispatch-outbox-job", { handlers })
+        .catch((e: unknown) => e);
+      failDispatchWith = null;
+      expect(wrappedSymbolMsg).toBeInstanceOf(Error);
+      expect((wrappedSymbolMsg as { schedule: string }).schedule).toBe("dispatch-outbox-job");
+      expect((wrappedSymbolMsg as { code?: unknown }).code).toBe("OUTCOME_UNKNOWN");
+      expect((wrappedSymbolMsg as { cause?: unknown }).cause).toBe(symbolMsgErr);
 
       // 6. Error contract: runSchedule runs all sibling jobs via Promise.allSettled and rejects with AggregateError (preserving deterministic trigger-name order)
       seedCodes();

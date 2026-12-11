@@ -82,7 +82,7 @@ const NON_ASCII_OR_CTRL = /[^\\x20-\\x7e\\t]/;
 function wrapError(name: string, error: unknown): ScheduleError {
   let reason: string;
   try {
-    reason = error instanceof Error ? error.message : String(error);
+    reason = String(error instanceof Error ? error.message : error);
   } catch {
     reason = "Unknown error";
   }

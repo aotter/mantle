@@ -110,7 +110,7 @@ function checkSchemaShape(node: JsonSchema, pointer: string): ScheduleInputError
   const types = [node.type].flat().filter((t): t is string => t !== undefined);
   for (const t of types) {
     if (typeof t !== "string" || !VALID_TYPES.has(t)) {
-      return { pointer, message: `Unsupported input type '${String(t)}'.` };
+      return { pointer, message: `Unsupported input type ${typeof t === "string" ? `'${t}'` : typeof t}.` };
     }
   }
   if (node.enum !== undefined && (!Array.isArray(node.enum) || !isFiniteJson(node.enum))) {
@@ -151,8 +151,14 @@ function checkSchemaShape(node: JsonSchema, pointer: string): ScheduleInputError
       return { pointer, message: "Input pattern is not a valid regular expression." };
     }
   }
-  if (node.format !== undefined && !["email", "uri", "date", "date-time"].includes(String(node.format))) {
-    return { pointer, message: `Generated input validation does not support format '${String(node.format)}'.` };
+  if (
+    node.format !== undefined &&
+    (typeof node.format !== "string" || !["email", "uri", "date", "date-time"].includes(node.format))
+  ) {
+    return {
+      pointer,
+      message: `Generated input validation does not support format ${typeof node.format === "string" ? `'${node.format}'` : typeof node.format}.`,
+    };
   }
   if (
     node.required !== undefined &&
@@ -226,44 +232,39 @@ function checkSchemaShape(node: JsonSchema, pointer: string): ScheduleInputError
   return undefined;
 }
 
-/** Walk every reachable node of `root` (matching `usecase/validation.ts`) so malformed optional branches fail at link time. */
+/** Walk every reachable node of `root` iteratively (matching `usecase/validation.ts`) so malformed optional branches fail at link time without rejecting deep unused `$ref` chains. */
 function validateSchemaTree(root: JsonSchema): ScheduleInputError | undefined {
   const visited = new Set<JsonSchema>();
-  const walk = (node: JsonSchema, pointer: string, depth: number): ScheduleInputError | undefined => {
-    if (depth > 100) return { pointer, message: "Input nesting exceeds 100 levels." };
-    if (visited.has(node)) return undefined;
+  const queue: Array<{ readonly node: JsonSchema; readonly pointer: string }> = [
+    { node: root, pointer: "/spec/target/input" },
+  ];
+  while (queue.length) {
+    const { node, pointer } = queue.pop()!;
+    if (visited.has(node)) continue;
     visited.add(node);
     const err = checkSchemaShape(node, pointer);
     if (err) return err;
     if (node.$ref !== undefined) {
       const target = lookupLocalRef(root, node.$ref);
       if (!target) return { pointer, message: "Input ref must be a valid local JSON pointer." };
-      const refErr = walk(target, pointer, depth + 1);
-      if (refErr) return refErr;
+      queue.push({ node: target, pointer });
     }
     if (isPlainObject(node.properties)) {
       for (const [key, child] of Object.entries(node.properties)) {
-        if (!isPlainObject(child)) {
-          return {
-            pointer: `${pointer}/${escapeJsonPointerSegment(key)}`,
-            message: "Property schema must be an object.",
-          };
-        }
-        const childErr = walk(child as JsonSchema, `${pointer}/${escapeJsonPointerSegment(key)}`, depth + 1);
-        if (childErr) return childErr;
+        const childPtr = `${pointer}/${escapeJsonPointerSegment(key)}`;
+        if (!isPlainObject(child)) return { pointer: childPtr, message: "Property schema must be an object." };
+        queue.push({ node: child as JsonSchema, pointer: childPtr });
       }
     }
     if (node.items !== undefined && !Array.isArray(node.items)) {
       if (!isPlainObject(node.items)) return { pointer, message: "items must be a JSON Schema object." };
-      const itemsErr = walk(node.items as JsonSchema, pointer, depth + 1);
-      if (itemsErr) return itemsErr;
+      queue.push({ node: node.items as JsonSchema, pointer });
     }
     if (node.additionalProperties !== undefined && typeof node.additionalProperties !== "boolean") {
       if (!isPlainObject(node.additionalProperties)) {
         return { pointer, message: "additionalProperties must be a boolean or JSON Schema object." };
       }
-      const addErr = walk(node.additionalProperties as JsonSchema, pointer, depth + 1);
-      if (addErr) return addErr;
+      queue.push({ node: node.additionalProperties as JsonSchema, pointer });
     }
     if (node.propertyNames !== undefined) {
       if (!isPlainObject(node.propertyNames)) {
@@ -277,13 +278,11 @@ function validateSchemaTree(root: JsonSchema): ScheduleInputError | undefined {
         return { pointer, message: "propertyNames.not must be { enum: string[] }." };
       }
       if (Object.keys(keySchema).length) {
-        const keyErr = walk(keySchema as JsonSchema, pointer, depth + 1);
-        if (keyErr) return keyErr;
+        queue.push({ node: keySchema as JsonSchema, pointer });
       }
     }
-    return undefined;
-  };
-  return walk(root, "/spec/target/input", 0);
+  }
+  return undefined;
 }
 
 /** Validate a static schedule input object against a Procedure's `spec.input` JSON Schema. */
