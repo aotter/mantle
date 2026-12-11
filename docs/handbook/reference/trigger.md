@@ -91,6 +91,20 @@ A Trigger with `source: { kind: schedule, cron }` declares a recurring 5-field U
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: login_codes }
+spec:
+  title: Login codes
+  lifecycle: operational
+  ttl: { field: expiresAt, expireAfterSeconds: 0 }
+  schema:
+    type: object
+    required: [code, expiresAt]
+    properties:
+      code: { type: string }
+      expiresAt: { type: string, format: date-time }
+---
+apiVersion: cms.mantle.aotter.net/v2
 kind: Trigger
 metadata: { name: sweep-login-codes }
 spec:

@@ -23,17 +23,22 @@ const CLOUDFLARE_FIELDS: readonly CronFieldSpec[] = [
   { label: "weekday", min: 1, max: 7, names: DAYS },
 ];
 
+const BAD_CRON_WS = /[\x00-\x08\x0a-\x1f\x7f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+
 function parseAndMapCron(
   cron: string,
   mode: "posix" | "to-cloudflare" | "from-cloudflare",
   refuse: (why: string) => never,
 ): string {
-  if (/[\0\r\n]/.test(cron)) refuse("a cron cannot contain control characters");
-  const fields = cron.trim().split(/[ \t]+/).filter(Boolean);
+  if (BAD_CRON_WS.test(cron)) refuse("a cron cannot contain control characters or non-ASCII whitespace");
+  const fields = cron
+    .replace(/^[ \t]+|[ \t]+$/g, "")
+    .split(/[ \t]+/)
+    .filter(Boolean);
   if (fields.length !== 5) refuse("a cron has five fields (minute hour day-of-month month weekday)");
   const specs = mode === "from-cloudflare" ? CLOUDFLARE_FIELDS : POSIX_FIELDS;
   const weekdayShift = mode === "to-cloudflare" ? 1 : mode === "from-cloudflare" ? -1 : 0;
-  const weekday: string[] = [];
+  const normalizedFields: string[] = [];
   fields.forEach((field, i) => {
     const { label, min, max, names } = specs[i]!;
     // a value as a number: a name counts as its number, and a number must be written plainly (`01` and `1` are one value)
@@ -41,8 +46,7 @@ function parseAndMapCron(
       if (/^\d+$/.test(token)) {
         if (token.length > 1 && token.startsWith("0")) refuse(`'${token}' has a leading zero`);
         const n = Number(token);
-        if (i === 4 && mode !== "from-cloudflare" && n > 6)
-          refuse(`weekday ${token} is not POSIX (0-6, 0 = Sunday)`);
+        if (i === 4 && mode !== "from-cloudflare" && n > 6) refuse(`weekday ${token} is not POSIX (0-6, 0 = Sunday)`);
         if (i === 4 && mode === "from-cloudflare" && (n < 1 || n > 7))
           refuse(`weekday ${token} is not Cloudflare (1-7, 1 = Sunday)`);
         if (n < min || n > max) refuse(`${label} ${token} is outside ${min}-${max}`);
@@ -52,10 +56,11 @@ function parseAndMapCron(
       if (at < 0) refuse(`'${token}' is not a valid ${label}`);
       return at + min;
     };
-    const day = (token: string | undefined) =>
-      i === 4 && weekdayShift !== 0 && token !== undefined && /^\d+$/.test(token)
-        ? String(Number(token) + weekdayShift)
-        : token;
+    const formatToken = (token: string | undefined) => {
+      if (token === undefined) return "";
+      if (i === 4 && weekdayShift !== 0 && /^\d+$/.test(token)) return String(Number(token) + weekdayShift);
+      return /^[A-Za-z]{3}$/.test(token) ? token.toUpperCase() : token;
+    };
     const out = field.split(",").map(p => {
       const [, start, end, step] = PART.exec(p) ?? refuse(`'${p}' is not a number, name, *, range or step`);
       if (start === "*") {
@@ -65,14 +70,15 @@ function parseAndMapCron(
         if (end && value(end) < a) refuse(`'${p}' is a range that runs backwards`);
         if (step !== undefined && !end && !/^\d+$/.test(start!)) refuse(`'${p}' is a name with a step`);
       }
-      if (step !== undefined && (/^0\d/.test(step) || Number(step) < 1)) refuse(`'${p}' has a step of '${step}'`);
-      return `${day(start)}${end ? `-${day(end)}` : ""}${step ? `/${step}` : ""}`;
+      if (step !== undefined && (/^0\d/.test(step) || !Number.isSafeInteger(Number(step)) || Number(step) < 1))
+        refuse(`'${p}' has a step of '${step}'`);
+      return `${formatToken(start)}${end ? `-${formatToken(end)}` : ""}${step ? `/${step}` : ""}`;
     });
-    if (i === 4) weekday.push(...out);
+    normalizedFields.push(out.join(","));
   });
   // POSIX runs on either day when both are restricted; Cloudflare does not document that rule, so only one may be
   if (fields[2] !== "*" && fields[4] !== "*") refuse("restrict the day of month or the weekday, not both");
-  return [...fields.slice(0, 4), weekday.join(",")].join(" ");
+  return normalizedFields.join(" ");
 }
 
 /** Validate a 5-field UTC POSIX cron (0 = Sunday .. 6 = Saturday) and normalize whitespace. */

@@ -726,6 +726,21 @@ export function checkScheduleTriggerRefs(
     const at = (pointer: string) => manifestPath("Trigger", name, pointer, filePaths);
     const ttlSchema = resolveTtlSweepSchema(procName, schemasByName);
     if (ttlSchema) {
+      if (proceduresByName.has(procName)) {
+        out.push(
+          validateDiagnostic({
+            code: "INVALID_MANIFEST_ENVELOPE",
+            severity: "error",
+            path: at("/spec/target/procedure"),
+            value: procName,
+            expected: "either a generated TTL sweep or a non-colliding Procedure name",
+            message:
+              `Schedule Trigger '${name}' targets '${procName}', which collides between generated TTL maintenance ` +
+              `for Schema '${ttlSchema.metadata.name}' and declared Procedure '${procName}'. Rename the declared Procedure.`,
+          }),
+        );
+        continue;
+      }
       const err = validateSweepScheduleInput(spec.target.input ?? {});
       if (err) {
         out.push(

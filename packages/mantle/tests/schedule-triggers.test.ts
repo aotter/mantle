@@ -156,11 +156,52 @@ spec:
       expiresAt: { type: string, format: date-time }
 ---
 apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: items }
+spec:
+  title: Items
+  schema:
+    type: object
+    required: [title]
+    properties:
+      title: { type: string }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: unscheduled-ref }
+spec:
+  input: { type: object, additionalProperties: false }
+  output: { type: object }
+  handler: { ref: unscheduledRef }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: touch-item }
+spec:
+  input:
+    type: object
+    additionalProperties: false
+    required: [id, expectedVersion]
+    properties:
+      id: { type: string, minLength: 1 }
+      expectedVersion: { type: integer, minimum: 1 }
+  output: { type: object }
+  handler:
+    sql: "UPDATE items SET title = 'touched' WHERE id = input.id AND version = input.expectedVersion"
+---
+apiVersion: cms.mantle.aotter.net/v2
 kind: Trigger
 metadata: { name: sweep-login-codes }
 spec:
   source: { kind: schedule, cron: "*/15 * * * *" }
   target: { procedure: login_codes.sweepExpired }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: touch-pinned-item }
+spec:
+  source: { kind: schedule, cron: "0 9 * jan mon-fri" }
+  target: { procedure: touch-item, input: { id: "item-1", expectedVersion: 1 } }
 `;
 
 const NO_SCHEDULES_APP = `
@@ -192,9 +233,12 @@ describe("@aotter/mantle/cron round-trip and validation", () => {
       expect(fromCloudflareCron(cf)).toBe(posix);
       expect(normalizePosixCron(`  ${posix.replaceAll(" ", "   ")}  `)).toBe(posix);
     }
+    expect(toCloudflareCron("*/5 * * jan mon-fri")).toBe("*/5 * * JAN MON-FRI");
+    expect(fromCloudflareCron("*/5 * * jan mon-fri")).toBe("*/5 * * JAN MON-FRI");
+    expect(normalizePosixCron("  0   9 * jan mon-fri  ")).toBe("0 9 * JAN MON-FRI");
   });
 
-  test("fromCloudflareCron refuses POSIX weekday 0, out-of-range weekdays, and invalid expressions", () => {
+  test("fromCloudflareCron refuses POSIX weekday 0, out-of-range weekdays, control chars, step overflow, and invalid expressions", () => {
     for (const bad of [
       "0 3 * * 0",
       "0 3 * * 8",
@@ -202,8 +246,12 @@ describe("@aotter/mantle/cron round-trip and validation", () => {
       "01 3 * * 2",
       "0 3 * * 5-2",
       "0 3 * * MON/2",
+      "*/999999999999999999999 * * * *",
       "0 3 * *",
       "0 3 * * 2\n",
+      "0 3 * * 2\v",
+      "0 3 * * 2\f",
+      "0 3 * * 2\u00a0",
     ]) {
       expect(() => fromCloudflareCron(bad), bad).toThrow();
     }
@@ -222,12 +270,25 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
     await rm(tmpDir, { recursive: true, force: true });
   });
 
-  test("zero churn: apps without schedules omit schedules.ts", async () => {
-    const files = await generateOrThrow("cloudflare-d1", [{ sourceId: "none.yaml", text: NO_SCHEDULES_APP }]);
-    expect("schedules.ts" in files).toBe(false);
+  test("zero churn: apps without schedules omit schedules.ts and adding schedules keeps access-targets.ts byte-identical", async () => {
+    const baseFiles = await generateOrThrow("cloudflare-d1", [{ sourceId: "none.yaml", text: NO_SCHEDULES_APP }]);
+    expect("schedules.ts" in baseFiles).toBe(false);
+    const withSchedule = await generateOrThrow("cloudflare-d1", [
+      {
+        sourceId: "with.yaml",
+        text: `${NO_SCHEDULES_APP}\n---\napiVersion: cms.mantle.aotter.net/v2\nkind: Procedure\nmetadata: { name: noop }\nspec:\n  input: { type: object, additionalProperties: false }\n  output: { type: object }\n  handler: { sql: "UPDATE notes SET title = 'x' WHERE id = 'none'" }`,
+      },
+    ]);
+    const withScheduleTrigger = await generateOrThrow("cloudflare-d1", [
+      {
+        sourceId: "with.yaml",
+        text: `${NO_SCHEDULES_APP}\n---\napiVersion: cms.mantle.aotter.net/v2\nkind: Procedure\nmetadata: { name: noop }\nspec:\n  input: { type: object, additionalProperties: false }\n  output: { type: object }\n  handler: { sql: "UPDATE notes SET title = 'x' WHERE id = 'none'" }\n---\napiVersion: cms.mantle.aotter.net/v2\nkind: Trigger\nmetadata: { name: nightly }\nspec:\n  source: { kind: schedule, cron: "0 3 * * 1" }\n  target: { procedure: noop }`,
+      },
+    ]);
+    expect(withScheduleTrigger["access-targets.ts"]).toBe(withSchedule["access-targets.ts"]);
   });
 
-  test("generates cleanly across all 4 targets with 2-arg signature when no scheduled ref exists", async () => {
+  test("generates cleanly across all 4 targets with 2-arg signature even when an unscheduled ref Procedure exists, and runs publishingInput-shaped SQL Procedure", async () => {
     for (const target of ["cloudflare-d1", "cloudflare-postgres", "bun-sqlite", "bun-postgres"] as const) {
       const files = await generateOrThrow(target, [{ sourceId: "sql-only.yaml", text: SQL_ONLY_SCHEDULED_APP }]);
       const src = files["schedules.ts"]!;
@@ -235,7 +296,19 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
       expect(src).not.toContain("Handlers");
       expect(src).toContain("export async function runScheduleByName(db: Database, name: string): Promise<void>");
       expect(src).toContain("export async function runSchedule(db: Database, cron: string): Promise<void>");
+      expect(files["validation/procedures/touch-item.ts"]).toContain("export function input(");
     }
+    // Execute the publishingInput-shaped SQL Procedure via lowercase cron matching normalized uppercase cron
+    const outDir = join(tmpDir, "sql-only-run");
+    const files = await generateOrThrow("bun-sqlite", [{ sourceId: "sql-only.yaml", text: SQL_ONLY_SCHEDULED_APP }]);
+    await writeGenerated(outDir, files);
+    const mod = await import(join(outDir, "schedules.ts"));
+    const sqlite = new Database(":memory:");
+    sqlite.exec(files["schema.sql"]!);
+    sqlite.run("INSERT INTO items (id, version, created_at, updated_at, title) VALUES ('item-1', 1, 0, 0, 'before')");
+    await mod.runSchedule(sqlite, "0 9 * jan mon-fri");
+    expect(sqlite.query("SELECT title FROM items WHERE id = 'item-1'").get()).toEqual({ title: "touched" });
+    await expect(mod.runSchedule(sqlite, "0 9 * JAN MON-FRI\n")).rejects.toThrow("No scheduled work for cron");
   });
 
   test("executes SQL + ADR-0048 dbTrigger, TTL sweepExpired, and ref Procedures on cloudflare-d1 & bun-sqlite, and enforces error contract", async () => {
@@ -324,7 +397,7 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
         "No scheduled work for cron '0 3 * * 2'.",
       );
 
-      // 5. Error contract: runScheduleByName preserves outer `code` (incl. OUTCOME_UNKNOWN), `schedule`, and `cause`
+      // 5. Error contract: runScheduleByName preserves outer `code` (string & number, incl. OUTCOME_UNKNOWN), `schedule`, and `cause`, even for null-prototype thrown objects
       const uncertain = new ContractError("OUTCOME_UNKNOWN", "COMMIT uncertain", "procedures/dispatch-outbox");
       failDispatchWith = uncertain;
       const err = await mod.runScheduleByName(db, "dispatch-outbox-job", { handlers }).catch((e: unknown) => e);
@@ -334,7 +407,18 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
       expect((err as { code?: string }).code).toBe("OUTCOME_UNKNOWN");
       expect((err as { cause?: unknown }).cause).toBe(uncertain);
 
-      // 6. Error contract: runSchedule runs all sibling jobs via Promise.allSettled and rejects with AggregateError
+      const nullProtoErr = Object.assign(Object.create(null), { code: 503 });
+      failDispatchWith = nullProtoErr as unknown as Error;
+      const wrappedNullProto = await mod
+        .runScheduleByName(db, "dispatch-outbox-job", { handlers })
+        .catch((e: unknown) => e);
+      failDispatchWith = null;
+      expect(wrappedNullProto).toBeInstanceOf(Error);
+      expect((wrappedNullProto as { schedule: string }).schedule).toBe("dispatch-outbox-job");
+      expect((wrappedNullProto as { code?: number }).code).toBe(503);
+      expect((wrappedNullProto as { cause?: unknown }).cause).toBe(nullProtoErr);
+
+      // 6. Error contract: runSchedule runs all sibling jobs via Promise.allSettled and rejects with AggregateError (preserving deterministic trigger-name order)
       seedCodes();
       sqlite.run("DROP TABLE orders");
       const agg = await mod.runSchedule(db, "0 3 * * 1", { handlers }).catch((e: unknown) => e);
@@ -344,6 +428,18 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
       expect(((agg as AggregateError).errors[0] as { schedule: string }).schedule).toBe("expire-orders-monday");
       // Sibling job sweep-monday still ran and removed 1 expired row!
       expect(remainingCodes()).toEqual(["fresh", "old2", "old3"]);
+
+      // Both jobs fail on the same cron -> AggregateError lists both in deterministic lexicographical trigger-name order
+      sqlite.run("DROP TABLE login_codes");
+      const aggBoth = await mod.runSchedule(db, "0 3 * * 1", { handlers }).catch((e: unknown) => e);
+      expect(aggBoth).toBeInstanceOf(AggregateError);
+      expect((aggBoth as AggregateError).message).toBe(
+        "Scheduled jobs failed for '0 3 * * 1': expire-orders-monday, sweep-monday",
+      );
+      expect((aggBoth as AggregateError).errors.map((e: { schedule: string }) => e.schedule)).toEqual([
+        "expire-orders-monday",
+        "sweep-monday",
+      ]);
     }
   });
 

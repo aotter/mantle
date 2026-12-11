@@ -190,12 +190,35 @@ spec:
     // Static input values never leak into describe JSON
     expect(JSON.stringify(nextDesc)).not.toContain("secret-ops-channel");
 
-    // Developer Console wiring
+    // Developer Console wiring (matches Admin UI DeveloperConsoleSnapshot["operations"]["schedules"] shape)
     const consoleSnap = developerConsole(withSchedules.plan);
     expect(consoleSnap.operations.schedules).toEqual([
-      { name: "close-stale", cron: "0 3 * * 1", procedure: "close-stale-carts", hasInput: true },
-      { name: "daily-digest", cron: "0 9 * * 1-5", procedure: "send-digest", hasInput: true },
-      { name: "sweep-login-codes", cron: "*/15 * * * *", procedure: "login_codes.sweepExpired", hasInput: false },
+      {
+        id: "close-stale",
+        cron: "0 3 * * 1",
+        procedure: "close-stale-carts",
+        hasInput: true,
+        enabled: true,
+        registration: "not-observed",
+      },
+      {
+        id: "daily-digest",
+        cron: "0 9 * * 1-5",
+        procedure: "send-digest",
+        hasInput: true,
+        enabled: true,
+        registration: "not-observed",
+      },
+      {
+        id: "sweep-login-codes",
+        cron: "*/15 * * * *",
+        procedure: "login_codes.sweepExpired",
+        hasInput: false,
+        enabled: true,
+        registration: "not-observed",
+        targetKind: "schema",
+        schema: "login_codes",
+      },
     ]);
     expect(consoleSnap.logic.triggers.find(t => t.name === "sweep-login-codes")).toMatchObject({
       target: "login_codes",
@@ -292,6 +315,9 @@ spec:
       `source: { kind: schedule, cron: "01 * * * *" }\n  target: { procedure: close-stale-carts }`,
       `source: { kind: schedule, cron: "0 3 * * 5-1" }\n  target: { procedure: close-stale-carts }`,
       `source: { kind: schedule, cron: "* * *" }\n  target: { procedure: close-stale-carts }`,
+      `source: { kind: schedule, cron: "*/999999999999999999999 * * * *" }\n  target: { procedure: close-stale-carts }`,
+      `source: { kind: schedule, cron: "0 3 * * 1\\u000b" }\n  target: { procedure: close-stale-carts }`,
+      `source: { kind: schedule, cron: "0 3 * * 1\\u00a0" }\n  target: { procedure: close-stale-carts }`,
       `source: { kind: schedule, cron: "0 3 * * 1", enabled: true }\n  target: { procedure: close-stale-carts }`,
       `source: { kind: schedule, cron: "0 3 * * 1" }\n  target: { view: some-view }`,
       `source: { kind: schedule, cron: "0 3 * * 1" }\n  target: { procedure: close-stale-carts, input: [1, 2] }`,
@@ -407,9 +433,11 @@ spec:
       then: { required: ["count"] },
     };
 
-    const generated = emitValidation({ views: {}, procedures: { test: { input: schema } } })["validation/procedures/test.ts"]!;
-    const js = transformSync(generated, { loader: "ts" }).code
-      .replace(/^import .*$/gm, "")
+    const generated = emitValidation({ views: {}, procedures: { test: { input: schema } } })[
+      "validation/procedures/test.ts"
+    ]!;
+    const js = transformSync(generated, { loader: "ts" })
+      .code.replace(/^import .*$/gm, "")
       .replace(/^export function validate\(/m, "return function validate(");
     const compiledValidate = new Function("fail", "equal", "text", "bytes", "encodeDate", "encodeTimestamptz", js)(
       fail,
@@ -451,6 +479,93 @@ spec:
         runtimeOk = false;
       }
       expect(staticOk, JSON.stringify(sample)).toBe(runtimeOk);
+    }
+  });
+
+  it("normalizes month/weekday case, handles prototype trigger names in diffApp, rejects TTL name collisions, and guards malformed schemas", async () => {
+    // 1. Case normalization on month & weekday names
+    const lowerCron = await compile(`
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: constructor }
+spec:
+  source: { kind: schedule, cron: "0 9 * jan mon-fri" }
+  target: { procedure: close-stale-carts }
+`);
+    expect(lowerCron.ok).toBe(true);
+    if (!lowerCron.ok) return;
+    expect(lowerCron.plan.schedules?.["constructor"]?.cron).toBe("0 9 * JAN MON-FRI");
+
+    // 2. diffApp treats prototype-named schedule addition/removal as widened/narrowed (never changed)
+    const base = await compile("");
+    expect(base.ok).toBe(true);
+    if (!base.ok) return;
+    const baseDesc = await describeApp(base.plan);
+    const ctorDesc = await describeApp(lowerCron.plan);
+    expect(diffApp(baseDesc, ctorDesc)).toEqual([
+      {
+        id: "schedule:constructor",
+        field: "schedule",
+        direction: "widened",
+        after: { cron: "0 9 * JAN MON-FRI", procedure: "close-stale-carts", hasInput: false },
+      },
+    ]);
+    expect(diffApp(ctorDesc, baseDesc)).toEqual([
+      {
+        id: "schedule:constructor",
+        field: "schedule",
+        direction: "narrowed",
+        before: { cron: "0 9 * JAN MON-FRI", procedure: "close-stale-carts", hasInput: false },
+      },
+    ]);
+
+    // 3. Exact TTL sweepExpired name collision is rejected at link time before describe
+    const collision = await compile(`
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: login_codes.sweepExpired }
+spec:
+  input: { type: object, additionalProperties: false }
+  output: { type: object }
+  handler: { sql: "UPDATE carts SET cartstate = 'closed' WHERE cartstate = 'open'" }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: colliding-sweep }
+spec:
+  source: { kind: schedule, cron: "*/15 * * * *" }
+  target: { procedure: login_codes.sweepExpired }
+`);
+    expect(collision.ok).toBe(false);
+    if (!collision.ok) expect(collision.diagnostics[0]?.code).toBe("INVALID_MANIFEST_ENVELOPE");
+
+    // 4. Malformed Procedure input schemas return structured diagnostics instead of throwing TypeError
+    const malformedSchemas = [
+      `properties: { n: { type: string } }\n    dependentRequired: { n: 4 }`,
+      `properties: { n: { type: number, multipleOf: 0 } }`,
+      `properties: { n: { type: string } }\n    anyOf: [{ type: object }]`,
+    ];
+    for (const body of malformedSchemas) {
+      const res = await compile(`
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: bad-schema-proc }
+spec:
+  input:
+    type: object
+    ${body}
+  output: { type: object }
+  handler: { sql: "UPDATE carts SET cartstate = 'closed' WHERE cartstate = 'open'" }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: bad-schema-sched }
+spec:
+  source: { kind: schedule, cron: "0 3 * * 1" }
+  target: { procedure: bad-schema-proc, input: { n: "x" } }
+`);
+      expect(res.ok, body).toBe(false);
+      if (!res.ok) expect(res.diagnostics.some(d => d.code === "TRIGGER_SCHEDULE_INPUT_INVALID")).toBe(true);
     }
   });
 });

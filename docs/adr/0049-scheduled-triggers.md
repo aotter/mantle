@@ -4,7 +4,7 @@
 
 **Date:** 2026-12-11
 
-**Amends:** [ADR-lite #2111](adr-lite-2111-scheduling-is-application-owned.md) (reopens manifest `schedule` Triggers under reopening conditions #2 and #3 with a host-agnostic Core contract), [ADR-0027](0027-scheduled-procedure-triggers.md) (replaces the withdrawn 0.1.5 Cloudflare-only `invokeSchedule` runtime model with a standalone generated module and Control Plane description), [ADR-0001](0001-manifest-grammar.md) (adds `kind: schedule` to `Trigger.spec.source` with optional static `target.input`), and [ADR-0008](0008-diagnostic-codes.md) (adds schedule diagnostic codes in §5).
+**Amends:** [ADR-lite #2111](adr-lite-2111-scheduling-is-application-owned.md) (reopens manifest `schedule` Triggers under reopening conditions #2 and #3 with a host-agnostic Core contract), [ADR-0027](0027-scheduled-procedure-triggers.md) (replaces the withdrawn 0.1.5 Cloudflare-only `invokeSchedule` runtime model with a standalone generated module and Control Plane description), [ADR-0001](0001-four-atom-manifest-model.md) (adds `kind: schedule` to `Trigger.spec.source` with optional static `target.input`), and [ADR-0008](0008-structured-diagnostic-shape.md) (adds schedule diagnostic codes in §5).
 
 **Non-goals:** queues or generic host event bags, in-process timers or schedulers, distributed locks or leader election, retries, catch-up/backfill, run-history tables, `enabled` or per-environment manifest toggles, `HostProps v2` or a Core HTTP schedule dispatch protocol, `wrangler.jsonc` `triggers.crons` mutation/checking, `mounts.ts` warnings for `schedules.ts`, or reviving `createMantle()`.
 
@@ -25,7 +25,7 @@ Both conditions now hold in production architecture:
    - **Timeout state transitions chained with [ADR-0048](0048-database-triggers-and-transition-checks.md):** scheduled SQL Procedures transitioning expired rows (`pending -> cancelled`, `open -> closed`) guarded by `transitionChecks` and audited atomically by `dbTriggers` under `system:schedule:<trigger>`.
    - **Transactional Outbox delivery:** ADR-0048 `dbTriggers` write `outbox_events` inside the write transaction; a scheduled `handler.ref` Procedure dispatches pending rows to external services.
    - **Periodic rollups (`*_stats`):** scheduled SQL Procedures computing pre-aggregated stats tables instead of denormalized parent-row counters.
-   - **Scheduled notifications and lifecycle publishing/archiving.**
+   - **Scheduled notifications and operational status transitions** (custom SQL or `handler.ref` Procedures, distinct from per-row publishing transitions `<schema>.publish` / `<schema>.archive`).
 
 The architectural boundary remains strict: **hosts and coding agents know what each host looks like; Core holds only the closed manifest contract, compile-time checks, Control Plane description, and generated Data Plane entrypoints.**
 
@@ -38,6 +38,19 @@ The architectural boundary remains strict: **hosts and coding agents know what e
 A `kind: Trigger` document may declare a scheduled trigger alongside `http`, `mcp`, and database-event (`on` / `insert`) triggers:
 
 ```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: login_codes }
+spec:
+  title: Login codes
+  ttl: { field: expiresAt, expireAfterSeconds: 0 }
+  schema:
+    type: object
+    required: [code, expiresAt]
+    properties:
+      code: { type: string }
+      expiresAt: { type: string, format: date-time }
+---
 apiVersion: cms.mantle.aotter.net/v2
 kind: Trigger
 metadata:
@@ -55,7 +68,7 @@ spec:
 Rules:
 
 - `spec.source`: `{ kind: "schedule", cron: string }`. Closed keys — no `enabled`, no timezone, no host name, and no per-environment fields.
-- `cron` is a **5-field UTC POSIX cron expression** (`minute hour day-of-month month weekday`, weekday `0 = Sunday .. 6 = Saturday` or `SUN..SAT`). Validated and whitespace-normalized by the same parser as `toCloudflareCron` (`@aotter/mantle/cron`), including refusing leading zeroes on multi-digit numbers, backward ranges, invalid steps, weekday `7`, and simultaneous day-of-month and weekday restrictions.
+- `cron` is a **5-field UTC POSIX cron expression** (`minute hour day-of-month month weekday`, weekday `0 = Sunday .. 6 = Saturday` or `SUN..SAT`). Validated and normalized (ASCII spaces/tabs collapsed, month and weekday names uppercased) by the same parser as `toCloudflareCron` (`@aotter/mantle/cron`), including refusing control characters and non-ASCII whitespace, leading zeroes on multi-digit numbers, backward ranges, invalid or overflowing steps, weekday `7`, and simultaneous day-of-month and weekday restrictions.
 - `spec.target`: `{ procedure: string, input?: Record<string, unknown> }`.
   - `target.view` is not permitted on a `schedule` Trigger.
   - `target.input` is allowed **only** on `schedule` Triggers (never on `http` or `mcp` Triggers). When omitted, it defaults to `{}`. It must be a plain JSON object containing finite JSON values with no NUL (`\0`) or unpaired UTF-16 surrogates.
@@ -111,9 +124,9 @@ Entries in `schedules` are sorted lexicographically by trigger `name`; `crons` i
 - **`runScheduleByName(db, name, ...)`:**
   - Unknown `name` rejects with an `Error` naming the unknown schedule.
   - Invokes the target with `caller = { kind: "system", reason: "schedule:<name>" }` and the compiled static input (converted with boundary `input(...)` when the target Procedure has JSON-bound parameters).
-  - On failure, rejects with an `Error` whose message includes `<name>`, with `cause` set to the original error, `schedule` set to `<name>`, and `code` copied directly onto the outer error when present on the cause (preserving stable codes such as `OUTCOME_UNKNOWN` so hosts like `mantle-home` can reconcile before deciding whether to retry).
+  - On failure, rejects with an `Error` whose message includes `<name>`, with `cause` set to the original error, `schedule` set to `<name>`, and `code` (string or number) copied directly onto the outer error when present on the cause (preserving stable codes such as `OUTCOME_UNKNOWN` so hosts like `mantle-home` can reconcile before deciding whether to retry).
 - **`runSchedule(db, cron, ...)`:**
-  - Expects a **POSIX UTC cron** string (trimmed and whitespace-normalized before lookup; never guesses Cloudflare weekday numbering). Unknown `cron` rejects with an `Error`.
+  - Expects a **POSIX UTC cron** string (refuses control characters / non-ASCII whitespace, normalizes ASCII spaces/tabs and month/weekday name case before lookup; never guesses Cloudflare weekday numbering). Unknown `cron` rejects with an `Error`.
   - Runs every schedule matching `cron` in lexicographical trigger-name order using `Promise.allSettled`, so one failing job does not starve sibling jobs on the same cron.
   - If one or more jobs reject, rejects with `AggregateError(errors, message)` naming the cron and failed trigger names; each element of `errors` is the wrapped per-schedule error carrying `schedule`, copied outer `code` (if present), and `cause`.
 - **`@aotter/mantle/cron`:**
@@ -132,7 +145,7 @@ Entries in `schedules` are sorted lexicographically by trigger `name`; `crons` i
   // on AppDescription:
   schedules?: Readonly<Record<string, DescribedSchedule>>;
   ```
-  Actual static `input` values are omitted from `describe` (paralleling `dbTriggers.hasWhen`) so literals never leak into control-plane metadata.
+  Actual static `input` values are omitted from `describe` (paralleling `dbTriggers.hasWhen`) so literals never leak into control-plane metadata; consequently, changing a static `input` value while `hasInput` remains `true` does not appear in `diffApp` (it deploys as a new bundle).
 - **`diffApp`:** emits changes with `id: "schedule:<name>"`:
   - Added schedule: `{ id: "schedule:<name>", field: "schedule", direction: "widened", after }` (introduces a new automatic `system`-caller execution path).
   - Removed schedule: `{ id: "schedule:<name>", field: "schedule", direction: "narrowed", before }`.

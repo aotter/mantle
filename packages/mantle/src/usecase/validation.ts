@@ -225,8 +225,16 @@ export function emitValidation(
         file = `validation/${kind}/${encodeURIComponent(name)}.ts`;
       const json = q(root);
       if (kind === "procedures" && json === q(publishingInput)) {
+        const typedInput = typed[name];
         files[file] =
-          `import { transition } from "@aotter/mantle/internal/validation";\nexport const validate = (raw: unknown) => transition(${q(base)}, raw);\n`;
+          `import { transition } from "@aotter/mantle/internal/validation";\n` +
+          (typedInput
+            ? `${typedInput.convert ? 'import { convert } from "@aotter/mantle/internal/surface";\n' : ""}import type { ${typedInput.name === "Input" ? "Input" : `${typedInput.name} as Input`} } from ${q(typedInput.from)};\n`
+            : "") +
+          `export const validate = (raw: unknown) => transition(${q(base)}, raw);\n` +
+          (typedInput
+            ? `export function input(raw: unknown): Input { const value = { ...validate(raw) };${typedInput.convert ? ` convert(value, ${typedInput.convert});` : ""} return value as Input; }\n`
+            : "");
         continue;
       }
       // Only a local `$ref`, or more than 100 nested objects and arrays, can reach the nesting limit: only then is `depth` passed.

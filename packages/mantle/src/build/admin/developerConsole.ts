@@ -406,12 +406,18 @@ export function developerConsole(plan: RuntimePlan) {
       relations,
     },
     operations: {
-      schedules: scheduleTriggers.map(([name, s]) => ({
-        name,
-        cron: s.cron,
-        procedure: s.procedure,
-        hasInput: s.input !== undefined,
-      })),
+      schedules: scheduleTriggers.map(([name, s]) => {
+        const targetSchema = s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
+        return {
+          id: name,
+          cron: s.cron,
+          procedure: s.procedure,
+          hasInput: s.input !== undefined,
+          enabled: true,
+          registration: "not-observed" as const,
+          ...(targetSchema ? { targetKind: "schema" as const, schema: targetSchema } : {}),
+        };
+      }),
       ttlPolicies: schemas
         .filter(s => s.ttl)
         .map(s => ({

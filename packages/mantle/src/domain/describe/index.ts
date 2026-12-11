@@ -323,8 +323,8 @@ export function diffApp(a: AppDescription, b: AppDescription): AppChange[] {
     nextSchedules = b.schedules ?? {};
   for (const name of [...new Set([...Object.keys(oldSchedules), ...Object.keys(nextSchedules)])].sort()) {
     const id = `schedule:${name}`,
-      before = oldSchedules[name],
-      after = nextSchedules[name];
+      before = Object.hasOwn(oldSchedules, name) ? oldSchedules[name] : undefined,
+      after = Object.hasOwn(nextSchedules, name) ? nextSchedules[name] : undefined;
     if (!before || !after) {
       changes.push({
         id,

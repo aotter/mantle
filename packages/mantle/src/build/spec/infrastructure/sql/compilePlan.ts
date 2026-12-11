@@ -735,7 +735,7 @@ export async function compileLinkedPlan(
         ...(v.spec.cache ? { sharedMaxAge: v.spec.cache.sharedMaxAge } : {}),
       };
   }
-  const procedures: Record<string, PlanProcedure> = {};
+  const procedures: Record<string, PlanProcedure> = Object.create(null);
   const declaredSchema = new Map(
     linked.schemas.map(x => [x.manifest.metadata.name.toLowerCase(), x.manifest.metadata.name]),
   );

@@ -12,7 +12,8 @@ export function emitSchedules(
   const entries = Object.entries(plan.schedules ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   if (!entries.length) return {};
 
-  const needsHandlers = entries.some(([, s]) => !s.sweep && "ref" in (plan.procedures[s.procedure]?.handler ?? {}));
+  const procOf = (name: string) => (Object.hasOwn(plan.procedures, name) ? plan.procedures[name] : undefined);
+  const needsHandlers = entries.some(([, s]) => !s.sweep && "ref" in (procOf(s.procedure)?.handler ?? {}));
   const crons = [...new Set(entries.map(([, s]) => s.cron))].sort();
   const byCron = new Map<string, string[]>();
   for (const [name, s] of entries) {
@@ -29,7 +30,7 @@ export function emitSchedules(
   const runnerLines = entries.map(([name, s]) => {
     const caller = `{ kind: "system", reason: ${q(`schedule:${name}`)} } as const`;
     const inputExpr = literal(s.input ?? {});
-    const isRef = !s.sweep && "ref" in (plan.procedures[s.procedure]?.handler ?? {});
+    const isRef = !s.sweep && "ref" in (procOf(s.procedure)?.handler ?? {});
     const encoded = encodeURIComponent(s.procedure);
     const body = isRef
       ? `await store(db, ${caller}, { handlers: options.handlers }).procedures[${q(s.procedure)}](${inputExpr});`
@@ -66,7 +67,7 @@ export type ScheduleName = (typeof schedules)[number]["name"];
 export type ScheduleCron = (typeof schedules)[number]["cron"];
 export const crons: readonly ScheduleCron[] = ${q(crons)};
 
-export type ScheduleError = Error & { readonly schedule: string; readonly code?: string };
+export type ScheduleError = Error & { readonly schedule: string; readonly code?: string | number };
 
 const runners: Readonly<Record<ScheduleName, ${runnerType}>> = {
 ${runnerLines.join("\n")}
@@ -76,15 +77,23 @@ const byCron: Readonly<Record<ScheduleCron, readonly ScheduleName[]>> = {
 ${byCronLines}
 };
 
+const BAD_CRON_WS = /[\\x00-\\x08\\x0a-\\x1f\\x7f\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]/;
+
 function wrapError(name: string, error: unknown): ScheduleError {
-  const reason = error instanceof Error ? error.message : String(error);
+  let reason: string;
+  try {
+    reason = error instanceof Error ? error.message : String(error);
+  } catch {
+    reason = "Unknown error";
+  }
   const wrapped = new Error(\`Schedule '\${name}' failed: \${reason}\`, { cause: error }) as Error & {
     schedule: string;
-    code?: string;
+    code?: string | number;
   };
   wrapped.schedule = name;
-  if (error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string") {
-    wrapped.code = (error as { code: string }).code;
+  if (error && typeof error === "object" && "code" in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" || typeof code === "number") wrapped.code = code;
   }
   return wrapped;
 }
@@ -101,7 +110,8 @@ export async function runScheduleByName${genericParam}(db: Database, name: strin
 
 /** Run every declared schedule Trigger matching a 5-field UTC POSIX cron expression in trigger-name order. */
 export async function runSchedule${genericParam}(db: Database, cron: string${optionsParam}): Promise<void> {
-  const normalized = cron.trim().replace(/[ \\t]+/g, " ");
+  if (BAD_CRON_WS.test(cron)) throw new Error(\`No scheduled work for cron '\${cron}'.\`);
+  const normalized = cron.replace(/^[ \\t]+|[ \\t]+$/g, "").replace(/[ \\t]+/g, " ").toUpperCase();
   if (!Object.hasOwn(byCron, normalized)) throw new Error(\`No scheduled work for cron '\${cron}'.\`);
   const names = byCron[normalized as ScheduleCron];
   const settled = await Promise.allSettled(names.map(name => runScheduleByName(db, name${needsHandlers ? ", options" : ""})));
