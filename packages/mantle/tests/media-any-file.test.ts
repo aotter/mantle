@@ -306,6 +306,55 @@ for (const target of ["bun-sqlite", "cloudflare-d1", "bun-postgres", "cloudflare
   );
 }
 
+for (const target of ["bun-postgres", "cloudflare-postgres"] as const)
+  (PG[target] ? test : test.skip)(
+    `${target}: concurrent uploads on separate connections all commit, even over sequential scans`,
+    async () => {
+      const { dir, files, site } = await generated(target);
+      const connect = (): any =>
+        target === "bun-postgres"
+          ? new SQL(PG[target]!, { max: 1 })
+          : postgres(PG[target]!, { max: 1, onnotice: () => {} });
+      const schema = "media_race_" + crypto.randomUUID().replaceAll("-", ""),
+        setup = connect(),
+        handles = Array.from({ length: 8 }, connect),
+        b = bucket("https://media.example.com");
+      try {
+        await setup.unsafe(`CREATE SCHEMA ${schema}`);
+        await setup.unsafe(`SET search_path TO ${schema}`);
+        await setup.unsafe(files["schema.sql"]!);
+        // expired rows give every upload's sweep something to delete
+        for (let i = 0; i < 20; i++)
+          await setup.unsafe("INSERT INTO pending_media_uploads (id, record, expires_at) VALUES ($1, '{}', 0)", [
+            `old${i}`,
+          ]);
+        // small tables are scanned sequentially, which is when serializable predicate locks cover the whole table;
+        // a serializable server default must not reach the media writes either
+        for (const sql of handles)
+          await sql.unsafe(
+            `SET search_path TO ${schema}; SET enable_indexscan = off; SET enable_bitmapscan = off; SET default_transaction_isolation = serializable`,
+          );
+        const results = await Promise.allSettled(
+          handles.map(async sql => {
+            const media = site(sql, admin).media({ public: b.storage, private: bucket(null).storage });
+            for (let i = 0; i < 5; i++) await put(media, b, "cover", "x.png", "image/png");
+          }),
+        );
+        expect(results.filter(r => r.status === "rejected").map(r => (r as PromiseRejectedResult).reason)).toEqual([]);
+        expect(await setup.unsafe("SELECT count(*)::int AS n FROM media_assets")).toEqual([{ n: 40 }]);
+        expect(await setup.unsafe("SELECT count(*)::int AS n FROM pending_media_uploads")).toEqual([{ n: 0 }]);
+      } finally {
+        await setup.unsafe(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+        for (const sql of [setup, ...handles]) {
+          await sql.end?.();
+          await sql.close?.();
+        }
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
 test("purpose types are strict at generation; wildcards need their own byte cap", async () => {
   const generate = (required: string[], maxBytes: Record<string, number>) =>
     generateFromSources({

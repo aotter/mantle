@@ -1,6 +1,7 @@
 /** 0.2 media lifecycle over native target drivers. No bytes pass through this module. */
 import { ContractError, type Row } from "./contracts.js";
 import type { Bound } from "./binds.js";
+import type { TransactionOptions } from "./store.js";
 import type { Dialect } from "./dialect/common.js";
 import type {
   MediaAsset,
@@ -14,12 +15,15 @@ import { acceptedBy, active, inline, MEDIA_TYPE } from "./media-type.js";
 import { likeTooLong } from "./where.js";
 export interface MediaDatabase {
   read(sql: string, binds: unknown[]): Row[] | PromiseLike<Row[]>;
+  /** `options` reaches a driver whose several-statement writes run at a chosen isolation (PostgreSQL); others ignore it. */
   write(
     steps: readonly Bound[],
+    options?: TransactionOptions,
   ): Promise<Row[][]> /** Positive native evidence that the write rolled back; absence is uncertain. */;
   definitive?(error: unknown): boolean;
 }
 const P = "media";
+const READ_COMMITTED = { isolation: "read committed" } as const;
 /** HTTP status of each media code: a custom MediaStorage may throw them without one. */
 const STATUS = new Map(
   Object.entries({
@@ -247,12 +251,16 @@ export function mediaLibrary(
   const tag = async () => {
     const found = await ownTag();
     if (found) return found;
-    await driver.write([
-      {
-        sql: `INSERT INTO site_config (key, value) VALUES (${p(1)}, ${p(2)}) ON CONFLICT(key) DO NOTHING`,
-        binds: [TAG_KEY, crypto.randomUUID().slice(0, 13).replace("-", "")],
-      },
-    ]);
+    // read committed: a serializable server default fails concurrent first uploads on this ON CONFLICT
+    await driver.write(
+      [
+        {
+          sql: `INSERT INTO site_config (key, value) VALUES (${p(1)}, ${p(2)}) ON CONFLICT(key) DO NOTHING`,
+          binds: [TAG_KEY, crypto.randomUUID().slice(0, 13).replace("-", "")],
+        },
+      ],
+      READ_COMMITTED,
+    );
     return (await ownTag())!;
   };
   /** A miss: an id tagged by another server is refused as not ours, saying nothing about that server. */
@@ -336,13 +344,17 @@ export function mediaLibrary(
           maxBytes: specs[i]!.maxBytes,
         })),
       };
-      await driver.write([
-        { sql: `DELETE FROM pending_media_uploads WHERE expires_at <= ${p(1)}`, binds: [at] },
-        {
-          sql: `INSERT INTO pending_media_uploads (id, record, expires_at) VALUES (${p(1)}, ${p(2)}, ${p(3)})`,
-          binds: [uploadGroupId, JSON.stringify(record), expiresAt],
-        },
-      ]);
+      // a sweep shared by concurrent uploads must not make them conflict: read committed, like the commit write
+      await driver.write(
+        [
+          { sql: `DELETE FROM pending_media_uploads WHERE expires_at <= ${p(1)}`, binds: [at] },
+          {
+            sql: `INSERT INTO pending_media_uploads (id, record, expires_at) VALUES (${p(1)}, ${p(2)}, ${p(3)})`,
+            binds: [uploadGroupId, JSON.stringify(record), expiresAt],
+          },
+        ],
+        READ_COMMITTED,
+      );
       return {
         uploadGroupId,
         capabilities: capabilities.map(({ mimeType, role, method, uploadUrl, requiredHeaders }) => ({
@@ -429,7 +441,9 @@ export function mediaLibrary(
             : "The public media storage returned a variant without a publicUrl.",
         );
       }
-      await driver.write([save(asset, p), unpend(uploadGroupId)]).catch(async error => {
+      // both statements touch one key and the save is ON CONFLICT DO NOTHING: read committed suffices, where
+      // serializable predicate locks over a sequential scan fail concurrent commits
+      await driver.write([save(asset, p), unpend(uploadGroupId)], READ_COMMITTED).catch(async error => {
         // Cleanup requires positive native rollback evidence; an unclassified failure may have committed.
         if (driver.definitive?.(error) === true) {
           const failed = rejected(await removeAll(asset.variants, storage));
