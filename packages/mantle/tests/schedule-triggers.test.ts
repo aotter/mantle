@@ -485,6 +485,74 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
     }
   });
 
+  test("runSchedule executes sibling jobs strictly sequentially in trigger-name order (no concurrent interleaving)", async () => {
+    const seqManifest = `
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: notes }
+spec:
+  title: Notes
+  schema:
+    type: object
+    required: [title]
+    properties:
+      title: { type: string }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: job-a }
+spec:
+  input: { type: object, additionalProperties: false }
+  output: { type: object }
+  handler: { ref: jobA }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: job-b }
+spec:
+  input: { type: object, additionalProperties: false }
+  output: { type: object }
+  handler: { ref: jobB }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: b-second }
+spec:
+  source: { kind: schedule, cron: "0 4 * * *" }
+  target: { procedure: job-b }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: a-first }
+spec:
+  source: { kind: schedule, cron: "0 4 * * *" }
+  target: { procedure: job-a }
+`;
+    const outDir = join(tmpDir, "sequential-order");
+    const files = await generateOrThrow("bun-sqlite", [{ sourceId: "seq.yaml", text: seqManifest }]);
+    await writeGenerated(outDir, files);
+    const mod = await import(join(outDir, "schedules.ts"));
+    const sqlite = new Database(":memory:");
+    sqlite.exec(files["schema.sql"]!);
+
+    const trace: string[] = [];
+    const handlers = {
+      "job-a": async () => {
+        trace.push("start:a-first");
+        await new Promise(resolve => setTimeout(resolve, 25));
+        trace.push("end:a-first");
+        return {};
+      },
+      "job-b": async () => {
+        trace.push("start:b-second");
+        trace.push("end:b-second");
+        return {};
+      },
+    };
+    await mod.runSchedule(sqlite, "0 4 * * *", { handlers });
+    expect(trace).toEqual(["start:a-first", "end:a-first", "start:b-second", "end:b-second"]);
+  });
+
   test("generated schedules.ts passes strict tsc --noEmit for all 4 targets and rejects missing/extra handlers", async () => {
     for (const target of ["cloudflare-d1", "cloudflare-postgres", "bun-sqlite", "bun-postgres"] as const) {
       const outDir = join(tmpDir, `tsc-${target}`);

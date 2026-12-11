@@ -40,10 +40,11 @@ The schemaVersion 1 report contains:
   [transition checks](schema.md#transition-checks) and each [database-event Trigger](trigger.md#database-event-triggers)'s
   source Schema, events, optional `of` columns, `hasWhen` flag, and target Schema/columns (ADR-0048).
 - `schedules` (omitted when none are declared): maps each [scheduled Trigger](trigger.md#scheduled-triggers)
-  name to `{ cron, procedure, hasInput }` (normalized 5-field UTC POSIX cron, target Procedure or
-  `<schema>.sweepExpired`, and whether static `target.input` was supplied; static input values are never
-  emitted). `diffApp` reports additions under `id: "schedule:<name>"` as `widened`, removals as `narrowed`,
-  and field edits (`cron`, `procedure`, `hasInput`) as `changed`. Schedules never enter `targets` or
+  name to `{ cron, procedure, hasInput, inputHash? }` (normalized 5-field UTC POSIX cron, target Procedure or
+  `<schema>.sweepExpired`, whether static `target.input` was supplied, and the SHA-256 hex digest `inputHash`
+  of canonical static input when present; static input literals are never emitted). `diffApp` reports
+  additions under `id: "schedule:<name>"` as `widened`, removals as `narrowed`, and field edits
+  (`cron`, `procedure`, `hasInput`, `inputHash`) as `changed`. Schedules never enter `targets` or
   `targetHash` (ADR-0049).
 
 Each target’s `_meta` contains:

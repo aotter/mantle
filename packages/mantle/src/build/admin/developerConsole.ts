@@ -62,6 +62,8 @@ export function developerConsole(plan: RuntimePlan) {
   const dbTriggers = Object.entries(plan.dbTriggers ?? {}).sort(([a], [b]) => a.localeCompare(b));
   // Scheduled Triggers (ADR-0049): Trigger -> Procedure (or TTL Schema).
   const scheduleTriggers = Object.entries(plan.schedules ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const sweepSchema = (s: { readonly sweep?: true; readonly procedure: string }) =>
+    s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
   const handlerOf = (h: RuntimePlan["procedures"][string]["handler"]) =>
     "ref" in h
       ? { kind: "ref" as const, ref: h.ref }
@@ -125,7 +127,7 @@ export function developerConsole(plan: RuntimePlan) {
       audience: "system" as Audience,
     })),
     ...scheduleTriggers.map(([name, s]) => {
-      const targetSchema = s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
+      const targetSchema = sweepSchema(s);
       return {
         name,
         target: targetSchema ?? s.procedure,
@@ -253,7 +255,7 @@ export function developerConsole(plan: RuntimePlan) {
       ),
     ]),
     ...scheduleTriggers.map(([name, s]) => {
-      const targetSchema = s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
+      const targetSchema = sweepSchema(s);
       return relation(
         `Trigger:${name}:target:${targetSchema ?? s.procedure}`,
         "trigger-target",
@@ -407,7 +409,7 @@ export function developerConsole(plan: RuntimePlan) {
     },
     operations: {
       schedules: scheduleTriggers.map(([name, s]) => {
-        const targetSchema = s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
+        const targetSchema = sweepSchema(s);
         return {
           id: name,
           cron: s.cron,

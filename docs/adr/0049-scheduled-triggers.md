@@ -127,8 +127,8 @@ Entries in `schedules` are sorted lexicographically by trigger `name`; `crons` i
   - On failure, rejects with an `Error` whose message includes `<name>`, with `cause` set to the original error, `schedule` set to `<name>`, and `code` (string or number) copied directly onto the outer error when present on the cause (preserving stable codes such as `OUTCOME_UNKNOWN` so hosts like `mantle-home` can reconcile before deciding whether to retry).
 - **`runSchedule(db, cron, ...)`:**
   - Expects a **POSIX UTC cron** string (refuses control characters / non-ASCII whitespace, normalizes ASCII spaces/tabs and month/weekday name case before lookup; never guesses Cloudflare weekday numbering). Unknown `cron` rejects with an `Error`.
-  - Runs every schedule matching `cron` in lexicographical trigger-name order using `Promise.allSettled`, so one failing job does not starve sibling jobs on the same cron.
-  - If one or more jobs reject, rejects with `AggregateError(errors, message)` naming the cron and failed trigger names; each element of `errors` is the wrapped per-schedule error carrying `schedule`, copied outer `code` (if present), and `cause`.
+  - Runs every schedule matching `cron` **sequentially in lexicographical trigger-name order**, catching and continuing past individual failures so one failing job does not starve sibling jobs and concurrent multi-statement Procedures cannot interleave on a single-connection database handle.
+  - If one or more jobs reject, rejects with `AggregateError(errors, message)` naming the cron and failed trigger names in execution order; each element of `errors` is the wrapped per-schedule error carrying `schedule`, copied outer `code` (if present), and `cause`.
 - **`@aotter/mantle/cron`:**
   - Exports `fromCloudflareCron(cron: string): string` paired with `toCloudflareCron(cron: string): string`.
   - `fromCloudflareCron` validates 5-field Cloudflare UTC cron (`1 = Sunday .. 7 = Saturday` or `SUN..SAT`, refusing weekday `0`, weekday `>7`, and simultaneous day-of-month/weekday restrictions) and maps numeric weekdays `1..7` to POSIX `0..6` so `fromCloudflareCron(toCloudflareCron(c)) === normalizePosixCron(c)`.
@@ -141,15 +141,16 @@ Entries in `schedules` are sorted lexicographically by trigger `name`; `crons` i
     readonly cron: string;
     readonly procedure: string;
     readonly hasInput: boolean;
+    readonly inputHash?: string;
   }
   // on AppDescription:
   schedules?: Readonly<Record<string, DescribedSchedule>>;
   ```
-  Actual static `input` values are omitted from `describe` (paralleling `dbTriggers.hasWhen`) so literals never leak into control-plane metadata; consequently, changing a static `input` value while `hasInput` remains `true` does not appear in `diffApp` (it deploys as a new bundle).
+  Actual static `input` values are omitted from `describe` (paralleling `dbTriggers.hasWhen`) so literals never leak into control-plane metadata; when `hasInput` is `true`, `inputHash` carries the SHA-256 hex digest of `canonical(input)` so control planes and `diffApp` detect static parameter changes without exposing values.
 - **`diffApp`:** emits changes with `id: "schedule:<name>"`:
   - Added schedule: `{ id: "schedule:<name>", field: "schedule", direction: "widened", after }` (introduces a new automatic `system`-caller execution path).
   - Removed schedule: `{ id: "schedule:<name>", field: "schedule", direction: "narrowed", before }`.
-  - Modified schedule: per-field `{ id: "schedule:<name>", field: "cron" | "procedure" | "hasInput", direction: "changed", before, after }`.
+  - Modified schedule: per-field `{ id: "schedule:<name>", field: "cron" | "procedure" | "hasInput" | "inputHash", direction: "changed", before, after }`.
 - **Developer Console:** Wiring Inspector reads `plan.schedules`, showing each scheduled Trigger with `source: { kind: "schedule", cron }`, `audience: "system"`, and a `trigger-target` edge to `Procedure:<procedure>` (or `Schema:<schema>` for `<schema>.sweepExpired`).
 
 ### 5. Diagnostic Codes

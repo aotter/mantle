@@ -110,14 +110,19 @@ export async function runScheduleByName${genericParam}(db: Database, name: strin
   }
 }
 
-/** Run every declared schedule Trigger matching a 5-field UTC POSIX cron expression in trigger-name order. */
+/** Run every declared schedule Trigger matching a 5-field UTC POSIX cron expression sequentially in trigger-name order. */
 export async function runSchedule${genericParam}(db: Database, cron: string${optionsParam}): Promise<void> {
   if (NON_ASCII_OR_CTRL.test(cron)) throw new Error(\`No scheduled work for cron '\${cron}'.\`);
   const normalized = cron.replace(/^[ \\t]+|[ \\t]+$/g, "").replace(/[ \\t]+/g, " ").toUpperCase();
   if (!Object.hasOwn(byCron, normalized)) throw new Error(\`No scheduled work for cron '\${cron}'.\`);
-  const names = byCron[normalized as ScheduleCron];
-  const settled = await Promise.allSettled(names.map(name => runScheduleByName(db, name${needsHandlers ? ", options" : ""})));
-  const errors = settled.flatMap(result => (result.status === "rejected" ? [result.reason] : []));
+  const errors: ScheduleError[] = [];
+  for (const name of byCron[normalized as ScheduleCron]) {
+    try {
+      await runScheduleByName(db, name${needsHandlers ? ", options" : ""});
+    } catch (error) {
+      errors.push(error as ScheduleError);
+    }
+  }
   if (errors.length) {
     const failed = errors
       .map(err => (err && typeof err === "object" && "schedule" in err ? String((err as { schedule: unknown }).schedule) : "unknown"))

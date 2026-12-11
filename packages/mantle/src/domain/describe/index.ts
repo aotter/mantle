@@ -2,7 +2,7 @@ import type { RuntimePlan } from "../../build/compiler.js";
 import type { PlanRestrict } from "../../build/spec/domain/model/RuntimePlan.js";
 import type { UserFieldSpec } from "../../build/spec/domain/model/UserFields.js";
 import type { LocalizedText } from "../../build/spec/domain/model/ManifestGrammar.js";
-import { canonical, hashDefinition } from "./target-hash.js";
+import { canonical, hash, hashDefinition } from "./target-hash.js";
 import { targetDefinitions, type TargetDefinition } from "./targets.js";
 import { localizedSchema } from "../../kernel/localized-schema.js";
 export { matchTarget, matchVariant, type TargetRequest } from "./match.js";
@@ -65,6 +65,8 @@ export interface DescribedSchedule {
   readonly cron: string;
   readonly procedure: string;
   readonly hasInput: boolean;
+  /** SHA-256 hex digest of canonical static `target.input`, present only when `hasInput` is true (never leaks literals). */
+  readonly inputHash?: string;
 }
 
 export interface AppDescription {
@@ -166,16 +168,19 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
     : undefined;
   const schedules = plan.schedules
     ? Object.fromEntries(
-        Object.entries(plan.schedules)
-          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .map(([name, s]) => [
-            name,
-            {
-              cron: s.cron,
-              procedure: s.procedure,
-              hasInput: s.input !== undefined,
-            },
-          ]),
+        await Promise.all(
+          Object.entries(plan.schedules)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(async ([name, s]) => [
+              name,
+              {
+                cron: s.cron,
+                procedure: s.procedure,
+                hasInput: s.input !== undefined,
+                ...(s.input !== undefined ? { inputHash: await hash(s.input) } : {}),
+              },
+            ]),
+        ),
       )
     : undefined;
   return JSON.parse(
@@ -335,7 +340,7 @@ export function diffApp(a: AppDescription, b: AppDescription): AppChange[] {
       });
       continue;
     }
-    for (const field of ["cron", "procedure", "hasInput"] as const) {
+    for (const field of ["cron", "procedure", "hasInput", "inputHash"] as const) {
       if (before[field] !== after[field]) {
         changes.push({ id, field, direction: "changed", before: before[field], after: after[field] });
       }

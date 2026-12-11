@@ -5,6 +5,7 @@ import { developerConsole } from "../../src/build/admin/developerConsole.js";
 import { compilePlan } from "../../src/build/spec/infrastructure/sql/compilePlan.js";
 import { validateProcedureScheduleInput } from "../../src/build/spec/domain/service/ScheduleInputCheck.js";
 import { describeApp, diffApp } from "../../src/domain/describe/index.js";
+import { hash } from "../../src/domain/describe/target-hash.js";
 import { emitValidation } from "../../src/usecase/validation.js";
 import { bytes, equal, fail, text } from "../../src/kernel/validation.js";
 import { encodeDate, encodeTimestamptz } from "../../src/kernel/scalars.js";
@@ -183,8 +184,18 @@ spec:
     expect(nextDesc.targets).toEqual(baseDesc.targets);
     expect(nextDesc.schemaVersion).toBe(1);
     expect(nextDesc.schedules).toEqual({
-      "close-stale": { cron: "0 3 * * 1", procedure: "close-stale-carts", hasInput: true },
-      "daily-digest": { cron: "0 9 * * 1-5", procedure: "send-digest", hasInput: true },
+      "close-stale": {
+        cron: "0 3 * * 1",
+        procedure: "close-stale-carts",
+        hasInput: true,
+        inputHash: await hash({ reason: "timeout" }),
+      },
+      "daily-digest": {
+        cron: "0 9 * * 1-5",
+        procedure: "send-digest",
+        hasInput: true,
+        inputHash: await hash({ channel: "secret-ops-channel" }),
+      },
       "sweep-login-codes": { cron: "*/15 * * * *", procedure: "login_codes.sweepExpired", hasInput: false },
     });
     // Static input values never leak into describe JSON
@@ -275,10 +286,30 @@ spec:
   source: { kind: schedule, cron: "0 9 * * 1-5" }
   target: { procedure: send-digest, input: { channel: ops } }
 `);
-    expect(v1.ok && v2.ok).toBe(true);
-    if (!v1.ok || !v2.ok) return;
-    const diff = diffApp(await describeApp(v1.plan), await describeApp(v2.plan));
-    expect(diff).toEqual([
+    const v3 = await compile(`
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: sweep-login-codes }
+spec:
+  source: { kind: schedule, cron: "*/30 * * * *" }
+  target: { procedure: login_codes.sweepExpired, input: { limit: 500 } }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: daily-digest }
+spec:
+  source: { kind: schedule, cron: "0 9 * * 1-5" }
+  target: { procedure: send-digest, input: { channel: ops } }
+`);
+    expect(v1.ok && v2.ok && v3.ok).toBe(true);
+    if (!v1.ok || !v2.ok || !v3.ok) return;
+    const h100 = await hash({ limit: 100 });
+    const h500 = await hash({ limit: 500 });
+    const hOps = await hash({ channel: "ops" });
+    const d1 = await describeApp(v1.plan),
+      d2 = await describeApp(v2.plan),
+      d3 = await describeApp(v3.plan);
+    expect(diffApp(d1, d2)).toEqual([
       {
         id: "schedule:close-stale",
         field: "schedule",
@@ -289,7 +320,7 @@ spec:
         id: "schedule:daily-digest",
         field: "schedule",
         direction: "widened",
-        after: { cron: "0 9 * * 1-5", procedure: "send-digest", hasInput: true },
+        after: { cron: "0 9 * * 1-5", procedure: "send-digest", hasInput: true, inputHash: hOps },
       },
       {
         id: "schedule:sweep-login-codes",
@@ -304,6 +335,23 @@ spec:
         direction: "changed",
         before: false,
         after: true,
+      },
+      {
+        id: "schedule:sweep-login-codes",
+        field: "inputHash",
+        direction: "changed",
+        before: undefined,
+        after: h100,
+      },
+    ]);
+    // Static input value edit with hasInput unchanged still surfaces via inputHash without leaking literals
+    expect(diffApp(d2, d3)).toEqual([
+      {
+        id: "schedule:sweep-login-codes",
+        field: "inputHash",
+        direction: "changed",
+        before: h100,
+        after: h500,
       },
     ]);
   });
@@ -408,78 +456,169 @@ spec:
     }
   });
 
-  it("matches usecase/validation.ts 1:1 across JSON Schema keywords (parity test)", () => {
-    const schema: JsonSchema = {
-      type: "object",
-      additionalProperties: false,
-      $defs: {
-        tag: { type: "string", minLength: 2, maxLength: 5, "x-mantle-maxBytes": 6, pattern: "^[a-z😀]+$" },
-      },
-      required: ["kind"],
-      properties: {
-        kind: { type: "string", enum: ["a", "b"] },
-        count: { type: "integer", minimum: 1, maximum: 10 },
-        step: { type: "number", multipleOf: 0.1 },
-        email: { type: "string", format: "email" },
-        url: { type: "string", format: "uri" },
-        day: { type: "string", format: "date" },
-        at: { type: "string", format: "date-time" },
-        tag: { $ref: "#/$defs/tag" },
-        extra: { type: "string", nullable: true },
-        note: { type: "string" },
-      },
-      dependentRequired: { extra: ["note"] },
-      if: { properties: { kind: { const: "b" } }, required: ["kind"] },
-      then: { required: ["count"] },
+  it("matches usecase/validation.ts 1:1 across every supported JSON Schema keyword (parity test)", () => {
+    const compileValidator = (schema: JsonSchema) => {
+      const generated = emitValidation({ views: {}, procedures: { test: { input: schema } } })[
+        "validation/procedures/test.ts"
+      ]!;
+      const js = transformSync(generated, { loader: "ts" })
+        .code.replace(/^import .*$/gm, "")
+        .replace(/^export function validate\(/m, "return function validate(");
+      return new Function("fail", "equal", "text", "bytes", "encodeDate", "encodeTimestamptz", js)(
+        fail,
+        equal,
+        text,
+        bytes,
+        encodeDate,
+        encodeTimestamptz,
+      ) as (raw: unknown) => Record<string, unknown>;
     };
 
-    const generated = emitValidation({ views: {}, procedures: { test: { input: schema } } })[
-      "validation/procedures/test.ts"
-    ]!;
-    const js = transformSync(generated, { loader: "ts" })
-      .code.replace(/^import .*$/gm, "")
-      .replace(/^export function validate\(/m, "return function validate(");
-    const compiledValidate = new Function("fail", "equal", "text", "bytes", "encodeDate", "encodeTimestamptz", js)(
-      fail,
-      equal,
-      text,
-      bytes,
-      encodeDate,
-      encodeTimestamptz,
-    ) as (raw: unknown) => Record<string, unknown>;
-
-    const cases: Record<string, unknown>[] = [
-      { kind: "a" },
-      { kind: "b" }, // fails `if/then` requiring count
-      { kind: "b", count: 5 },
-      { kind: "a", count: 9007199254740993 }, // unsafe integer
-      { kind: "a", step: 0.30000000001 }, // within 1e-9 tolerance
-      { kind: "a", step: 0.35 }, // violates multipleOf
-      { kind: "a", email: "ops@example.com" },
-      { kind: "a", email: "not-an-email" },
-      { kind: "a", url: "https://example.com/hook" },
-      { kind: "a", url: "ftp://example.com" },
-      { kind: "a", day: "2026-12-11" },
-      { kind: "a", day: "2026-02-30" },
-      { kind: "a", at: "2026-12-11T00:00:00Z" },
-      { kind: "a", at: "not-a-timestamp" },
-      { kind: "a", tag: "a😀" }, // 2 code points, 5 UTF-8 bytes
-      { kind: "a", tag: "😀😀" }, // 2 code points, 8 UTF-8 bytes -> fails x-mantle-maxBytes: 6
-      { kind: "a", extra: null }, // fails dependentRequired
-      { kind: "a", extra: null, note: "ok" },
-      { kind: "a", unknown: 1 },
-    ];
-
-    for (const sample of cases) {
-      const staticOk = validateProcedureScheduleInput(schema, sample) === undefined;
-      let runtimeOk = true;
-      try {
-        compiledValidate(sample);
-      } catch {
-        runtimeOk = false;
+    const assertParity = (label: string, schema: JsonSchema, cases: readonly [Record<string, unknown>, boolean][]) => {
+      const compiledValidate = compileValidator(schema);
+      for (const [sample, expected] of cases) {
+        const staticOk = validateProcedureScheduleInput(schema, sample) === undefined;
+        let runtimeOk = true;
+        try {
+          compiledValidate(sample);
+        } catch {
+          runtimeOk = false;
+        }
+        expect(staticOk, `${label}: static vs runtime on ${JSON.stringify(sample)}`).toBe(runtimeOk);
+        expect(staticOk, `${label}: expected ${expected} on ${JSON.stringify(sample)}`).toBe(expected);
       }
-      expect(staticOk, JSON.stringify(sample)).toBe(runtimeOk);
-    }
+    };
+
+    // 1. Scalar bounds, formats, $ref, nullable, multi-type, enum, const, dependentRequired, if/then/else, nested objects, arrays
+    assertParity(
+      "scalars+arrays+nested+rules",
+      {
+        type: "object",
+        additionalProperties: false,
+        $defs: {
+          tag: { type: "string", minLength: 2, maxLength: 5, "x-mantle-maxBytes": 6, pattern: "^[a-z😀]+$" },
+        },
+        required: ["kind"],
+        properties: {
+          kind: { type: "string", enum: ["a", "b"] },
+          fixed: { const: { mode: "strict" } },
+          count: { type: "integer", minimum: 1, maximum: 10 },
+          ratio: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 1 },
+          step: { type: "number", multipleOf: 0.1 },
+          email: { type: "string", format: "email" },
+          url: { type: "string", format: "uri" },
+          day: { type: "string", format: "date" },
+          at: { type: "string", format: "date-time" },
+          tag: { $ref: "#/$defs/tag" },
+          optText: { type: ["string", "null"] },
+          extra: { type: "string", nullable: true },
+          note: { type: "string" },
+          fallback: { type: "string" },
+          items: {
+            type: "array",
+            minItems: 1,
+            maxItems: 2,
+            items: { type: "integer", minimum: 10 },
+          },
+          nested: {
+            type: "object",
+            additionalProperties: false,
+            required: ["id"],
+            properties: { id: { type: "string", minLength: 1 } },
+          },
+        },
+        dependentRequired: { extra: ["note"] },
+        if: { properties: { kind: { const: "b" } }, required: ["kind"] },
+        then: { required: ["count"] },
+        else: { required: ["fallback"] },
+      },
+      [
+        [{ kind: "a", fallback: "ok" }, true],
+        [{ kind: "a" }, false], // fails `else` requiring fallback
+        [{ kind: "b" }, false], // fails `then` requiring count
+        [{ kind: "b", count: 5 }, true],
+        [{ kind: "a", fallback: "ok", fixed: { mode: "strict" } }, true],
+        [{ kind: "a", fallback: "ok", fixed: { mode: "loose" } }, false], // fails const
+        [{ kind: "a", fallback: "ok", count: 0 }, false], // fails minimum
+        [{ kind: "a", fallback: "ok", count: 11 }, false], // fails maximum
+        [{ kind: "a", fallback: "ok", count: 9007199254740993 }, false], // unsafe integer
+        [{ kind: "a", fallback: "ok", ratio: 0.5 }, true],
+        [{ kind: "a", fallback: "ok", ratio: 0 }, false], // fails exclusiveMinimum
+        [{ kind: "a", fallback: "ok", ratio: 1 }, false], // fails exclusiveMaximum
+        [{ kind: "a", fallback: "ok", step: 0.30000000001 }, true], // within 1e-9 tolerance
+        [{ kind: "a", fallback: "ok", step: 0.35 }, false], // violates multipleOf
+        [{ kind: "a", fallback: "ok", email: "ops@example.com" }, true],
+        [{ kind: "a", fallback: "ok", email: "not-an-email" }, false],
+        [{ kind: "a", fallback: "ok", url: "https://example.com/hook" }, true],
+        [{ kind: "a", fallback: "ok", url: "ftp://example.com" }, false],
+        [{ kind: "a", fallback: "ok", day: "2026-12-11" }, true],
+        [{ kind: "a", fallback: "ok", day: "2026-02-30" }, false],
+        [{ kind: "a", fallback: "ok", at: "2026-12-11T00:00:00Z" }, true],
+        [{ kind: "a", fallback: "ok", at: "not-a-timestamp" }, false],
+        [{ kind: "a", fallback: "ok", tag: "a😀" }, true], // 2 code points, 5 UTF-8 bytes
+        [{ kind: "a", fallback: "ok", tag: "a" }, false], // fails minLength
+        [{ kind: "a", fallback: "ok", tag: "abcdef" }, false], // fails maxLength
+        [{ kind: "a", fallback: "ok", tag: "😀😀" }, false], // 2 code points, 8 UTF-8 bytes -> fails x-mantle-maxBytes
+        [{ kind: "a", fallback: "ok", tag: "AB" }, false], // fails pattern
+        [{ kind: "a", fallback: "ok", optText: null }, true],
+        [{ kind: "a", fallback: "ok", optText: "hi" }, true],
+        [{ kind: "a", fallback: "ok", optText: 42 }, false],
+        [{ kind: "a", fallback: "ok", extra: null }, false], // fails dependentRequired
+        [{ kind: "a", fallback: "ok", extra: null, note: "ok" }, true],
+        [{ kind: "a", fallback: "ok", items: [10, 20] }, true],
+        [{ kind: "a", fallback: "ok", items: [] }, false], // fails minItems
+        [{ kind: "a", fallback: "ok", items: [10, 20, 30] }, false], // fails maxItems
+        [{ kind: "a", fallback: "ok", items: [5] }, false], // fails items sub-schema
+        [{ kind: "a", fallback: "ok", nested: { id: "n1" } }, true],
+        [{ kind: "a", fallback: "ok", nested: {} }, false], // nested missing required
+        [{ kind: "a", fallback: "ok", nested: { id: "n1", extra: 1 } }, false], // nested unknown field
+        [{ kind: "a", fallback: "ok", unknown: 1 }, false],
+      ],
+    );
+
+    // 2. anyOf required branches
+    assertParity(
+      "anyOf",
+      {
+        type: "object",
+        additionalProperties: false,
+        properties: { a: { type: "string" }, b: { type: "integer" }, c: { type: "boolean" } },
+        anyOf: [{ required: ["a"] }, { required: ["b", "c"] }],
+      },
+      [
+        [{ a: "ok" }, true],
+        [{ b: 1, c: true }, true],
+        [{ b: 1 }, false],
+        [{}, false],
+      ],
+    );
+
+    // 3. minProperties, maxProperties, propertyNames (not + pattern + maxLength), and schema-valued additionalProperties
+    assertParity(
+      "object-map-constraints",
+      {
+        type: "object",
+        minProperties: 1,
+        maxProperties: 2,
+        propertyNames: {
+          not: { enum: ["forbidden"] },
+          pattern: "^[a-z]+$",
+          maxLength: 8,
+        },
+        additionalProperties: { type: "integer", minimum: 0 },
+      },
+      [
+        [{ alpha: 0 }, true],
+        [{ alpha: 1, beta: 2 }, true],
+        [{}, false], // fails minProperties
+        [{ alpha: 1, beta: 2, gamma: 3 }, false], // fails maxProperties
+        [{ forbidden: 1 }, false], // fails propertyNames.not
+        [{ BAD: 1 }, false], // fails propertyNames.pattern
+        [{ toolongkey: 1 }, false], // fails propertyNames.maxLength
+        [{ alpha: -1 }, false], // fails additionalProperties schema
+        [{ alpha: "nope" }, false], // fails additionalProperties type
+      ],
+    );
   });
 
   it("normalizes month/weekday case, handles prototype trigger names in diffApp, rejects TTL name collisions, and guards malformed schemas", async () => {
