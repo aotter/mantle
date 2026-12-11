@@ -55,9 +55,18 @@ scope.
 3. For each need, find the pattern in `mantle help examples` (the **Combining** table) and read that example's
    manifest and source. Examples are references: take the pattern into your own manifests; do not copy an example
    directory into the app.
-   - Business rules (status transitions, approval thresholds, stock, guards, several rows that commit together)
-     belong in SQL Procedures, not in handler code around separate writes: `mantle help sql-patterns`, and
-     `mantle help sql` for the SQL each dialect accepts.
+   - Business rules that one operation enforces (an approval threshold, a stock decrement, a guard, several rows that
+     commit together) belong in SQL Procedures, not in handler code around separate writes: `mantle help sql-patterns`,
+     and `mantle help sql` for the SQL each dialect accepts. Such a rule holds only for writes through that Procedure.
+   - A rule that must hold whichever path writes the rows (Admin, the Store, any Procedure) is declared on the Schema,
+     or as a database-event Trigger, and the database enforces it on each write (`mantle help schema`,
+     `mantle help trigger`):
+     - a condition on one row's values: [`checks`](../reference/schema.md#indexes-checks-and-search);
+     - which changes from old to new values are allowed, such as a final status that never changes again:
+       [`transitionChecks`](../reference/schema.md#transition-checks);
+     - a row no caller may change while a condition holds: [`lock`](../reference/schema.md#locks);
+     - a history, audit or outbox row written in the same transaction as each change:
+       [a database-event Trigger](../reference/trigger.md#database-event-triggers).
    - Visitor pages (anything anonymous and indexable) follow `mantle help public-pages`: its one requirement (the
      content is in the HTML the server returns), the recommended shape with its reasons (the recipes example), and the
      checklist. A brief that names a site, shop or catalogue for visitors includes every item of that checklist.
@@ -98,7 +107,8 @@ Before adding a file, a function or a dependency, stop at the first line that ho
    What a handbook page requires (the visitor-page set, acceptance, the performance pass) is never left out.
 2. **Can a manifest say it?** A read is a View, with its own REST and MCP surface. A rule, or a write of several rows,
    is a Procedure, and a Trigger gives it an HTTP or MCP entry. A constraint is a Schema key (`required`, `checks`,
-   `uniqueIndexes`). A manifest change regenerates the SQL, types, REST, MCP and Admin together; hand-written code
+   `uniqueIndexes`, `transitionChecks`, `lock`). A row written with every change of another is a database-event
+   Trigger. A manifest change regenerates the SQL, types, REST, MCP and Admin together; hand-written code
    covers one of them.
 3. **Is it already generated or shipped?** Use the generated bindings and the Store (single-row writes included)
    before writing SQL or `fetch` by hand, the Admin console before an admin page of your own, and the app shell's
@@ -111,7 +121,8 @@ Keep each piece to one job:
 
 - A `ref` handler does only what SQL cannot: calling another service, sending email, the side effects of its
   Procedure. A business rule written in handler code around separate writes does not hold for Admin, the Store or
-  another Procedure writing the same rows; in a Procedure's SQL or a Schema constraint it holds for all of them.
+  another Procedure writing the same rows. In a Procedure's SQL it holds for every caller of that Procedure; in a
+  Schema constraint or a database-event Trigger it holds for all of them.
 - One query or rule has one home. When two handlers or pages need the same read, both use one View; when two need the
   same check, it moves into the Procedure they call.
 - `src/routes.ts` holds visitor pages and callbacks, `src/schedule.ts` scheduled work; neither reimplements what a

@@ -27,6 +27,7 @@ mantle help [topic]                  # these docs, one page at a time; start her
 mantle init [directory] [--dry-run]  # write the cloudflare-d1 app shell once; never overwrites
 mantle generate <target> <output-directory> <manifest>... [options]
 mantle bundle <entry> <outdir> [--assets <dir>]
+mantle describe <target> <manifest>... [--diff <old.json>]  # compile and print JSON; writes nothing
 ```
 
 `init` writes application code the app then owns. `generate` writes only generated output and Wrangler build keys,
@@ -46,15 +47,31 @@ tested on each one they apply to. Other handles may adapt to the same
 
 | Option | Meaning |
 | --- | --- |
-| `--check` | Compare generated owned files and Wrangler build keys without writing; stale output exits nonzero. No database or credentials are needed. |
+| `--check` | Compare generated owned files and Wrangler build keys without writing; stale output exits nonzero. No database or credentials are needed. See [validate manifests](#validate-manifests) for a first run. |
 | `--admin` | Emit native Admin bindings and `admin/*` modules; install the separate Admin package. |
 | `--auth <module>` | Read plain `authOptions(env)` (or an exported auth instance's options) and append selected Better Auth DDL. Repeat it once per Better Auth instance. Prefer plain options without initialization side effects. |
 | `--site <module>` | Read `siteDefaults`; emit site/media bindings and deployment SQL. |
-| `--wrangler <path>` | Existing JSONC/JSON/TOML config; default finds one or creates `wrangler.jsonc`. TOML receives manual-edit instructions. |
+| `--wrangler <path>` | `cloudflare-*` targets only. The JSONC/JSON/TOML config to update, or the new file to create (its directory must exist); paths in it are written relative to its directory. Default: `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` in the current directory, else a new `wrangler.jsonc` there. TOML receives manual-edit instructions. `bun-*` targets read and write no Wrangler config. |
 | `--entry <path>` | Worker source entry; default `src/worker.ts`. The scripts `init` writes pass `src/index.ts`. |
 | `--outdir <path>` | Bundle output; default `dist`. The Worker goes to `<outdir>/worker`. Keep separate from source/generated files. |
 | `--assets <path>` | With `--admin`: the static assets directory `mantle bundle` builds Admin into (`<assets>/admin`); default `<outdir>/client`. Written to Wrangler's `assets.directory`, and to the build command when not the default. New assets blocks default to `ASSETS`, Worker-first routing and no HTML rewriting; existing blocks keep their binding/routing. |
 | `--migrations <dir>` | Opt-in: the leading comment of the newest `<dir>/*.sql` (by name, numbers compared as numbers) must hold `-- schema.sql sha256: <hex>` of the generated `schema.sql`; `--check` fails, and writing warns, until it does. A hash check only, not migration tooling: [fail CI on a forgotten migration](../guides/migrations.md#fail-ci-on-a-forgotten-migration). |
+
+### Validate manifests
+
+Two commands check manifests without writing anything:
+
+- `mantle generate <target> <output-directory> <manifest>... --check` runs every check generation runs. Invalid
+  manifests print the diagnostics as JSON (`code`, `path`, `message`) and exit nonzero. Valid manifests also exit
+  nonzero while the output differs: before the first generation it prints `Generated output is stale` and lists each
+  file it would write. It writes no `wrangler.jsonc`.
+- `mantle describe <target> <manifest>...` compiles the manifests and prints the [description](../reference/describe.md),
+  or the diagnostics with a nonzero exit. It exits 0 for valid manifests, but generation runs further checks than
+  compiling (for example on SQL it cannot lower), so `generate --check` is the complete one.
+
+Both take the target, since SQL is checked for its dialect. A `cloudflare-*` generation that writes updates the Wrangler
+config in the current directory, or creates `wrangler.jsonc` there; run it from the application's root or pass
+`--wrangler` the config to update.
 
 ## Outputs
 
