@@ -77,6 +77,80 @@ pnpm install
 pnpm exec mantle help
 ```
 
+`init` leaves `manifests/` empty. Save this as `manifests/tickets.yaml`:
+
+```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: tickets }
+spec:
+  title: Tickets
+  lifecycle: operational
+  indexes: [[ticketState]]
+  schema:
+    type: object
+    additionalProperties: false
+    required: [subject, ticketState]
+    properties:
+      subject: { type: string }
+      ticketState: { type: string, enum: [open, closed] }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: tickets-by-state }
+spec:
+  surface: public
+  input:
+    type: object
+    additionalProperties: false
+    required: [ticketState]
+    properties:
+      ticketState: { type: string, enum: [open, closed] }
+  sql: |
+    SELECT id, subject, ticketState AS "ticketState" FROM tickets
+    WHERE ticketState = input.ticketState
+    ORDER BY id ASC
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: open-ticket }
+spec:
+  title: Open a ticket
+  requires: { auth: { all: [ctx.admin] } }
+  uiSchema: { collectionAction: tickets }
+  input:
+    type: object
+    additionalProperties: false
+    required: [subject]
+    properties:
+      subject: { type: string, minLength: 1 }
+  output: { type: object }
+  handler:
+    sql: |
+      INSERT INTO tickets (subject, ticketState) VALUES (input.subject, 'open')
+      RETURNING id, subject, version
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: open-ticket-mcp }
+spec:
+  source: { kind: mcp, surface: admin }
+  target: { procedure: open-ticket }
+```
+
+```sh
+pnpm generate
+cp .dev.vars.example .dev.vars
+pnpm db:init
+pnpm dev
+```
+
+Open `http://127.0.0.1:8787/admin`, enter the `ADMIN_EMAIL` from `.dev.vars`, and type the
+one-time code from the `pnpm dev` log (`you@example.com: one-time code is 123456`).
+
+You can instead start from one of the Deploy to Cloudflare templates in the
+[examples](docs/examples/README.md).
+
 If Mantle is useful, please star the repo — it helps others find it: https://github.com/aotter/mantle
 
 The shell includes an Admin console at `/admin`, REST, MCP at `/mcp`,
