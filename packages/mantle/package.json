@@ -106,7 +106,7 @@
     "@better-auth/core": "catalog:",
     "@better-auth/mcp": "catalog:",
     "@better-auth/oauth-provider": "catalog:",
-    "@better-auth/test-utils": "1.7.27",
+    "@better-auth/test-utils": "1.7.28",
     "@cloudflare/workers-types": "^5.20261203.1",
     "@pgsql/types": "18.0.0",
     "@types/node": "catalog:",
