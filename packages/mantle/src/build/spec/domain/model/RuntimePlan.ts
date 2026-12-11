@@ -185,6 +185,18 @@ export interface PlanLowered {
   >;
 }
 
+/** A scheduled Trigger (ADR-0049), compiled separately from transport `plan.triggers`. */
+export interface PlanSchedule {
+  /** Normalized 5-field UTC POSIX cron expression (0 = Sunday .. 6 = Saturday). */
+  readonly cron: string;
+  /** Target Procedure name (declared Procedure or `<schema>.sweepExpired`). */
+  readonly procedure: string;
+  /** Static JSON input supplied by the manifest (omitted when not authored; defaults to `{}` at runtime). */
+  readonly input?: Readonly<Record<string, unknown>>;
+  /** True when `procedure` resolves to a generated TTL `<schema>.sweepExpired` Procedure. */
+  readonly sweep?: true;
+}
+
 export interface RuntimePlan {
   readonly access?: {
     readonly userFields: Readonly<Record<string, UserFieldSpec>>;
@@ -200,6 +212,8 @@ export interface RuntimePlan {
   readonly triggers: Readonly<Record<string, PlanTrigger>>;
   /** Database-event Triggers (ADR-0048: AFTER -> INSERT), omitted when none are declared. */
   readonly dbTriggers?: Readonly<Record<string, PlanDbTrigger>>;
+  /** Scheduled Triggers (ADR-0049), omitted when none are declared. */
+  readonly schedules?: Readonly<Record<string, PlanSchedule>>;
   /** Optional, and ignored by a runtime it does not match (ADR-0044). */
   readonly lowered?: PlanLowered;
 }

@@ -22,6 +22,13 @@
 > `mantle describe` refuses them too. Their validation, linking and plan
 > fields are removed; `toCloudflareCron` remains for application-owned crons.
 
+> **Amended 2026-12-11 ([ADR-0049](0049-scheduled-triggers.md), #2272).** `schedule`
+> is reopened as a host-agnostic Trigger source (`5-field UTC POSIX cron`, static
+> `target.input`, TTL `<schema>.sweepExpired`, isolated `plan.schedules`,
+> `describe.schedules`, standalone `generated/schedules.ts`, and `fromCloudflareCron`).
+> `lifecycle` remains refused, and the 0.1.5 `invokeSchedule` / `createMantle({ schedules: true })`
+> runtime remains withdrawn.
+
 **Date:** 2026-09-25
 
 ## Context

@@ -39,6 +39,12 @@ The schemaVersion 1 report contains:
   structural metadata only (no raw SQL) listing each Schema's named
   [transition checks](schema.md#transition-checks) and each [database-event Trigger](trigger.md#database-event-triggers)'s
   source Schema, events, optional `of` columns, `hasWhen` flag, and target Schema/columns (ADR-0048).
+- `schedules` (omitted when none are declared): maps each [scheduled Trigger](trigger.md#scheduled-triggers)
+  name to `{ cron, procedure, hasInput }` (normalized 5-field UTC POSIX cron, target Procedure or
+  `<schema>.sweepExpired`, and whether static `target.input` was supplied; static input values are never
+  emitted). `diffApp` reports additions under `id: "schedule:<name>"` as `widened`, removals as `narrowed`,
+  and field edits (`cron`, `procedure`, `hasInput`) as `changed`. Schedules never enter `targets` or
+  `targetHash` (ADR-0049).
 
 Each target’s `_meta` contains:
 

@@ -61,6 +61,12 @@ export interface DescribedDbTrigger {
   };
 }
 
+export interface DescribedSchedule {
+  readonly cron: string;
+  readonly procedure: string;
+  readonly hasInput: boolean;
+}
+
 export interface AppDescription {
   schemaVersion: 1;
   /** Every user field, declared or inferred; a `UserField` declaration adds its `description`. */
@@ -70,6 +76,8 @@ export interface AppDescription {
   transitionChecks?: Readonly<Record<string, readonly string[]>>;
   /** Database-event Triggers (structural metadata only; no raw SQL). Omitted when none declared (ADR-0048). */
   dbTriggers?: Readonly<Record<string, DescribedDbTrigger>>;
+  /** Scheduled Triggers (ADR-0049: cron, target procedure, and whether static input is supplied). Omitted when none declared. */
+  schedules?: Readonly<Record<string, DescribedSchedule>>;
 }
 
 const listed = (schema: DescribeTarget["inputSchema"]) =>
@@ -156,6 +164,20 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
           ]),
       )
     : undefined;
+  const schedules = plan.schedules
+    ? Object.fromEntries(
+        Object.entries(plan.schedules)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([name, s]) => [
+            name,
+            {
+              cron: s.cron,
+              procedure: s.procedure,
+              hasInput: s.input !== undefined,
+            },
+          ]),
+      )
+    : undefined;
   return JSON.parse(
     canonical({
       schemaVersion: 1,
@@ -163,6 +185,7 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
       targets,
       ...(Object.keys(transitionChecks).length ? { transitionChecks } : {}),
       ...(dbTriggers && Object.keys(dbTriggers).length ? { dbTriggers } : {}),
+      ...(schedules && Object.keys(schedules).length ? { schedules } : {}),
     }),
   ) as AppDescription;
 }
@@ -295,6 +318,28 @@ export function diffApp(a: AppDescription, b: AppDescription): AppChange[] {
     record("variants", x.variants, y.variants, combine(directions));
     if (changes.length === start && x.targetHash !== y.targetHash)
       changes.push({ id, field: "behavior", direction: "changed" });
+  }
+  const oldSchedules = a.schedules ?? {},
+    nextSchedules = b.schedules ?? {};
+  for (const name of [...new Set([...Object.keys(oldSchedules), ...Object.keys(nextSchedules)])].sort()) {
+    const id = `schedule:${name}`,
+      before = oldSchedules[name],
+      after = nextSchedules[name];
+    if (!before || !after) {
+      changes.push({
+        id,
+        field: "schedule",
+        direction: before ? "narrowed" : "widened",
+        ...(before ? { before } : {}),
+        ...(after ? { after } : {}),
+      });
+      continue;
+    }
+    for (const field of ["cron", "procedure", "hasInput"] as const) {
+      if (before[field] !== after[field]) {
+        changes.push({ id, field, direction: "changed", before: before[field], after: after[field] });
+      }
+    }
   }
   return changes;
 }

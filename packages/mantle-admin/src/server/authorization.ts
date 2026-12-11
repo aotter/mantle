@@ -75,6 +75,7 @@ export async function visibleMetadata<Database, Handlers>(
     const triggers = (d.logic?.triggers ?? []).filter(item => {
       if (item.targetKind === "schema") {
         const src = item.source as { kind?: unknown; schema?: unknown } | undefined;
+        if (src?.kind === "schedule") return schemaNames.has(item.target);
         return (
           src?.kind === "database" &&
           typeof src.schema === "string" &&
@@ -112,7 +113,13 @@ export async function visibleMetadata<Database, Handlers>(
       },
       operations: {
         ...d.operations,
-        schedules: (d.operations?.schedules ?? []).filter(item => names.has(item.procedure)),
+        schedules: (d.operations?.schedules ?? []).filter(
+          item =>
+            names.has(item.procedure) ||
+            (typeof item.procedure === "string" &&
+              item.procedure.endsWith(".sweepExpired") &&
+              schemaNames.has(item.procedure.slice(0, -".sweepExpired".length))),
+        ),
         ttlPolicies: (d.operations?.ttlPolicies ?? []).filter(item => atoms.has("Schema:" + item.schema)),
       },
     };

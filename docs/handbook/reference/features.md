@@ -8,7 +8,8 @@ The native 0.2 SDK compiles the closed v2 grammar for four targets. Generation d
 | --- | --- |
 | Closed v2 Schema/View/Procedure grammar, PostgreSQL SQL authoring | Generated for Bun SQLite, Bun PostgreSQL, Cloudflare D1 and Cloudflare PostgreSQL; dialect behavior stays native. |
 | Operational Schemas, scope, TTL read visibility, indexes, checks, native SQL facilities | Generated initial DDL and compiled SQL policy; run migrations and TTL maintenance in application code. |
-| System-only TTL maintenance | Generated `<schema>.sweepExpired`, bounded cursor scans and optional dry-run; app owns `scheduled()` wiring and cron configuration. See [TTL maintenance](../guides/native-execution.md#ttl-maintenance). |
+| Scheduled Triggers (`source.kind: schedule`) and `generated/schedules.ts` | 5-field UTC POSIX cron targeting SQL Procedures, `ref` Procedures, or TTL `<schema>.sweepExpired` with optional static `input`; Control Plane `describe.schedules` + `diffApp`, Data Plane `runSchedule` / `runScheduleByName`, and `toCloudflareCron` / `fromCloudflareCron` (`@aotter/mantle/cron`). Host/app owns timers, heartbeat infrastructure, retries, and `wrangler.jsonc` `triggers.crons` (ADR-0049). See [Scheduled Triggers](trigger.md#scheduled-triggers). |
+| System-only TTL maintenance | Generated `<schema>.sweepExpired`, bounded cursor scans and optional dry-run; schedulable via `source.kind: schedule` (`{ limit?: 1..500 }`) or callable directly from application code. See [TTL maintenance](../guides/native-execution.md#ttl-maintenance). |
 | Typed SQL Views and Procedures, auth predicates, OCC, atomic writes | Generated bare queries accept validated inputs and a verified Caller; date/date-time outputs are ISO strings, native errors stay internal. |
 | Typed Store collections and internal Views/Procedures | Shared Store, AND-only filters, indexed non-null keyset ordering, atomic batches; interactive transactions on SQLite/PostgreSQL. |
 | Searchable fields, Store search and SQL search/rank | Generated SQLite/D1 FTS5 trigram table and maintenance triggers; PostgreSQL ILIKE. Store find/first trim non-empty search and match exact id OR declared fields, within the caller's row rules. |
@@ -36,11 +37,10 @@ before concluding Core is missing a feature.
 Each unsupported declaration produces `GENERATE_UNSUPPORTED`, its manifest path,
 and the following hint. Invalid grammar/SQL retains the compiler's own diagnostic
 codes and paths. Multiple declarations produce multiple diagnostics.
-`schedule` and `lifecycle` Trigger sources and `requires.guard` are not grammar:
-they fail validation with `INVALID_MANIFEST_ENVELOPE` and the hint to wire
-`scheduled()` yourself or write a custom handler (for a guard, one that checks
-authorization before executing queries). The patterns: [scheduled work](../cloudflare/deploy-and-operate.md#scheduled-work)
-and [caller conditions](authorization.md#caller-conditions).
+`lifecycle` Trigger sources and `requires.guard` are not grammar:
+they fail validation with `INVALID_MANIFEST_ENVELOPE` and the hint to write a custom handler
+(for a guard, one that checks authorization before executing queries). See
+[caller conditions](authorization.md#caller-conditions).
 
 | Declaration | Do instead |
 | --- | --- |

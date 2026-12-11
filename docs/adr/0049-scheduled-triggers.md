@@ -1,6 +1,6 @@
 # ADR-0049: Scheduled Triggers and Host-Agnostic Schedule Contract
 
-**Status:** Proposed (issue #2272).
+**Status:** Accepted (issue #2272, PR #2273).
 
 **Date:** 2026-12-11
 

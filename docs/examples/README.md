@@ -37,6 +37,7 @@ rather than rebuilding the default forms in every app.
 | Employees or customers who see only their own records | club-events' `restrict: { <schema>: "author_id = auth.uid()" }` |
 | An approval step, or any state machine | purchasing's guarded `UPDATE ... WHERE requestStatus = ...` Procedures, plus Schema [`transitionChecks`](../handbook/reference/schema.md#transition-checks) to enforce `OLD -> NEW` invariants across every writer |
 | Multi-writer audit ledger or transactional outbox | [Database-event Triggers](../handbook/reference/trigger.md#database-event-triggers) (`on` / `when` / `insert`, single-hop `AFTER -> INSERT`) |
+| Portable scheduled jobs (TTL sweeps, timeout state transitions, outbox dispatch, rollups) | [Scheduled Triggers](../handbook/reference/trigger.md#scheduled-triggers) (`source: { kind: schedule, cron }`, `describe.schedules`, `generated/schedules.ts` `runSchedule` / `runScheduleByName`) |
 | Approve first, then reserve or spend | purchasing's `approve-request-write`: the guarded status change and the budget deduction in one program (`mantle help sql-patterns`, "Approve before reserving") |
 | A status chosen while writing (auto-approve small requests) | purchasing's `submit-request`: `CASE` in the INSERT ("Choose a status while writing: CASE") |
 | Edit only the fields given | `COALESCE(input.field, field)` ("Change only the fields given") |

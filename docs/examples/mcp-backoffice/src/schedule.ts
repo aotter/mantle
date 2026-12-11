@@ -1,7 +1,8 @@
 /**
- * Scheduled work is app code: list each cron in wrangler.jsonc `triggers.crons` and branch on `controller.cron`
- * (`toCloudflareCron` from "@aotter/mantle/cron" converts a standard expression).
- * AGENT: call the Store or a generated Procedure here; schedules are not manifest Triggers.
+ * Host schedule entrypoint: for portable static schedules, declare `source: { kind: schedule, cron }` Triggers in
+ * manifests and call `runSchedule(env.DB, fromCloudflareCron(controller.cron))` from `../generated/schedules.js`
+ * (or `runScheduleByName` from a hosted WFP / K8s runner). For dynamic `scheduledTime` jobs, branch here directly
+ * (`toCloudflareCron` / `fromCloudflareCron` from "@aotter/mantle/cron" convert POSIX weekdays).
  */
 export async function scheduled(controller: ScheduledController, _env: Env): Promise<void> {
   throw new Error(`No application schedule runs on '${controller.cron}'`);

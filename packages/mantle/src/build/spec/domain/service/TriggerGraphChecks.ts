@@ -2,9 +2,11 @@
 import { validateDiagnostic, type Diagnostic } from "../../kernel/diagnostic.js";
 import {
   isDbTriggerSpec,
+  isScheduleTriggerSpec,
   resolveLocalizedText,
   type DbTriggerManifestSpec,
   type ProcedureManifest,
+  type ScheduleTriggerManifestSpec,
   type SchemaManifest,
   type TriggerManifest,
   type ViewManifest,
@@ -17,6 +19,7 @@ import { RESERVED_DB_TRIGGER_TARGET_COLUMNS } from "./DbTriggerChecks.js";
 import { escapeJsonPointerSegment } from "./ManifestFieldChecks.js";
 import { bestMatch, manifestPath, type ManifestFilePaths } from "./ManifestPathDiagnoser.js";
 import { mcpToolNameSegment } from "./McpToolNaming.js";
+import { validateProcedureScheduleInput, validateSweepScheduleInput } from "./ScheduleInputCheck.js";
 
 /** `Procedure.spec.target` names what the handler mutates and locks. */
 export function checkProcedureTarget(
@@ -112,7 +115,7 @@ export function checkTriggerRefs(
   const undescribedMcpProcedures = new Set<string>();
 
   for (const t of triggers) {
-    if (isDbTriggerSpec(t.spec)) continue;
+    if (isDbTriggerSpec(t.spec) || isScheduleTriggerSpec(t.spec)) continue;
     if ("view" in t.spec.target) {
       const problem = checkViewTrigger(t, t.spec.target.view, viewsByName, httpRoutes, filePaths);
       if (problem) out.push(problem);
@@ -677,6 +680,121 @@ export function checkDbTriggerRefs(
         }),
       );
       continue;
+    }
+  }
+  return out;
+}
+
+const TTL_SWEEP_SUFFIX = ".sweepExpired";
+
+/** Resolve `<schema>.sweepExpired` to its Schema when that Schema declares `spec.ttl`. */
+export function resolveTtlSweepSchema(
+  procName: string,
+  schemasByName: ReadonlyMap<string, SchemaManifest>,
+): SchemaManifest | undefined {
+  if (!procName.endsWith(TTL_SWEEP_SUFFIX)) return undefined;
+  const schemaName = procName.slice(0, -TTL_SWEEP_SUFFIX.length);
+  const schema = schemasByName.get(schemaName);
+  return schema?.spec.ttl !== undefined ? schema : undefined;
+}
+
+/**
+ * Graph validation for scheduled Triggers (ADR-0049):
+ * target Procedure (or TTL `<schema>.sweepExpired`) existence, empty `requires.auth.all`, and static `target.input`.
+ */
+export function checkScheduleTriggerRefs(
+  triggers: ReadonlyArray<TriggerManifest>,
+  proceduresByName: ReadonlyMap<string, ProcedureManifest>,
+  schemasByName: ReadonlyMap<string, SchemaManifest>,
+  filePaths?: ManifestFilePaths,
+): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const schedules = triggers.filter((t): t is TriggerManifest & { readonly spec: ScheduleTriggerManifestSpec } =>
+    isScheduleTriggerSpec(t.spec),
+  );
+  if (!schedules.length) return out;
+
+  const ttlSweepNames = [...schemasByName.values()]
+    .filter(s => s.spec.ttl !== undefined)
+    .map(s => `${s.metadata.name}${TTL_SWEEP_SUFFIX}`);
+  const allCandidates = [...proceduresByName.keys(), ...ttlSweepNames];
+
+  for (const t of schedules) {
+    const name = t.metadata.name;
+    const spec = t.spec;
+    const procName = spec.target.procedure;
+    const at = (pointer: string) => manifestPath("Trigger", name, pointer, filePaths);
+    const ttlSchema = resolveTtlSweepSchema(procName, schemasByName);
+    if (ttlSchema) {
+      const err = validateSweepScheduleInput(spec.target.input ?? {});
+      if (err) {
+        out.push(
+          validateDiagnostic({
+            code: "TRIGGER_SCHEDULE_INPUT_INVALID",
+            severity: "error",
+            path: at(spec.target.input === undefined ? "/spec/target" : err.pointer),
+            value: spec.target.input ?? {},
+            expected: "optional { limit?: integer 1..500 }",
+            message: `Schedule Trigger '${name}' targeting '${procName}': ${err.message}`,
+          }),
+        );
+      }
+      continue;
+    }
+
+    const procedure = proceduresByName.get(procName);
+    if (!procedure) {
+      const maybeSchemaName = procName.endsWith(TTL_SWEEP_SUFFIX)
+        ? procName.slice(0, -TTL_SWEEP_SUFFIX.length)
+        : undefined;
+      const schemaWithoutTtl = maybeSchemaName ? schemasByName.get(maybeSchemaName) : undefined;
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_TARGET_PROCEDURE_UNKNOWN",
+          severity: "error",
+          path: at("/spec/target/procedure"),
+          value: procName,
+          expected: "name of a declared Procedure or '<schema>.sweepExpired' for a Schema with spec.ttl",
+          candidates: allCandidates,
+          suggestion: bestMatch(procName, allCandidates),
+          message: schemaWithoutTtl
+            ? `Schedule Trigger '${name}' targets '${procName}', but Schema '${schemaWithoutTtl.metadata.name}' does not declare spec.ttl.`
+            : `Schedule Trigger '${name}' targets unknown Procedure '${procName}'.`,
+        }),
+      );
+      continue;
+    }
+
+    const authAll = procedure.spec.requires?.auth?.all ?? [];
+    if (authAll.length > 0) {
+      const predicates = authAll.map(p => (typeof p === "string" ? p : JSON.stringify(p))).join(", ");
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_SCHEDULE_REQUIRES_AUTH",
+          severity: "error",
+          path: at("/spec/target/procedure"),
+          value: authAll,
+          expected: "a Procedure whose requires.auth.all is empty (compatible with a system caller)",
+          message:
+            `Schedule Trigger '${name}' targets Procedure '${procName}', which declares requires.auth.all [${predicates}]; ` +
+            "a scheduled Trigger runs as a system caller and cannot satisfy user, admin, or bearer auth predicates.",
+        }),
+      );
+      continue;
+    }
+
+    const err = validateProcedureScheduleInput(procedure.spec.input, spec.target.input ?? {});
+    if (err) {
+      out.push(
+        validateDiagnostic({
+          code: "TRIGGER_SCHEDULE_INPUT_INVALID",
+          severity: "error",
+          path: at(spec.target.input === undefined ? "/spec/target" : err.pointer),
+          value: spec.target.input ?? {},
+          expected: `static JSON input satisfying Procedure '${procName}' spec.input`,
+          message: `Schedule Trigger '${name}' targeting Procedure '${procName}': ${err.message}`,
+        }),
+      );
     }
   }
   return out;
