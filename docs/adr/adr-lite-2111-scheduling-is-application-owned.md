@@ -1,8 +1,10 @@
 # ADR-lite: Scheduling is application-owned
 
-**Status:** Accepted, issue #2111. Records the 0.2.0 decision that the 2026-10-19 amendment of
+**Status:** Accepted, issue #2111. Amended by [ADR-0049](0049-scheduled-triggers.md) (#2272). Records the 0.2.0 decision that the 2026-10-19 amendment of
 [ADR-0027](0027-scheduled-procedure-triggers.md) says no ADR records, and declines a manifest-level `schedules:`
 declaration for now. No grammar, API or runtime change.
+
+> **Amended 2026-12-11 ([ADR-0049](0049-scheduled-triggers.md), #2272).** Reopening conditions #2 and #3 now hold in production: Cloudflare Workers for Platforms (`mantle-home`) cannot register per-tenant `wrangler.jsonc` `triggers.crons` and must read declared schedules from `mantle describe` to drive heartbeat infrastructure. ADR-0049 reopens `Trigger.spec.source.kind: schedule` as a host-agnostic Core contract (`plan.schedules`, `describe.schedules`, standalone `generated/schedules.ts`, and `fromCloudflareCron`) while keeping scheduling infrastructure, timers, retries, `wrangler.jsonc` `triggers.crons`, and dynamic `scheduledTime` jobs owned by the host and application.
 
 ## Context
 

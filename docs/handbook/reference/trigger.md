@@ -1,6 +1,6 @@
 # Trigger
 
-`Trigger.spec` has two mutually exclusive shapes: a **transport Trigger** (`source` + `target`, binding HTTP or MCP to a Procedure or public View) and a **database-event Trigger** (`on` + optional `when` + `insert`, compiling a native `AFTER -> INSERT` trigger in `generated/schema.sql`; see [Database-event Triggers](#database-event-triggers)). Mixing keys from both branches is refused (`INVALID_MANIFEST_ENVELOPE`).
+`Trigger.spec` has three mutually exclusive shapes: a **transport Trigger** (`source` `http` or `mcp` + `target`, binding HTTP or MCP to a Procedure or public View), a **scheduled Trigger** (`source: { kind: schedule, cron }` + `target: { procedure, input? }`, compiling a host-agnostic `generated/schedules.ts` runner and `describe.schedules`; see [Scheduled Triggers](#scheduled-triggers)), and a **database-event Trigger** (`on` + optional `when` + `insert`, compiling a native `AFTER -> INSERT` trigger in `generated/schema.sql`; see [Database-event Triggers](#database-event-triggers)). Mixing keys from the `source`/`target` and `on`/`insert` branches is refused (`INVALID_MANIFEST_ENVELOPE`).
 
 Use a database-event Trigger when each change of one Schema must write a row into another in the same transaction,
 whichever path made the change (Admin, the Store or a Procedure), such as a history or outbox row. The example below
@@ -87,7 +87,41 @@ An MCP source is `{ kind: mcp, surface: public }` or admin. The selected MCP mod
 
 By default, pair every HTTP Trigger with an MCP Trigger so the same operation is reachable by the user's AI. `mantle generate` warns when a Procedure has HTTP exposure but no MCP exposure, suggesting `surface: admin` for an admin-only Procedure and `public` otherwise. Triggers still decide every Procedure surface: intentional asymmetric exposure is allowed and generation succeeds.
 
-A source is `http` or `mcp`. A `schedule` or `lifecycle` source fails validation with `INVALID_MANIFEST_ENVELOPE` at `/spec/source/kind`: wire `scheduled()` yourself ([scheduled work](../cloudflare/deploy-and-operate.md#scheduled-work); ADR-lite #2111), or write a custom handler. For signed webhooks, verify the original raw Request in the app and call a generated Procedure with validated input; do not route it through a JSON boundary before signature verification.
+A source is `http`, `mcp`, or `schedule`. A `lifecycle` source fails validation with `INVALID_MANIFEST_ENVELOPE` at `/spec/source/kind`: write a custom handler instead. For signed webhooks, verify the original raw Request in the app and call a generated Procedure with validated input; do not route it through a JSON boundary before signature verification.
+
+## Scheduled Triggers
+
+A Trigger with `source: { kind: schedule, cron }` declares a recurring 5-field UTC POSIX cron schedule (`0 = Sunday .. 6 = Saturday`, or `SUN..SAT`; simultaneous day-of-month and weekday restrictions are refused) targeting a SQL Procedure, a `handler.ref` Procedure, or a TTL Schema's generated `<schema>.sweepExpired` Procedure (ADR-0049):
+
+```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: login_codes }
+spec:
+  title: Login codes
+  lifecycle: operational
+  ttl: { field: expiresAt, expireAfterSeconds: 0 }
+  schema:
+    type: object
+    required: [code, expiresAt]
+    properties:
+      code: { type: string }
+      expiresAt: { type: string, format: date-time }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: sweep-login-codes }
+spec:
+  source: { kind: schedule, cron: "*/15 * * * *" }
+  target:
+    procedure: login_codes.sweepExpired
+    input: { limit: 500 }
+```
+
+- **Targets & authorization:** Scheduled Triggers run as the fixed system caller `{ kind: "system", reason: "schedule:<trigger>" }`. Any target Procedure with a non-empty `requires.auth.all` is refused at link time (`TRIGGER_SCHEDULE_REQUIRES_AUTH`).
+- **Static `target.input`:** Optional plain JSON object (defaults to `{}`; refused on `http` and `mcp` Triggers). Validated at compile time against the target Procedure's `spec.input` (`TRIGGER_SCHEDULE_INPUT_INVALID`). For `<schema>.sweepExpired`, `input` strictly permits only `{ limit?: integer 1..500 }` (static `cursor` and `delete` are refused).
+- **Generated Data Plane (`generated/schedules.ts`):** Emitted only when at least one schedule Trigger exists. Exports pure data (`schedules`, `crons`) and `runSchedule(db, posixCron, ...)` / `runScheduleByName(db, name, ...)` (requiring `{ handlers }` only when a scheduled target is a `ref` Procedure). Both return `Promise<void>` and reject on unknown name/cron or failure, copying stable `code` (including `OUTCOME_UNKNOWN`) onto the thrown error; `runSchedule` runs matching jobs sequentially in trigger-name order and collects any failures into `AggregateError`. Use `fromCloudflareCron` from `@aotter/mantle/cron` in standalone Cloudflare Workers `scheduled()` handlers; hosted Workers for Platforms (`mantle-home`) and Kubernetes CronJobs read `describe.schedules` and call `runScheduleByName`.
+- **Isolation:** Schedules live in `plan.schedules` and top-level `describe.schedules` — never in `plan.triggers`, `access-targets.ts`, or `targetHash`. See [manifest-declared schedules](../cloudflare/deploy-and-operate.md#manifest-declared-schedules).
 
 
 ## Input rules

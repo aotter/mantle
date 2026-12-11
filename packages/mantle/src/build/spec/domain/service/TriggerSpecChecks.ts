@@ -1,4 +1,5 @@
-/** Trigger.spec: transport branch (http / mcp) and database-event branch (ADR-0048: on / when? / insert). */
+/** Trigger.spec: transport branch (http / mcp), schedule branch (ADR-0049), and database-event branch (ADR-0048). */
+import { normalizePosixCron } from "../../../../kernel/cron.js";
 import { DB_TRIGGER_EVENTS, type TriggerManifest } from "../model/ManifestGrammar.js";
 import { RESERVED_DB_TRIGGER_TARGET_COLUMNS } from "./DbTriggerChecks.js";
 import {
@@ -44,6 +45,70 @@ function validateMcpSource(source: Record<string, unknown>, idx: number): void {
       "/spec/source/surface",
     );
   }
+}
+
+function validateScheduleSource(source: Record<string, unknown>, idx: number): void {
+  rejectUnknownKeys(source, ["kind", "cron"], idx, "/spec/source");
+  const cron = source["cron"];
+  if (typeof cron !== "string" || !cron.trim()) {
+    throw new ManifestParseError(
+      "Trigger.spec.source.cron is required (5-field UTC POSIX cron string)",
+      idx,
+      "/spec/source/cron",
+    );
+  }
+  try {
+    normalizePosixCron(cron);
+  } catch (error) {
+    throw new ManifestParseError((error as Error).message, idx, "/spec/source/cron");
+  }
+}
+
+function validateStaticJsonValue(value: unknown, idx: number, pointer: string, depth = 0): void {
+  if (depth > 100) {
+    throw new ManifestParseError("Trigger.spec.target.input nesting exceeds 100 levels", idx, pointer);
+  }
+  if (value === null || typeof value === "boolean") return;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new ManifestParseError("Trigger.spec.target.input numbers must be finite JSON numbers", idx, pointer);
+    }
+    return;
+  }
+  if (typeof value === "string") {
+    if (/\0|\p{Cs}/u.test(value)) {
+      throw new ManifestParseError(
+        "Trigger.spec.target.input strings cannot contain NUL or unpaired Unicode surrogates",
+        idx,
+        pointer,
+      );
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      validateStaticJsonValue(value[i], idx, `${pointer}/${i}`, depth + 1);
+    }
+    return;
+  }
+  if (typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new ManifestParseError("Trigger.spec.target.input must contain plain JSON values only", idx, pointer);
+    }
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (/\0|\p{Cs}/u.test(k)) {
+        throw new ManifestParseError(
+          "Trigger.spec.target.input keys cannot contain NUL or unpaired Unicode surrogates",
+          idx,
+          `${pointer}/${escapeJsonPointerSegment(k)}`,
+        );
+      }
+      validateStaticJsonValue(v, idx, `${pointer}/${escapeJsonPointerSegment(k)}`, depth + 1);
+    }
+    return;
+  }
+  throw new ManifestParseError("Trigger.spec.target.input must contain plain JSON values only", idx, pointer);
 }
 
 function validateDbTriggerSpec(s: Record<string, unknown>, idx: number): void {
@@ -134,7 +199,6 @@ function validateDbTriggerSpec(s: Record<string, unknown>, idx: number): void {
 
 /** Former source kinds, each refused with what to write instead. */
 const REMOVED_SOURCE_KINDS: Readonly<Record<string, string>> = {
-  schedule: "Schedule Triggers are unsupported. Wire scheduled() yourself.",
   lifecycle: "Before/after lifecycle hooks are unsupported. Write a custom handler.",
 };
 
@@ -209,10 +273,33 @@ export function validateTriggerSpec(m: TriggerManifest, idx: number): TriggerMan
     );
   }
   if (sourceKind === "http") validateHttpSource(source, idx, targetsView ? VIEW_TRIGGER_METHODS : V01_HTTP_METHODS);
-  else validateMcpSource(source, idx);
-  if (!targetsView && (!target || typeof target["procedure"] !== "string")) {
+  else if (sourceKind === "mcp") validateMcpSource(source, idx);
+  else validateScheduleSource(source, idx);
+  if (
+    !targetsView &&
+    (!target ||
+      typeof target !== "object" ||
+      Array.isArray(target) ||
+      typeof target["procedure"] !== "string" ||
+      target["procedure"].length === 0)
+  ) {
     throw new ManifestParseError("Trigger.spec.target.procedure is required (string)", idx, "/spec/target/procedure");
   }
-  rejectUnknownKeys(target!, ["procedure", "view"], idx, "/spec/target");
+  if (sourceKind === "schedule") {
+    rejectUnknownKeys(target!, ["procedure", "input"], idx, "/spec/target");
+    if (Object.hasOwn(target!, "input")) {
+      const input = target!["input"];
+      if (!input || typeof input !== "object" || Array.isArray(input)) {
+        throw new ManifestParseError(
+          "Trigger.spec.target.input must be a JSON object when present",
+          idx,
+          "/spec/target/input",
+        );
+      }
+      validateStaticJsonValue(input, idx, "/spec/target/input");
+    }
+  } else {
+    rejectUnknownKeys(target!, ["procedure", "view"], idx, "/spec/target");
+  }
   return m;
 }

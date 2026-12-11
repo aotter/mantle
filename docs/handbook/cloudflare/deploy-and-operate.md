@@ -151,9 +151,8 @@ required current-authority path rather than weakening them for replica latency.
 
 ## Scheduled work
 
-The application owns its schedule: it declares the crons in `wrangler.jsonc` and exports `scheduled()`, which calls
-generated Procedures as a system caller. A manifest has no `schedule` source
-(ADR-lite #2111). Keep one checked map from cron to the
+The application owns its host scheduler wiring: standalone Workers declare crons in `wrangler.jsonc` and export `scheduled()`, which calls
+generated Procedures as a system caller. For portable static schedules (including hosted Workers for Platforms / `mantle-home`, Bun/Node, and Kubernetes CronJobs), declare `source: { kind: schedule, cron }` Triggers and use `generated/schedules.ts` (see [Manifest-declared schedules](#manifest-declared-schedules), ADR-0049). For dynamic schedules that need `controller.scheduledTime` or app-only logic, keep one checked map from cron to the
 work it runs; a test holds it equal to the Wrangler list, so the two cannot drift. With this manifest:
 
 ```yaml
@@ -255,8 +254,16 @@ test("wrangler.jsonc declares exactly the crons the schedule map runs", () => {
 });
 ```
 
-A host that runs applications as Workers it dispatches to must invoke each application's `scheduled()` itself. The
-application's declaration is still its `triggers.crons`, which the host reads to know what to run and when.
+A host that runs applications as Workers it dispatches to must invoke each application's scheduled entrypoint itself.
+
+## Manifest-declared schedules
+
+When scheduled work runs declared Procedures (SQL, `handler.ref`, or TTL `<schema>.sweepExpired`) with optional static `input`, declare `kind: Trigger` with `source: { kind: schedule, cron }` (ADR-0049). `mantle generate` emits `generated/schedules.ts` with `schedules`, `crons`, `runSchedule`, and `runScheduleByName`, and `mantle describe` lists top-level `schedules` for external control planes:
+
+- **Standalone Cloudflare Workers:** export `scheduled(controller, env)` calling `runSchedule(env.DB, fromCloudflareCron(controller.cron))` (passing `{ handlers }` when any scheduled target is a `ref` Procedure), keep `wrangler.jsonc` `triggers.crons` checked against `crons.map(toCloudflareCron)`, and smoke-test `scheduled()`.
+- **Workers for Platforms (`mantle-home`):** tenant Workers cannot register `triggers.crons`. The platform control plane reads `mantle describe` `schedules` to drive heartbeat infrastructure and dispatches over a private trusted channel (`WorkerEntrypoint` RPC or trusted `ctx.props`, never public HTTP headers/URLs) calling `runScheduleByName(env.DB, name, ...)`.
+- **Bun / Node / Docker:** iterate `schedules` to register each entry with your process scheduler and verify registration in a startup test.
+- **Kubernetes CronJobs:** render CronJobs from `mantle describe` `schedules`, each invoking `runScheduleByName(db, name, ...)`.
 
 ## Operate
 

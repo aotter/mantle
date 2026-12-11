@@ -1096,6 +1096,100 @@ test("developer metadata keeps a GET View Trigger only while its View is visible
   expect(names).toEqual(["rename-http", "report-get"]);
 });
 
+test("developer metadata filters scheduled Triggers and operations.schedules by Procedure and TTL Schema visibility", async () => {
+  const { visibleMetadata } = await import("../../src/server/authorization.js");
+  const snapshot = {
+    dataModel: { schemas: [{ name: "login_codes" }, { name: "secret_tokens" }, { name: "notes" }], views: [] },
+    logic: {
+      procedures: [{ name: "close-stale" }, { name: "hidden-job" }, { name: "notes.sweepExpired" }],
+      triggers: [
+        { name: "sched-close", target: "close-stale", source: { kind: "schedule", cron: "0 3 * * 1" } },
+        { name: "sched-hidden", target: "hidden-job", source: { kind: "schedule", cron: "0 3 * * 1" } },
+        // Authored Procedure named notes.sweepExpired on non-TTL Schema notes: denied Procedure must stay hidden even though Schema notes is visible
+        { name: "sched-denied-suffix", target: "notes.sweepExpired", source: { kind: "schedule", cron: "0 3 * * 1" } },
+        {
+          name: "sched-sweep-visible",
+          target: "login_codes",
+          targetKind: "schema",
+          source: { kind: "schedule", cron: "*/15 * * * *" },
+        },
+        {
+          name: "sched-sweep-hidden",
+          target: "secret_tokens",
+          targetKind: "schema",
+          source: { kind: "schedule", cron: "*/15 * * * *" },
+        },
+      ],
+    },
+    interfaces: { http: [], callable: [] },
+    graph: { atoms: [], relations: [] },
+    operations: {
+      schedules: [
+        {
+          id: "sched-close",
+          cron: "0 3 * * 1",
+          procedure: "close-stale",
+          hasInput: false,
+          enabled: true,
+          registration: "not-observed",
+        },
+        {
+          id: "sched-hidden",
+          cron: "0 3 * * 1",
+          procedure: "hidden-job",
+          hasInput: false,
+          enabled: true,
+          registration: "not-observed",
+        },
+        {
+          id: "sched-denied-suffix",
+          cron: "0 3 * * 1",
+          procedure: "notes.sweepExpired",
+          hasInput: false,
+          enabled: true,
+          registration: "not-observed",
+        },
+        {
+          id: "sched-sweep-visible",
+          cron: "*/15 * * * *",
+          procedure: "login_codes.sweepExpired",
+          hasInput: true,
+          enabled: true,
+          registration: "not-observed",
+          targetKind: "schema",
+          schema: "login_codes",
+        },
+        {
+          id: "sched-sweep-hidden",
+          cron: "*/15 * * * *",
+          procedure: "secret_tokens.sweepExpired",
+          hasInput: false,
+          enabled: true,
+          registration: "not-observed",
+          targetKind: "schema",
+          schema: "secret_tokens",
+        },
+      ],
+      ttlPolicies: [],
+    },
+  };
+  const route = (name: string) => ({ name, allows: () => true });
+  const visible = await visibleMetadata(
+    { collections: [], views: [], operations: [], webmcp: {} } as unknown as Metadata,
+    {},
+    [],
+    [route("close-stale"), route("hidden-job"), route("notes.sweepExpired")] as never,
+    [],
+    async target =>
+      target.name !== "hidden-job" && target.name !== "secret_tokens" && target.name !== "notes.sweepExpired",
+    admin,
+    snapshot,
+  );
+  const dc = visible.developerConsole as typeof snapshot;
+  expect(dc.logic.triggers.map(t => t.name)).toEqual(["sched-close", "sched-sweep-visible"]);
+  expect(dc.operations.schedules.map(s => s.id)).toEqual(["sched-close", "sched-sweep-visible"]);
+});
+
 test("#2198: siteRoutes() enforces authorize on settings, media, and identity reads and mutations", async () => {
   const { siteRoutes } = await import("../../src/server/site.js");
   let dbCalls = 0;

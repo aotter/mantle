@@ -289,4 +289,15 @@ export const SEAMS: readonly Seam[] = [
     decided: "#2187",
     check: "packages/mantle/tests/seams/describe-match.ts",
   },
+  {
+    id: "cron-cloudflare-mapping",
+    package: "@aotter/mantle",
+    subpath: "./cron",
+    exports: ["toCloudflareCron", "fromCloudflareCron", "normalizePosixCron"],
+    entry:
+      "toCloudflareCron(posix), fromCloudflareCron(cloudflare), normalizePosixCron(posix): invert Cloudflare 1-7 and POSIX 0-6 weekdays",
+    stacks: [],
+    decided: "docs/adr/0049-scheduled-triggers.md",
+    check: "packages/mantle/tests/seams/cron-cloudflare.ts",
+  },
 ];

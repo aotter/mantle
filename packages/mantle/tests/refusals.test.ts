@@ -40,7 +40,6 @@ async function diagnostics(extra: string[]) {
 }
 
 for (const [kind, source, hint] of [
-  ["schedule", "{kind: schedule, cron: '0 * * * *'}", "Schedule Triggers are unsupported. Wire scheduled() yourself."],
   [
     "lifecycle",
     "{kind: lifecycle, schema: notes, on: [after_create]}",
@@ -55,7 +54,7 @@ for (const [kind, source, hint] of [
       ["[doc 2]", "[doc 3]"].map(doc => ({
         code: "INVALID_MANIFEST_ENVELOPE",
         path: "/spec/source/kind",
-        message: `${doc} Trigger.spec.source.kind '${kind}' is not accepted (one of http, mcp). ${hint}`,
+        message: `${doc} Trigger.spec.source.kind '${kind}' is not accepted (one of http, mcp, schedule). ${hint}`,
       })),
     );
     const compiled = await compilePlan({

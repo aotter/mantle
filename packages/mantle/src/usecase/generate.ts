@@ -30,6 +30,7 @@ import { emitSite, mediaPolicies } from "./site.js";
 import { emitTranslations } from "./translations.js";
 import { emitAdminBindings } from "./adminBindings.js";
 import { emitRest } from "./rest.js";
+import { emitSchedules } from "./schedules.js";
 
 const typeOf = (s: JsonSchema | undefined): string => {
   if (!s) return "unknown";
@@ -276,8 +277,14 @@ export function generate(input: GenerateInput): GenerateResult {
   const surfaces = {
     ...emitPaging(plan, lowered, target, refuse, paging),
     ...emitPaging(plan, input.wireLowered ?? lowered, target, refuse, paging, true),
-    ...emitValidation(plan, refuse, typed),
+    ...emitValidation(
+      plan,
+      refuse,
+      typed,
+      plan.schedules ? new Set(Object.values(plan.schedules).map(s => s.procedure)) : undefined,
+    ),
     ...emitRest(plan, lowered, target, input.description),
+    ...emitSchedules(plan, target, typed),
     ...emitWeb(plan, lowered, target),
     ...emitMcp(plan, lowered, target, input.description, refuse, site ? mediaPolicies(site) : undefined),
     ...emitAdminDescriptors({ plan, admin }, diagnostics),

@@ -60,6 +60,10 @@ export function developerConsole(plan: RuntimePlan) {
   );
   // Database-event Triggers (ADR-0048): source Schema -> Trigger -> target Schema.
   const dbTriggers = Object.entries(plan.dbTriggers ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  // Scheduled Triggers (ADR-0049): Trigger -> Procedure (or TTL Schema).
+  const scheduleTriggers = Object.entries(plan.schedules ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const sweepSchema = (s: { readonly sweep?: true; readonly procedure: string }) =>
+    s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
   const handlerOf = (h: RuntimePlan["procedures"][string]["handler"]) =>
     "ref" in h
       ? { kind: "ref" as const, ref: h.ref }
@@ -122,6 +126,20 @@ export function developerConsole(plan: RuntimePlan) {
       },
       audience: "system" as Audience,
     })),
+    ...scheduleTriggers.map(([name, s]) => {
+      const targetSchema = sweepSchema(s);
+      return {
+        name,
+        target: targetSchema ?? s.procedure,
+        ...(targetSchema ? { targetKind: "schema" as const } : {}),
+        source: { kind: "schedule" as const, cron: s.cron },
+        manifest: {
+          source: { kind: "schedule" as const, cron: s.cron },
+          target: { procedure: s.procedure, hasInput: s.input !== undefined },
+        },
+        audience: "system" as Audience,
+      };
+    }),
   ].sort((a, b) => a.name.localeCompare(b.name));
 
   const relation = (id: string, kind: string, sourceId: string, targetId: string, at: string, value: string) => ({
@@ -236,6 +254,17 @@ export function developerConsole(plan: RuntimePlan) {
         t.insert.schema,
       ),
     ]),
+    ...scheduleTriggers.map(([name, s]) => {
+      const targetSchema = sweepSchema(s);
+      return relation(
+        `Trigger:${name}:target:${targetSchema ?? s.procedure}`,
+        "trigger-target",
+        `Trigger:${name}`,
+        targetSchema ? `Schema:${targetSchema}` : `Procedure:${s.procedure}`,
+        "/spec/target/procedure",
+        s.procedure,
+      );
+    }),
   ].sort((a, b) => a.id.localeCompare(b.id));
 
   const callable = (["public", "admin"] as const).flatMap(surface =>
@@ -379,8 +408,18 @@ export function developerConsole(plan: RuntimePlan) {
       relations,
     },
     operations: {
-      // Admin's wire shape keeps the field; a plan declares no schedule (the application owns scheduled()).
-      schedules: [],
+      schedules: scheduleTriggers.map(([name, s]) => {
+        const targetSchema = sweepSchema(s);
+        return {
+          id: name,
+          cron: s.cron,
+          procedure: s.procedure,
+          hasInput: s.input !== undefined,
+          enabled: true,
+          registration: "not-observed" as const,
+          ...(targetSchema ? { targetKind: "schema" as const, schema: targetSchema } : {}),
+        };
+      }),
       ttlPolicies: schemas
         .filter(s => s.ttl)
         .map(s => ({
