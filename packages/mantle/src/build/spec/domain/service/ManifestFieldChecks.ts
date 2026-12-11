@@ -110,7 +110,7 @@ export class ManifestParseError extends Error {
 
 export const KNOWN_KINDS: ReadonlySet<ManifestKind> = new Set(["Schema", "View", "Procedure", "Trigger", "UserField"]);
 
-export const V01_TRIGGER_SOURCE_KINDS: ReadonlySet<string> = new Set(["http", "mcp"]);
+export const V01_TRIGGER_SOURCE_KINDS: ReadonlySet<string> = new Set(["http", "mcp", "schedule"]);
 
 export const V01_HTTP_METHODS: ReadonlySet<HttpMethod> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 

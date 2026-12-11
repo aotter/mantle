@@ -3,9 +3,11 @@
  * every Procedure `handler.sql` (or its `steps`, joined) goes through `compileSql` with a context built from the Schema
  * declarations. Like `compileSql`, only the CLI and the plugin's helper scripts import this.
  */
+import { normalizePosixCron } from "../../../../kernel/cron.js";
 import { validateDiagnostic, type Diagnostic, type SourceLocation } from "../../kernel/diagnostic.js";
 import {
   isDbTriggerSpec,
+  isScheduleTriggerSpec,
   resolveMantleRef,
   stepProgram,
   type DbTriggerManifestSpec,
@@ -13,12 +15,14 @@ import {
   type JsonSchema,
   type LocalizedText,
   type ProcedureManifest,
+  type ScheduleTriggerManifestSpec,
   type TriggerSource,
 } from "../../domain/model/ManifestGrammar.js";
 import {
   NATIVE_OUTPUT_TYPES,
   type PlanDbTrigger,
   type PlanProcedure,
+  type PlanSchedule,
   type PlanSchema,
   type PlanTrigger,
   type PlanView,
@@ -731,7 +735,7 @@ export async function compileLinkedPlan(
         ...(v.spec.cache ? { sharedMaxAge: v.spec.cache.sharedMaxAge } : {}),
       };
   }
-  const procedures: Record<string, PlanProcedure> = {};
+  const procedures: Record<string, PlanProcedure> = Object.create(null);
   const declaredSchema = new Map(
     linked.schemas.map(x => [x.manifest.metadata.name.toLowerCase(), x.manifest.metadata.name]),
   );
@@ -1058,8 +1062,10 @@ export async function compileLinkedPlan(
     (
       entry,
     ): entry is typeof entry & {
-      readonly manifest: { readonly spec: Exclude<typeof entry.manifest.spec, DbTriggerManifestSpec> };
-    } => !isDbTriggerSpec(entry.manifest.spec),
+      readonly manifest: {
+        readonly spec: Exclude<typeof entry.manifest.spec, DbTriggerManifestSpec | ScheduleTriggerManifestSpec>;
+      };
+    } => !isDbTriggerSpec(entry.manifest.spec) && !isScheduleTriggerSpec(entry.manifest.spec),
   );
   const triggers: Record<string, PlanTrigger> = Object.fromEntries(
     transportTriggers.map(({ manifest: { metadata, spec } }): [string, PlanTrigger] => [
@@ -1069,6 +1075,24 @@ export async function compileLinkedPlan(
         : { source: spec.source as TriggerSource, procedure: spec.target.procedure },
     ]),
   );
+  // Compile scheduled Triggers (ADR-0049): isolated from transport `plan.triggers` and `targetHash`.
+  const schedules: Record<string, PlanSchedule> = Object.create(null);
+  for (const entry of linked.triggers) {
+    const spec = entry.manifest.spec;
+    if (!isScheduleTriggerSpec(spec)) continue;
+    const isSweep = entry.target.manifest.kind === "Schema";
+    Object.defineProperty(schedules, entry.manifest.metadata.name, {
+      enumerable: true,
+      configurable: true,
+      writable: true,
+      value: {
+        cron: normalizePosixCron(spec.source.cron),
+        procedure: spec.target.procedure,
+        ...(spec.target.input !== undefined ? { input: spec.target.input } : {}),
+        ...(isSweep ? { sweep: true as const } : {}),
+      } satisfies PlanSchedule,
+    });
+  }
   // Compile database-event Triggers (ADR-0048: AFTER -> single INSERT)
   const dbTriggers: Record<string, PlanDbTrigger> = Object.create(null);
   for (const entry of linked.triggers) {
@@ -1437,6 +1461,7 @@ export async function compileLinkedPlan(
       procedures,
       triggers,
       ...(Object.keys(dbTriggers).length ? { dbTriggers } : {}),
+      ...(Object.keys(schedules).length ? { schedules } : {}),
       ...(Object.keys(userFields).length
         ? { access: { userFields, warnings, ...(Object.keys(descriptions).length ? { descriptions } : {}) } }
         : {}),

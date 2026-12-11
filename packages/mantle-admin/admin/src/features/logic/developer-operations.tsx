@@ -36,9 +36,15 @@ export function DeveloperOperations({
                     </a>
                     <span className="ml-2 font-mono text-xs">{schedule.cron}</span>
                     <p>
-                      <a className="underline" href={developerDetailHref(`Procedure:${schedule.procedure}`)}>
-                        {t(language, "developer.graph.kind.procedure")}: {schedule.procedure}
-                      </a>
+                      {schedule.targetKind === "schema" && schedule.schema ? (
+                        <a className="underline" href={developerDetailHref(`Schema:${schedule.schema}`)}>
+                          {t(language, "developer.graph.kind.schema")}: {schedule.schema}
+                        </a>
+                      ) : (
+                        <a className="underline" href={developerDetailHref(`Procedure:${schedule.procedure}`)}>
+                          {t(language, "developer.graph.kind.procedure")}: {schedule.procedure}
+                        </a>
+                      )}
                     </p>
                     <p>
                       {schedule.enabled

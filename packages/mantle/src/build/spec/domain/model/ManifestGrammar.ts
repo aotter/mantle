@@ -513,7 +513,7 @@ export interface DbTriggerManifestSpec {
   };
 }
 
-/** A Procedure Trigger, a GET View Trigger (ADR-0047), or a database-event Trigger (ADR-0048). */
+/** A Procedure Trigger, a GET View Trigger (ADR-0047), a database-event Trigger (ADR-0048), or a scheduled Trigger (ADR-0049). */
 export type TriggerManifestSpec =
   | {
       readonly source: TriggerSource;
@@ -525,13 +525,33 @@ export type TriggerManifestSpec =
       /** The public View this GET route reads. */
       readonly target: { readonly view: string };
     }
+  | ScheduleTriggerManifestSpec
   | DbTriggerManifestSpec;
+
+export interface ScheduleTriggerSource {
+  readonly kind: "schedule";
+  /** 5-field UTC POSIX cron expression (0 = Sunday .. 6 = Saturday). */
+  readonly cron: string;
+}
+
+export interface ScheduleTriggerManifestSpec {
+  readonly source: ScheduleTriggerSource;
+  /** The Procedure (or `<schema>.sweepExpired`) invoked on this schedule, with optional static JSON input. */
+  readonly target: {
+    readonly procedure: string;
+    readonly input?: Readonly<Record<string, unknown>>;
+  };
+}
 
 export function isDbTriggerSpec(spec: TriggerManifestSpec): spec is DbTriggerManifestSpec {
   return "on" in spec;
 }
 
-/** Supported Trigger sources. Scheduling and lifecycle hooks are application code, not Trigger sources. */
+export function isScheduleTriggerSpec(spec: TriggerManifestSpec): spec is ScheduleTriggerManifestSpec {
+  return !isDbTriggerSpec(spec) && spec.source.kind === "schedule";
+}
+
+/** Supported transport Trigger sources (`http` and `mcp`). */
 export type TriggerSource = HttpTriggerSource | McpTriggerSource;
 
 export interface HttpTriggerSource {

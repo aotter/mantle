@@ -195,8 +195,8 @@ const exercising = async (ids: readonly string[], body: () => Promise<void>) => 
     );
   }
 };
-test("the required application seams without a database run (describe-match-variant)", async () => {
-  await exercising(["describe-match-variant"], async () => {
+test("the required application seams without a database run (describe-match-variant, cron-cloudflare-mapping)", async () => {
+  await exercising(["describe-match-variant", "cron-cloudflare-mapping"], async () => {
     const { variantOf } = await import(pathToFileURL(resolve(dir, STACKS[0], "describe-match.ts")).href);
     const route = { id: "admin:GET /views/:name", variants: [{ id: "view:notes" }] };
     const describe = {
@@ -207,6 +207,13 @@ test("the required application seams without a database run (describe-match-vari
     const request = (path: string) => ({ surface: "admin", method: "GET", path: "/admin/api" + path });
     expect(variantOf(describe, request("/views/notes"))).toEqual({ variant: "view:notes", same: true });
     expect(variantOf(describe, request("/views/other"))).toEqual({ variant: null, same: true });
+
+    const { roundTripCron } = await import(pathToFileURL(resolve(dir, STACKS[0], "cron-cloudflare.ts")).href);
+    expect(roundTripCron("0 3 * * 1")).toEqual({
+      cloudflare: "0 3 * * 2",
+      posix: "0 3 * * 1",
+      normalized: "0 3 * * 1",
+    });
   });
 });
 

@@ -481,7 +481,16 @@ export interface DeveloperRunObservation {
 
 export interface DeveloperConsoleSnapshot {
   operations?: {
-    schedules: Array<{ id: string; procedure: string; cron: string; enabled: boolean; registration: "not-observed" }>;
+    schedules: Array<{
+      id: string;
+      procedure: string;
+      cron: string;
+      enabled: boolean;
+      registration: "not-observed";
+      hasInput?: boolean;
+      targetKind?: "schema";
+      schema?: string;
+    }>;
     ttlPolicies: Array<{ schema: string; field: string; expireAfterSeconds: number; sweepObservation: "unavailable" }>;
     observationAvailability: "available" | "unavailable";
     runs: DeveloperRunObservation[];

@@ -21,6 +21,7 @@ import {
   checkDbTriggerRefs,
   checkMcpToolNameCollisions,
   checkProcedureTarget,
+  checkScheduleTriggerRefs,
   checkSqlHandler,
   checkTriggerRefs,
 } from "./TriggerGraphChecks.js";
@@ -69,6 +70,7 @@ export function validateManifestGraph(
 
   diags.push(...checkTriggerRefs(partitioned.triggers, proceduresByName, byName(partitioned.views), filePaths));
   diags.push(...checkDbTriggerRefs(partitioned.triggers, schemasByName, filePaths));
+  diags.push(...checkScheduleTriggerRefs(partitioned.triggers, proceduresByName, schemasByName, filePaths));
   diags.push(...checkMcpToolNameCollisions(partitioned.views, partitioned.procedures, partitioned.triggers, filePaths));
 
   return { diagnostics: diags, ...partitioned };

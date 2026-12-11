@@ -22,6 +22,11 @@ the fixed `site.yaml` file contract is superseded by ADR-0019.
 > instead (`scheduled()` or a custom handler); generation had refused both
 > since 0.2.0, so no generated application changes. Statements below that list
 > `lifecycle` as a source kind are decision history.
+>
+> **2026-12-11 amendment (#2272, [ADR-0049](0049-scheduled-triggers.md)):** `schedule`
+> is reopened as a Trigger source (`{ kind: schedule, cron }` with optional static
+> `target.input`), compiled into isolated `plan.schedules`, `describe.schedules`, and
+> standalone `generated/schedules.ts`. `lifecycle` remains refused.
 
 > **2026-12-01 amendment ([ADR-0046](0046-roles-and-user-fields.md), "declared user fields"):** the manifest kind
 > `UserField` declares one caller field (type, arity, optional enum, description). It is a declaration alongside the

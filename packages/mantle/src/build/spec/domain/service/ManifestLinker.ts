@@ -1,5 +1,6 @@
 import type { Diagnostic, SourceLocation } from "../../kernel/diagnostic.js";
-import { isDbTriggerSpec } from "../model/ManifestGrammar.js";
+import { isDbTriggerSpec, isScheduleTriggerSpec } from "../model/ManifestGrammar.js";
+import { resolveTtlSweepSchema } from "./TriggerGraphChecks.js";
 import type { ManifestFilePaths } from "./ManifestPathDiagnoser.js";
 import {
   sourceLocationAt,
@@ -104,9 +105,16 @@ export function linkManifestSet(parsed: ParsedManifestSet): LinkResult<LinkedMan
             sourceSchema: resolveSchema(spec.on.schema),
             target: resolveSchema(spec.insert.schema),
           }
-        : {
-            target: "view" in spec.target ? resolveView(spec.target.view) : resolveProcedure(spec.target.procedure),
-          }),
+        : isScheduleTriggerSpec(spec)
+          ? {
+              target: (() => {
+                const ttlSchema = resolveTtlSweepSchema(spec.target.procedure, schemasByName);
+                return ttlSchema ? resolveSchema(ttlSchema.metadata.name) : resolveProcedure(spec.target.procedure);
+              })(),
+            }
+          : {
+              target: "view" in spec.target ? resolveView(spec.target.view) : resolveProcedure(spec.target.procedure),
+            }),
     });
   });
 
