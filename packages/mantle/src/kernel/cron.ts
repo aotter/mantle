@@ -23,14 +23,14 @@ const CLOUDFLARE_FIELDS: readonly CronFieldSpec[] = [
   { label: "weekday", min: 1, max: 7, names: DAYS },
 ];
 
-const BAD_CRON_WS = /[\x00-\x08\x0a-\x1f\x7f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const NON_ASCII_OR_CTRL = /[^\x20-\x7e\t]/;
 
 function parseAndMapCron(
   cron: string,
   mode: "posix" | "to-cloudflare" | "from-cloudflare",
   refuse: (why: string) => never,
 ): string {
-  if (BAD_CRON_WS.test(cron)) refuse("a cron cannot contain control characters or non-ASCII whitespace");
+  if (NON_ASCII_OR_CTRL.test(cron)) refuse("a cron must contain printable ASCII characters only");
   const fields = cron
     .replace(/^[ \t]+|[ \t]+$/g, "")
     .split(/[ \t]+/)
@@ -95,6 +95,7 @@ export function toCloudflareCron(cron: string): string {
   });
 }
 
+// Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
 /** Validate a 5-field UTC Cloudflare cron (1 = Sunday .. 7 = Saturday) and map numeric weekdays back to POSIX (0 = Sunday .. 6 = Saturday). */
 export function fromCloudflareCron(cron: string): string {
   return parseAndMapCron(cron, "from-cloudflare", why => {

@@ -539,10 +539,12 @@ spec:
     expect(collision.ok).toBe(false);
     if (!collision.ok) expect(collision.diagnostics[0]?.code).toBe("INVALID_MANIFEST_ENVELOPE");
 
-    // 4. Malformed Procedure input schemas return structured diagnostics instead of throwing TypeError
+    // 4. Malformed Procedure input schemas return structured diagnostics instead of throwing TypeError (including omitted optional properties)
     const malformedSchemas = [
       `properties: { n: { type: string } }\n    dependentRequired: { n: 4 }`,
       `properties: { n: { type: number, multipleOf: 0 } }`,
+      `properties: { n: { type: string }, unused: { type: number, multipleOf: 0 } }`,
+      `properties: { n: { type: string } }\n    required: 42`,
       `properties: { n: { type: string } }\n    anyOf: [{ type: object }]`,
     ];
     for (const body of malformedSchemas) {

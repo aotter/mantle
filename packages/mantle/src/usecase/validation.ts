@@ -213,6 +213,7 @@ export function emitValidation(
     throw Error(`${path}: ${message}`);
   },
   typed: Readonly<Record<string, TypedInput>> = {},
+  scheduledProcedures?: ReadonlySet<string>,
 ): Record<string, string> {
   const files: Record<string, string> = {};
   for (const [kind, operations] of [
@@ -225,7 +226,7 @@ export function emitValidation(
         file = `validation/${kind}/${encodeURIComponent(name)}.ts`;
       const json = q(root);
       if (kind === "procedures" && json === q(publishingInput)) {
-        const typedInput = typed[name];
+        const typedInput = scheduledProcedures?.has(name) ? typed[name] : undefined;
         files[file] =
           `import { transition } from "@aotter/mantle/internal/validation";\n` +
           (typedInput

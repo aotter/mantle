@@ -277,7 +277,12 @@ export function generate(input: GenerateInput): GenerateResult {
   const surfaces = {
     ...emitPaging(plan, lowered, target, refuse, paging),
     ...emitPaging(plan, input.wireLowered ?? lowered, target, refuse, paging, true),
-    ...emitValidation(plan, refuse, typed),
+    ...emitValidation(
+      plan,
+      refuse,
+      typed,
+      plan.schedules ? new Set(Object.values(plan.schedules).map(s => s.procedure)) : undefined,
+    ),
     ...emitRest(plan, lowered, target, input.description),
     ...emitSchedules(plan, target, typed),
     ...emitWeb(plan, lowered, target),

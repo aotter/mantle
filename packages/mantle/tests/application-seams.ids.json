@@ -22,5 +22,6 @@
   "admin-brand-placement",
   "consent-page-brand",
   "describe-match-variant",
-  "mcp-server-hook"
+  "mcp-server-hook",
+  "cron-cloudflare-mapping"
 ]

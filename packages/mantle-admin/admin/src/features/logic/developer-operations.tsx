@@ -38,7 +38,7 @@ export function DeveloperOperations({
                     <p>
                       {schedule.targetKind === "schema" && schedule.schema ? (
                         <a className="underline" href={developerDetailHref(`Schema:${schedule.schema}`)}>
-                          {t(language, "developer.graph.kind.schema")}: {schedule.procedure}
+                          {t(language, "developer.graph.kind.schema")}: {schedule.schema}
                         </a>
                       ) : (
                         <a className="underline" href={developerDetailHref(`Procedure:${schedule.procedure}`)}>

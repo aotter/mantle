@@ -180,11 +180,11 @@ metadata: { name: touch-item }
 spec:
   input:
     type: object
-    additionalProperties: false
-    required: [id, expectedVersion]
     properties:
       id: { type: string, minLength: 1 }
       expectedVersion: { type: integer, minimum: 1 }
+    required: [id, expectedVersion]
+    additionalProperties: false
   output: { type: object }
   handler:
     sql: "UPDATE items SET title = 'touched' WHERE id = input.id AND version = input.expectedVersion"
@@ -309,6 +309,18 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
     await mod.runSchedule(sqlite, "0 9 * jan mon-fri");
     expect(sqlite.query("SELECT title FROM items WHERE id = 'item-1'").get()).toEqual({ title: "touched" });
     await expect(mod.runSchedule(sqlite, "0 9 * JAN MON-FRI\n")).rejects.toThrow("No scheduled work for cron");
+    // Non-ASCII long-s (`ſ` U+017F) must never fold to ASCII `SUN`
+    await expect(mod.runSchedule(sqlite, "0 9 * JAN \u017fUN")).rejects.toThrow("No scheduled work for cron");
+
+    // Zero churn: without schedule Triggers, a publishingInput-shaped Procedure keeps the original validate-only fast path
+    const withoutSchedules = SQL_ONLY_SCHEDULED_APP.split("\n---\n")
+      .filter(doc => !doc.includes("kind: Trigger"))
+      .join("\n---\n");
+    const unscheduledFiles = await generateOrThrow("bun-sqlite", [
+      { sourceId: "no-sched.yaml", text: withoutSchedules },
+    ]);
+    expect("schedules.ts" in unscheduledFiles).toBe(false);
+    expect(unscheduledFiles["validation/procedures/touch-item.ts"]).not.toContain("export function input(");
   });
 
   test("executes SQL + ADR-0048 dbTrigger, TTL sweepExpired, and ref Procedures on cloudflare-d1 & bun-sqlite, and enforces error contract", async () => {
@@ -417,6 +429,22 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
       expect((wrappedNullProto as { schedule: string }).schedule).toBe("dispatch-outbox-job");
       expect((wrappedNullProto as { code?: number }).code).toBe(503);
       expect((wrappedNullProto as { cause?: unknown }).cause).toBe(nullProtoErr);
+
+      const throwingCodeErr = new Error("boom");
+      Object.defineProperty(throwingCodeErr, "code", {
+        get() {
+          throw new Error("getter exploded");
+        },
+      });
+      failDispatchWith = throwingCodeErr;
+      const wrappedThrowingCode = await mod
+        .runScheduleByName(db, "dispatch-outbox-job", { handlers })
+        .catch((e: unknown) => e);
+      failDispatchWith = null;
+      expect(wrappedThrowingCode).toBeInstanceOf(Error);
+      expect((wrappedThrowingCode as { schedule: string }).schedule).toBe("dispatch-outbox-job");
+      expect((wrappedThrowingCode as { cause?: unknown }).cause).toBe(throwingCodeErr);
+      expect((wrappedThrowingCode as { code?: unknown }).code).toBeUndefined();
 
       // 6. Error contract: runSchedule runs all sibling jobs via Promise.allSettled and rejects with AggregateError (preserving deterministic trigger-name order)
       seedCodes();

@@ -77,7 +77,7 @@ const byCron: Readonly<Record<ScheduleCron, readonly ScheduleName[]>> = {
 ${byCronLines}
 };
 
-const BAD_CRON_WS = /[\\x00-\\x08\\x0a-\\x1f\\x7f\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]/;
+const NON_ASCII_OR_CTRL = /[^\\x20-\\x7e\\t]/;
 
 function wrapError(name: string, error: unknown): ScheduleError {
   let reason: string;
@@ -91,10 +91,12 @@ function wrapError(name: string, error: unknown): ScheduleError {
     code?: string | number;
   };
   wrapped.schedule = name;
-  if (error && typeof error === "object" && "code" in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" || typeof code === "number") wrapped.code = code;
-  }
+  try {
+    if (error && typeof error === "object" && "code" in error) {
+      const code = (error as { code?: unknown }).code;
+      if (typeof code === "string" || typeof code === "number") wrapped.code = code;
+    }
+  } catch {}
   return wrapped;
 }
 
@@ -110,7 +112,7 @@ export async function runScheduleByName${genericParam}(db: Database, name: strin
 
 /** Run every declared schedule Trigger matching a 5-field UTC POSIX cron expression in trigger-name order. */
 export async function runSchedule${genericParam}(db: Database, cron: string${optionsParam}): Promise<void> {
-  if (BAD_CRON_WS.test(cron)) throw new Error(\`No scheduled work for cron '\${cron}'.\`);
+  if (NON_ASCII_OR_CTRL.test(cron)) throw new Error(\`No scheduled work for cron '\${cron}'.\`);
   const normalized = cron.replace(/^[ \\t]+|[ \\t]+$/g, "").replace(/[ \\t]+/g, " ").toUpperCase();
   if (!Object.hasOwn(byCron, normalized)) throw new Error(\`No scheduled work for cron '\${cron}'.\`);
   const names = byCron[normalized as ScheduleCron];
