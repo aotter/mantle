@@ -34,6 +34,36 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.8
+
+Pin the three Mantle packages to `0.2.3-alpha.8`, upgrade Better Auth with them, and regenerate. PostgreSQL applications
+using media must regenerate (or forward `options` in a hand-wired `MediaDatabase`) to pick up the upload serialization
+fix. Applications without `transitionChecks`, database-event Triggers or scheduled Triggers keep identical generated
+schemas and `access-targets.ts`.
+
+- **Breaking: Better Auth peers (#2275).** `better-auth`, `@better-auth/core` and `@better-auth/oauth-provider`
+  `1.7.27` → exact `1.7.28`. Upgrade installed `@better-auth/mcp`, `@better-auth/cimd` and `@better-auth/test-utils`
+  together; keep `@better-auth/utils` at `0.5.1`. The auth schema is unchanged.
+- **New: `Schema.spec.transitionChecks` and database-event Triggers (#2260, #2261, #2262; ADR-0048).** Enforce
+  `OLD` → `NEW` update invariants in database triggers ([Transition checks](../reference/schema.md#transition-checks))
+  and atomically append audit, ledger or outbox rows on `insert`, `update` or `delete` across D1, SQLite and PostgreSQL
+  ([Database-event Triggers](../reference/trigger.md#database-event-triggers)).
+- **New: scheduled Triggers and host-agnostic schedule contract (#2273; ADR-0049).** Declare
+  `Trigger.spec.source.kind: schedule` with 5-field POSIX cron targeting a Procedure (`target.procedure`) or Schema TTL
+  sweep (`target.ttl`), inspect schedules via `mantle describe` / `diffApp` (with `inputHash`) and Developer Console,
+  and dispatch them sequentially from any host via generated `schedules.ts` and `@aotter/mantle/cron`
+  ([Scheduled Triggers](../reference/trigger.md#scheduled-triggers)).
+- **Fix: concurrent media uploads on PostgreSQL (#2251).** Media bookkeeping writes now run at `read committed` instead
+  of `serializable`, stopping serialization `CONFLICT` failures under concurrency. Regenerate PostgreSQL applications so
+  generated site wiring forwards `options`; a hand-wired `MediaDatabase` must forward the second `write(steps, options)`
+  argument to `procedure(db, steps, path, options)`, otherwise it remains serializable without warning.
+- **Docs: self-host quickstart and write-rule guidance (#2253, #2274).** Updated the README quickstart so a fresh
+  `mantle init` project reaches a running app, and led every-write-path rules in the handbook to Schema constraints and
+  database-event Triggers.
+
+The release checks cover local PostgreSQL and D1, including packaged Worker consumers. Production upgrades,
+Hyperdrive pooling and a production soak remain unverified.
+
 ### Upgrading to 0.2.3-alpha.7
 
 Pin the three Mantle packages to `0.2.3-alpha.7` and regenerate. Nothing else changes for an existing application.
