@@ -12,3 +12,10 @@ it join that transaction, a failed multi-statement Procedure rolls it back even 
 row rules. See [your own SQL in a Store transaction](runtime-and-adapters.md#your-own-sql-in-a-store-transaction).
 
 HTTP and MCP Triggers expose a declared Procedure with its existing authorization. A GET Trigger exposes a public View at a path of its own, such as `GET /api/orders/{id}`, with the View's authorization and strict query input ([GET Triggers for a View](../reference/trigger.md#get-triggers-for-a-view)). Lifecycle and schedule sources fail validation. Put side effects in app-owned handlers, and wire scheduled system maintenance with the host's scheduler. See [Procedure](../reference/procedure.md), [Trigger](../reference/trigger.md) and [Store](../guides/typed-queries.md).
+
+A rule in a Procedure's SQL holds for that Procedure's callers only: Admin edits, the Store and other Procedures write the same rows without it. A rule that must hold on every write lives in the database:
+
+- [`checks`](../reference/schema.md#indexes-checks-and-search) on a Schema constrain each row's values;
+- [`transitionChecks`](../reference/schema.md#transition-checks) refuse an `UPDATE` whose change from old to new values breaks a named invariant, such as reopening a closed order;
+- [`lock`](../reference/schema.md#locks) freezes a row for every caller while a condition holds;
+- a [database-event Trigger](../reference/trigger.md#database-event-triggers) (`on` / `when` / `insert`, no `source`) inserts one row into another Schema in the same transaction as each insert, update or delete, for history, audit and outbox rows. It creates no route or tool.

@@ -1,5 +1,11 @@
 # Trigger
 
+`Trigger.spec` has two mutually exclusive shapes: a **transport Trigger** (`source` + `target`, binding HTTP or MCP to a Procedure or public View) and a **database-event Trigger** (`on` + optional `when` + `insert`, compiling a native `AFTER -> INSERT` trigger in `generated/schema.sql`; see [Database-event Triggers](#database-event-triggers)). Mixing keys from both branches is refused (`INVALID_MANIFEST_ENVELOPE`).
+
+Use a database-event Trigger when each change of one Schema must write a row into another in the same transaction,
+whichever path made the change (Admin, the Store or a Procedure), such as a history or outbox row. The example below
+shows transport Triggers.
+
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
 kind: Schema
@@ -48,8 +54,6 @@ spec:
   source: { kind: http, method: GET, path: '/api/tickets/{id}' }
   target: { view: ticket-detail }
 ```
-
-`Trigger.spec` has two mutually exclusive shapes: a **transport Trigger** (`source` + `target`, binding HTTP or MCP to a Procedure or public View) and a **database-event Trigger** (`on` + optional `when` + `insert`, compiling a native `AFTER -> INSERT` trigger in `generated/schema.sql`; see [Database-event Triggers](#database-event-triggers)). Mixing keys from both branches is refused (`INVALID_MANIFEST_ENVELOPE`).
 
 For a transport Trigger, `spec.target` names exactly one of a declared Procedure (`procedure`) or a public View (`view`, see [GET Triggers for a View](#get-triggers-for-a-view)). For a Procedure, `http` sources use POST/PUT/PATCH/DELETE and an `/api/` path. Path parameters bind to corresponding declared input fields and override JSON-body values. The generated REST module retains the Procedure's authorization and validates boundary input.
 
