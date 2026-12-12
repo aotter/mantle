@@ -67,7 +67,9 @@ export interface Options<Env, Database, Handlers = never> extends GatewayOptions
   requiredScopes?: readonly string[];
   /** Additional scopes requested by an unauthenticated OAuth challenge (for example offline_access), not an API scope floor. */
   authorizationScopes?: readonly string[];
-  resourceMetadata?: string;
+  // Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
+  /** Protected-resource metadata URL. Defaults to same-origin discovery. Set false when the host issues the challenge. */
+  resourceMetadata?: string | false;
   /** Browser origins MCP answers besides loopback, compared by hostname: `https://console.example` or the official SDK's bare `console.example`. The site's own origin is not implied. */
   allowedOrigins?: readonly string[];
   onObservation?: (event: McpObservation) => void | Promise<void>;
