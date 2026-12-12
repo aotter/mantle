@@ -23,5 +23,6 @@
   "consent-page-brand",
   "describe-match-variant",
   "mcp-server-hook",
+  "mcp-host-challenge",
   "cron-cloudflare-mapping"
 ]

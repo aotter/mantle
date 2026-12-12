@@ -131,6 +131,17 @@ export const SEAMS: readonly Seam[] = [
     run: false, // executed in tests/mcp.test.ts
   },
   {
+    id: "mcp-host-challenge",
+    package: "@aotter/mantle",
+    subpath: "./mcp",
+    exports: ["mcp"],
+    entry: "mcp(tools, { resourceMetadata: false })",
+    stacks: [],
+    decided: "docs/adr/adr-lite-2277-mcp-host-challenge.md",
+    check: "packages/mantle/tests/seams/mcp-host-challenge.ts",
+    run: false, // executed in tests/mcp.test.ts
+  },
+  {
     id: "mcp-server-hook",
     package: "@aotter/mantle",
     subpath: "./mcp",

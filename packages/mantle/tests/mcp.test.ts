@@ -1227,6 +1227,41 @@ spec: {source: {kind: http, method: POST, path: /api/log-items}, target: {proced
   }
 });
 
+test("resourceMetadata: false leaves MCP refusals and observations intact without a challenge", async () => {
+  const { mcp } = await import("../src/kernel/mcp.js");
+  const { mantleProps } = await import("./gateway-fixture.js");
+  for (const era of ERAS) {
+    const connect = (path: string) =>
+      eraRequest(era, "https://app.test" + path, connectMethod(era), connectParams(era));
+    const access: unknown[] = [];
+    const observations: unknown[] = [];
+    const gateway = mcp([], {
+      db: () => ({}),
+      gateway: { tenant: "example" },
+      resourceMetadata: false,
+      onAccess: event => void access.push(event),
+      onObservation: event => void observations.push(event),
+    });
+    const anonymous = await gateway(connect("/mcp/admin"), {});
+    expect(anonymous?.status).toBe(401);
+    expect(anonymous?.headers.has("www-authenticate")).toBe(false);
+    expect(access).toEqual([]); // No forwarded identity.
+    const member = await gateway(connect("/mcp/admin"), {}, { props: { mantle: mantleProps({ layer: "member" }) } });
+    expect(member?.status).toBe(403);
+    expect(access).toEqual([expect.objectContaining({ outcome: "deny", reason: "AUTH_DENIED" })]);
+    expect(observations).toEqual(
+      [401, 403].map(status =>
+        expect.objectContaining({ kind: "request-refused", surface: "admin", status, reason: "credential" }),
+      ),
+    );
+
+    const scoped = mcp([], { db: () => ({}), caller: () => user, requiredScopes: ["write"], resourceMetadata: false });
+    const denied = await scoped(connect("/mcp"), {});
+    expect(denied?.status).toBe(403);
+    expect(denied?.headers.has("www-authenticate")).toBe(false);
+  }
+});
+
 test("An anonymous closed surface challenges from the connect step of either era; an open tool or a signed-in caller does not", async () => {
   const { mcp } = await import("../src/kernel/mcp.js");
   const { user } = await import("./apps/fixtures.js");

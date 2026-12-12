@@ -376,7 +376,10 @@ version", whose `data.supported` is `["2026-07-28"]`), as are a batch with a 202
 sent with a 2026-07-28 header. Per-era differences: non-object structured content (**Tool results** below), batches
 (each call is authorized before any runs), [MCP Apps support](../guides/mcp-apps.md#mcp-apps-support-per-protocol-era) and
 [cancellation](../guides/mcp-apps.md#progress-and-cancellation).
-`resourceMetadata` overrides the challenge URL for reverse proxies.
+By default the Bearer challenge points to `/.well-known/oauth-protected-resource/mcp` on the request origin.
+Set `resourceMetadata` to a URL to override it, or to `false` when the host handles discovery
+(for example in [gateway mode](authorization.md#gateway-mode)). With `false`, both MCP endpoints omit
+`WWW-Authenticate` on refusals. Status, body, scope checks and observers stay the same.
 
 Both endpoints answer a request without `Origin`, which is what server-side MCP
 clients send; a bearer credential needs none. A cookie session is ambient authority, so

@@ -93,7 +93,7 @@ export function handler<Env, Database, Handlers>(
         return foreign;
       }
 
-      /** Every refusal before the SDK runs: the access event, the observations, then an OAuth challenge. */
+      /** Every refusal before the SDK runs: the access event, the observations, then an optional OAuth challenge. */
       const challenge = async (error: unknown, scope?: string, bare = false): Promise<Response> => {
         pipeline.finish(error);
         const { status } = wire(error);
@@ -105,7 +105,7 @@ export function handler<Env, Database, Handlers>(
         return pipeline.failure(
           error,
           `mcp ${path}`,
-          bare ? undefined : `Bearer ${scopes}resource_metadata="${metadata}"`,
+          bare || metadata === false ? undefined : `Bearer ${scopes}resource_metadata="${metadata}"`,
         );
       };
 
