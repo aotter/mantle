@@ -1,6 +1,6 @@
 # Trigger
 
-`Trigger.spec` has three mutually exclusive shapes: a **transport Trigger** (`source` `http` or `mcp` + `target`, binding HTTP or MCP to a Procedure or public View), a **scheduled Trigger** (`source: { kind: schedule, cron }` + `target: { procedure, input? }`, compiling a host-agnostic `generated/schedules.ts` runner and `describe.schedules`; see [Scheduled Triggers](#scheduled-triggers)), and a **database-event Trigger** (`on` + optional `when` + `insert`, compiling a native `AFTER -> INSERT` trigger in `generated/schema.sql`; see [Database-event Triggers](#database-event-triggers)). Mixing keys from the `source`/`target` and `on`/`insert` branches is refused (`INVALID_MANIFEST_ENVELOPE`).
+`Trigger.spec` has three mutually exclusive shapes: a **transport Trigger** (`source` `http` or `mcp` + `target`, binding HTTP or MCP to a Procedure, or HTTP GET to a public View), a **scheduled Trigger** (`source: { kind: schedule, cron }` + `target: { procedure, input? }`, compiling a host-agnostic `generated/schedules.ts` runner and `describe.schedules`; see [Scheduled Triggers](#scheduled-triggers)), and a **database-event Trigger** (`on` + optional `when` + `insert`, compiling a native `AFTER -> INSERT` trigger in `generated/schema.sql`; see [Database-event Triggers](#database-event-triggers)). Mixing keys from the `source`/`target` and `on`/`insert` branches is refused (`INVALID_MANIFEST_ENVELOPE`).
 
 Use a database-event Trigger when each change of one Schema must write a row into another in the same transaction,
 whichever path made the change (Admin, the Store or a Procedure), such as a history or outbox row. The example below
@@ -120,9 +120,54 @@ spec:
 
 - **Targets & authorization:** Scheduled Triggers run as the fixed system caller `{ kind: "system", reason: "schedule:<trigger>" }`. Any target Procedure with a non-empty `requires.auth.all` is refused at link time (`TRIGGER_SCHEDULE_REQUIRES_AUTH`).
 - **Static `target.input`:** Optional plain JSON object (defaults to `{}`; refused on `http` and `mcp` Triggers). Validated at compile time against the target Procedure's `spec.input` (`TRIGGER_SCHEDULE_INPUT_INVALID`). For `<schema>.sweepExpired`, `input` strictly permits only `{ limit?: integer 1..500 }` (static `cursor` and `delete` are refused).
-- **Generated Data Plane (`generated/schedules.ts`):** Emitted only when at least one schedule Trigger exists. Exports pure data (`schedules`, `crons`) and `runSchedule(db, posixCron, ...)` / `runScheduleByName(db, name, ...)` (requiring `{ handlers }` only when a scheduled target is a `ref` Procedure). Both return `Promise<void>` and reject on unknown name/cron or failure, copying stable `code` (including `OUTCOME_UNKNOWN`) onto the thrown error; `runSchedule` runs matching jobs sequentially in trigger-name order and collects any failures into `AggregateError`. Use `fromCloudflareCron` from `@aotter/mantle/cron` in standalone Cloudflare Workers `scheduled()` handlers; hosted Workers for Platforms (`mantle-home`) and Kubernetes CronJobs read `describe.schedules` and call `runScheduleByName`.
-- **Isolation:** Schedules live in `plan.schedules` and top-level `describe.schedules` — never in `plan.triggers`, `access-targets.ts`, or `targetHash`. See [manifest-declared schedules](../cloudflare/deploy-and-operate.md#manifest-declared-schedules).
+- **One tick, one sweep.** The example deletes up to 500 expired rows per invocation. Use [direct TTL maintenance](../guides/native-execution.md#ttl-maintenance) to preview or carry a cursor.
+- **Visibility.** `mantle describe` lists `schedules` separately from request targets. Static input appears in the generated code, so keep secrets out of it.
 
+### Run the schedule
+
+Save the example as `jobs.yaml`. Add it to your app's generate command and regenerate.
+For a standalone D1 Worker with entry `src/worker.ts`, run `mantle generate cloudflare-d1 generated jobs.yaml`.
+Generation creates `generated/schedules.ts` only when you declare schedules. The host starts the timer.
+
+```ts
+// src/schedule.ts
+import { fromCloudflareCron } from "@aotter/mantle/cron";
+import { runSchedule } from "../generated/schedules.js";
+
+export async function scheduled(controller: ScheduledController, env: { DB: D1Database }) {
+  await runSchedule(env.DB, fromCloudflareCron(controller.cron));
+}
+```
+
+In the Worker entry import `{ scheduled }` from `"./schedule.js"` and export it alongside `fetch`
+(`export default { fetch: fetchService, scheduled }`). The app shell already does this.
+Set `"triggers": { "crons": ["*/15 * * * *"] }` in `wrangler.jsonc`. For multiple jobs compare that list
+with `crons.map(toCloudflareCron)` from the generated module and `@aotter/mantle/cron`.
+Monday 03:00 UTC is `0 3 * * 1` in the manifest and `0 3 * * 2` in Wrangler.
+
+To test the example, bind an empty local D1 database named `jobs` as `DB`. For an existing database,
+[write a migration](../guides/migrations.md) first. These commands use a fresh local database.
+
+```sh
+wrangler d1 execute jobs --local --file generated/schema.sql
+wrangler d1 execute jobs --local --command "INSERT INTO login_codes (id, created_at, code, expiresat) VALUES ('a', 0, 'old', 0), ('b', 0, 'fresh', 4102444800000000)"
+wrangler dev --local --test-scheduled --port 8787
+```
+
+In another terminal, fire one tick and check the table. Only `fresh` should remain.
+A View already hides expired rows before deletion.
+
+```sh
+curl -fG --data-urlencode 'cron=*/15 * * * *' http://127.0.0.1:8787/cdn-cgi/local/scheduled
+wrangler d1 execute jobs --local --command 'SELECT id, code FROM login_codes'
+```
+
+- A [host that dispatches by name](../cloudflare/deploy-and-operate.md#manifest-declared-schedules) calls
+  `await runScheduleByName(db, "sweep-login-codes")` from a trusted entry. Never let public request input select a system job.
+- If any scheduled Procedure uses `handler.ref`, pass `{ handlers }` with the full set of handlers as the third argument to both runners.
+- Both reject unknown names or crons. When a job fails, `runScheduleByName` throws an error with `schedule`, `cause` and the original `code` if present.
+  `runSchedule` runs all matches sequentially in Trigger name order, then throws an `AggregateError` on failure.
+  Inspect each entry of `error.errors` for its code. Jobs commit independently. Reconcile `OUTCOME_UNKNOWN` before retrying.
 
 ## Input rules
 
@@ -213,6 +258,10 @@ spec:
       delta: "NEW.stock - OLD.stock"
       sourceVersion: NEW.version
 ```
+
+To check the ledger, apply the generated DDL to an empty database, insert equipment with stock 10, then
+update stock to 8. Expect one ledger row with `prevStock = 10`, `nextStock = 8` and `delta = -2`.
+Setting stock to 8 again leaves the ledger unchanged. A rejected insert into the ledger rolls back the stock update.
 
 - **Events and columns.** `on.events` is a non-empty list of distinct events from `insert`, `update`, `delete`. `on.of` is allowed only when `on.events` is `[update]`; pair it with `OLD.<col> IS DISTINCT FROM NEW.<col>` in `when` to skip no-op writes. `OLD.*` is refused whenever `insert` is in `events`; `NEW.*` is refused whenever `delete` is in `events`.
 - **Optional `when`.** Must be a statically boolean expression over `OLD`/`NEW` columns. Evaluating to `FALSE` or `NULL` skips the insert (`(<when>) IS TRUE`).

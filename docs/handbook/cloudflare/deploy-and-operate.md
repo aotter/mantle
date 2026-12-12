@@ -152,7 +152,7 @@ required current-authority path rather than weakening them for replica latency.
 ## Scheduled work
 
 The application owns its host scheduler wiring: standalone Workers declare crons in `wrangler.jsonc` and export `scheduled()`, which calls
-generated Procedures as a system caller. For portable static schedules (including hosted Workers for Platforms / `mantle-home`, Bun/Node, and Kubernetes CronJobs), declare `source: { kind: schedule, cron }` Triggers and use `generated/schedules.ts` (see [Manifest-declared schedules](#manifest-declared-schedules), ADR-0049). For dynamic schedules that need `controller.scheduledTime` or app-only logic, keep one checked map from cron to the
+generated Procedures as a system caller. For fixed input, start with the [scheduled Trigger and Worker example](../reference/trigger.md#scheduled-triggers). For dynamic schedules that need `controller.scheduledTime` or app-only logic, keep one checked map from cron to the
 work it runs; a test holds it equal to the Wrangler list, so the two cannot drift. With this manifest:
 
 ```yaml
@@ -261,7 +261,7 @@ A host that runs applications as Workers it dispatches to must invoke each appli
 When scheduled work runs declared Procedures (SQL, `handler.ref`, or TTL `<schema>.sweepExpired`) with optional static `input`, declare `kind: Trigger` with `source: { kind: schedule, cron }` (ADR-0049). `mantle generate` emits `generated/schedules.ts` with `schedules`, `crons`, `runSchedule`, and `runScheduleByName`, and `mantle describe` lists top-level `schedules` for external control planes:
 
 - **Standalone Cloudflare Workers:** export `scheduled(controller, env)` calling `runSchedule(env.DB, fromCloudflareCron(controller.cron))` (passing `{ handlers }` when any scheduled target is a `ref` Procedure), keep `wrangler.jsonc` `triggers.crons` checked against `crons.map(toCloudflareCron)`, and smoke-test `scheduled()`.
-- **Workers for Platforms (`mantle-home`):** tenant Workers cannot register `triggers.crons`. The platform control plane reads `mantle describe` `schedules` to drive heartbeat infrastructure and dispatches over a private trusted channel (`WorkerEntrypoint` RPC or trusted `ctx.props`, never public HTTP headers/URLs) calling `runScheduleByName(env.DB, name, ...)`.
+- **Workers for Platforms:** tenant Workers cannot register `triggers.crons`. The platform control plane reads `mantle describe` `schedules` to drive heartbeat infrastructure and dispatches over a private trusted channel (`WorkerEntrypoint` RPC or trusted `ctx.props`, never public HTTP headers/URLs) calling `runScheduleByName(env.DB, name, ...)`.
 - **Bun / Node / Docker:** iterate `schedules` to register each entry with your process scheduler and verify registration in a startup test.
 - **Kubernetes CronJobs:** render CronJobs from `mantle describe` `schedules`, each invoking `runScheduleByName(db, name, ...)`.
 
@@ -279,7 +279,7 @@ Enable Workers Logs and traces in production. The top-level `observability.enabl
 
 Auth configuration and production email delivery are app-owned; follow [authentication](authentication.md). Keep secrets in the platform's secret store. With `secrets.required`, `wrangler deploy` refuses to upload while a required secret is unset: set them with `wrangler secret put` (or pass `--secrets-file` on the first deploy). Serve the selected Admin assets through the [native Admin](../guides/native-admin.md) shell contract.
 
-Scheduling is app-owned: see [scheduled work](#scheduled-work) and [TTL maintenance](../guides/native-execution.md#ttl-maintenance). Expired rows remain stored and hold unique keys until removed.
+For timer wiring see [scheduled work](#scheduled-work) and [TTL maintenance](../guides/native-execution.md#ttl-maintenance). Expired rows remain stored and hold unique keys until removed.
 
 An `OUTCOME_UNKNOWN` write may have committed; reconcile before deciding what to do next and never retry automatically. For MCP Apps, verify a newly invoked render tool on the deployed host and keep old
 conversations working with the [retained-page recipe](../guides/mcp-apps.md#keep-old-conversations-working-after-an-upgrade).

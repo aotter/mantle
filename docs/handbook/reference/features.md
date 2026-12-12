@@ -6,8 +6,9 @@ The native 0.2 SDK compiles the closed v2 grammar for four targets. Generation d
 
 | Feature | Availability / agent action |
 | --- | --- |
-| Closed v2 Schema/View/Procedure grammar, PostgreSQL SQL authoring | Generated for Bun SQLite, Bun PostgreSQL, Cloudflare D1 and Cloudflare PostgreSQL; dialect behavior stays native. |
+| Closed v2 Schema/View/Procedure/Trigger grammar, PostgreSQL SQL authoring | Generated for Bun SQLite, Bun PostgreSQL, Cloudflare D1 and Cloudflare PostgreSQL; dialect behavior stays native. |
 | Operational Schemas, scope, TTL read visibility, indexes, checks, native SQL facilities | Generated initial DDL and compiled SQL policy; run migrations and TTL maintenance in application code. |
+| [Transition checks](schema.md#transition-checks) and [database-event Triggers](trigger.md#database-event-triggers) | Enforce an UPDATE invariant or append a row in the same transaction across writers. Apply the generated DDL before testing. |
 | Scheduled Triggers (`source.kind: schedule`) and `generated/schedules.ts` | 5-field UTC POSIX cron targeting SQL Procedures, `ref` Procedures, or TTL `<schema>.sweepExpired` with optional static `input`; Control Plane `describe.schedules` + `diffApp`, Data Plane `runSchedule` / `runScheduleByName`, and `toCloudflareCron` / `fromCloudflareCron` (`@aotter/mantle/cron`). Host/app owns timers, heartbeat infrastructure, retries, and `wrangler.jsonc` `triggers.crons` (ADR-0049). See [Scheduled Triggers](trigger.md#scheduled-triggers). |
 | System-only TTL maintenance | Generated `<schema>.sweepExpired`, bounded cursor scans and optional dry-run; schedulable via `source.kind: schedule` (`{ limit?: 1..500 }`) or callable directly from application code. See [TTL maintenance](../guides/native-execution.md#ttl-maintenance). |
 | Typed SQL Views and Procedures, auth predicates, OCC, atomic writes | Generated bare queries accept validated inputs and a verified Caller; date/date-time outputs are ISO strings, native errors stay internal. |
@@ -27,7 +28,7 @@ The native 0.2 SDK compiles the closed v2 grammar for four targets. Generation d
 
 ## Not a Core feature: do this instead
 
-Migrations, scheduling, Views over auth tables, caller conditions in `requires`, idempotency and rate-limit tables, a
+Migrations, host timers, Views over auth tables, caller conditions in `requires`, idempotency and rate-limit tables, a
 global unique index on a scoped Schema and membership predicates are the application's, each with a documented pattern:
 see the table in [what Core does, and what it does not](../concepts/core-boundary.md#what-core-does-not-do-and-what-to-do-instead)
 before concluding Core is missing a feature.
