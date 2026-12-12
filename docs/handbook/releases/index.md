@@ -34,6 +34,13 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.9
+
+Pin the Mantle packages you use to `0.2.3-alpha.9` together. No migration is required from alpha.8.
+If your host handles MCP discovery, set [`resourceMetadata: false`](../reference/authorization.md#gateway-mode)
+in `mcp` (#2278). Defaults and authorization checks are unchanged. Verify the client-facing challenge on your host.
+The [scheduled Trigger example](../reference/trigger.md#run-the-schedule) now includes a local D1 test (#2279).
+
 ### Upgrading to 0.2.3-alpha.8
 
 Pin the three Mantle packages to `0.2.3-alpha.8`, upgrade Better Auth with them, and regenerate. PostgreSQL applications
