@@ -203,10 +203,9 @@ Name the variables as your `auth.ts` reads them (the app shell uses these three)
 
 ## Scheduling and Bun
 
-Scheduling remains app-owned; a schedule or lifecycle Trigger source fails validation. Import
-only the desired generated `sweepExpired` entry in `scheduled()`, pass a system
-Caller with a reason, and choose an application-owned page budget for each
-invocation; see the [TTL contract](../guides/native-execution.md#ttl-maintenance). Configure `triggers.crons` yourself;
+For recurring work with fixed input, [declare a schedule and wire the generated runner](../reference/trigger.md#scheduled-triggers).
+The host still owns the timer. For a custom sweep with a cursor, import the generated
+`sweepExpired` entry in `scheduled()`, pass a system Caller with a reason and choose a [page budget per invocation](../guides/native-execution.md#ttl-maintenance). Configure `triggers.crons` yourself.
 `toCloudflareCron` converts POSIX schedules without adding a dispatcher. Keep
 larger sweeps' cursors for a later invocation instead of scanning without a bound. A checked cron map, a `scheduled()`
 that reports each job, and the test that keeps `triggers.crons` equal to the map are in

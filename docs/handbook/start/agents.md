@@ -67,6 +67,9 @@ scope.
      - a row no caller may change while a condition holds: [`lock`](../reference/schema.md#locks);
      - a history, audit or outbox row written in the same transaction as each change:
        [a database-event Trigger](../reference/trigger.md#database-event-triggers).
+   - For recurring work with fixed input, declare a [scheduled Trigger](../reference/trigger.md#scheduled-triggers)
+     (`mantle help trigger`). Wire the generated runner to the host timer and test a tick. If the job needs
+     the actual scheduled time, pass it from the host handler to a Procedure instead.
    - Visitor pages (anything anonymous and indexable) follow `mantle help public-pages`: its one requirement (the
      content is in the HTML the server returns), the recommended shape with its reasons (the recipes example), and the
      checklist. A brief that names a site, shop or catalogue for visitors includes every item of that checklist.

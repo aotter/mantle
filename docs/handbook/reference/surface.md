@@ -14,8 +14,8 @@
 - MCP retains public `POST /mcp`, admin `POST /mcp/admin`,
   snake-cased View names on each declared surface, and snake-cased Procedure
   names per MCP Trigger. Its SDK loads only through a request-time dynamic import.
-- HTTP/MCP Triggers declare exposure only; they are the only Trigger sources.
-  Host scheduling is a separate capability.
+- Only HTTP and MCP Triggers expose Procedures to clients. [Scheduled Triggers](trigger.md#scheduled-triggers)
+  and [database-event Triggers](trigger.md#database-event-triggers) add no routes or tools.
 - On PostgreSQL and bun:sqlite, generated `store(db, caller).transaction(fn, { isolation? })` calls
   `fn(tx, db)` with the transaction's native handle as `db`, typed as the handle passed to `store` (`Postgres` from
   `@aotter/mantle/contracts`, or the bun:sqlite `Handle`). It is the supported way to run application SQL in the same

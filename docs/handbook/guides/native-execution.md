@@ -103,14 +103,15 @@ The app owns role/database configuration, statement timeouts, pool lifetime and 
 
 Generation emits a `Handlers` interface. Pass implementations at `store(db, caller, { handlers })` and to selected surfaces. `requires` is checked before the ref handler receives `(ctx, input)`; `ctx` contains `{ caller, db, store }` bound to the actual Caller and transaction. Missing implementations fail typechecking; a missing runtime key is `HANDLER_NOT_REGISTERED`. Handler failures propagate unchanged. Handlers own business rules, side effects and explicit transaction boundaries.
 
-Lifecycle and schedule Trigger sources and dynamic authorization guards (`requires.guard`) fail validation. Use app-owned handlers and scheduling. HTTP/MCP Triggers expose declared Procedures.
+A `lifecycle` Trigger source and `requires.guard` fail validation. Use a [database-event Trigger](../reference/trigger.md#database-event-triggers) for a transactional insert, a handler for external effects and `authorize` for caller conditions.
 
 ## TTL maintenance
 
 A TTL Schema generates `<schema>.sweepExpired(db, caller, { limit?, cursor?, delete? })`
-in `procedures/<schema>.sweepExpired.ts`. Only an application-created system caller
-with a non-empty reason may invoke it; HTTP/OAuth callers cannot become system
-callers. The app owns scheduling; a schedule or lifecycle Trigger source fails validation.
+in `procedures/<schema>.sweepExpired.ts`. Only a system caller with a non-empty reason may invoke it.
+For one bounded deletion per tick, declare a [scheduled Trigger](../reference/trigger.md#scheduled-triggers)
+with an optional `limit`. The generated runner supplies the system caller. To preview, read counts
+or resume from a cursor, call the sweep directly with your own system caller.
 
 The sweep returns `{ scanned, removed, nextCursor? }`, defaults to 500 candidates,
 and accepts limits 1..500. `delete: false` scans without deleting. Cursors belong

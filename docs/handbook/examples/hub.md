@@ -11,6 +11,8 @@ and `src/`. Do not copy an example directory over your app.
 | [Club events](../../examples/club-events/README.md) | Members who see and change only their own rows, capacity that never oversells, a member MCP tool, members-only sign-up. |
 | [Posts and revisions](../guides/revisions.md) | Editable revisions, frozen preview, atomic selection, immutable history, and rollback. |
 | [Frontend MCP App](../../examples/frontend-mcp-app/README.md) | An application-owned interactive MCP App with its own frontend entry and authorized tools. |
+| [Scheduled jobs](../reference/trigger.md#scheduled-triggers) | Declare a TTL sweep, wire a Worker timer and test a tick against local D1. |
+| [Stock ledger](../reference/trigger.md#database-event-triggers) | Append a row on each change to stock, in the same transaction. |
 | [Purchasing](../../examples/purchasing/README.md) | Guarded status transitions, admin-only approval, optimistic concurrency, several writes in one transaction, an external callback, email, and cron. Also a one-click Worker (`mantle-purchasing`). |
 | [Generated website](../../examples/generated-web/README.md) | The smallest public site: list and detail pages, REST, `llms.txt`, sitemap, and Markdown alternates. |
 | [MCP back office](../../examples/mcp-backoffice/README.md) | One ticket model shared by Admin and two MCP surfaces. A one-click Worker (`mantle-mcp-backoffice`). |
