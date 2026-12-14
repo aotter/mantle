@@ -382,7 +382,9 @@ generated site.
 GitHub closes an issue from `Closes #N` only when the PR merges into the default
 branch, `main`; feature PRs merge into `develop`. Two automations cover that gap:
 
-- `.github/workflows/issue-status.yml`: when a PR merges into `develop`, each
+- `.github/workflows/issue-status.yml` runs on pushes to `develop` and looks
+  up the merged PR by its exact merge commit. This works on public repositories
+  with the default Actions policy. For that PR, each
   issue it closes (`Closes`, `Fixes` or `Resolves #N`, one keyword per issue;
   not `Refs`) gets the `pending-release` label and the comment "Merged into
   develop by #PR; it ships in the next release.", and is closed as completed.
