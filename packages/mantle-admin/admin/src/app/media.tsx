@@ -44,7 +44,7 @@ function OpenMediaPicker({ onOpenChange, onSelect, uploadPurpose }: MediaPickerP
   const purposes = (site.data?.media?.purposes ?? []).filter(purpose => purpose.name === uploadPurpose);
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent closeLabel={t(language, "common.close")} className="max-h-[85vh] w-full max-w-3xl overflow-y-auto">
+      <DialogContent closeLabel={t(language, "common.close")} className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t(language, "media.pickTitle")}</DialogTitle>
           <DialogDescription>{t(language, "media.pickDescription")}</DialogDescription>

@@ -506,6 +506,7 @@ export default {
   "media.pickTitle": "选择文件",
   "media.pickDescription": "挑一个现有文件重复使用，或上传新文件。",
   "media.use": "使用这个文件",
+  "media.private": "私有：没有公开链接",
   "common.loadMore": "加载更多",
   "common.rowsLoaded": "已加载 {count} 条",
   "media.uploadFailed": "{total} 个文件中有 {count} 个上传失败。",

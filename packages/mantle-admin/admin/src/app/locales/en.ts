@@ -659,6 +659,7 @@ export default {
   "media.pickTitle": "Choose a file",
   "media.pickDescription": "Pick an existing file to reuse, or upload a new one.",
   "media.use": "Use this file",
+  "media.private": "Private: no public address",
   "common.loadMore": "Load more",
   "common.rowsLoaded": "{count} more loaded",
   "media.uploadFailed": "{count} of {total} uploads failed.",

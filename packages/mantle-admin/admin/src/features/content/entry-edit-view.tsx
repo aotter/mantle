@@ -1005,10 +1005,7 @@ function MediaAssetField({
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
 
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
-        <DialogContent
-          closeLabel={t(language, "common.close")}
-          className="max-h-[85vh] w-full max-w-3xl overflow-y-auto"
-        >
+        <DialogContent closeLabel={t(language, "common.close")} className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t(language, "media.pickTitle")}</DialogTitle>
             <DialogDescription>{t(language, "media.pickDescription")}</DialogDescription>

@@ -612,6 +612,7 @@ export default {
   "media.pickTitle": "選擇檔案",
   "media.pickDescription": "挑一個現有檔案重複使用，或上傳新檔案。",
   "media.use": "使用這個檔案",
+  "media.private": "私有：沒有公開網址",
   "common.loadMore": "載入更多",
   "common.rowsLoaded": "已載入 {count} 筆",
   "media.uploadFailed": "{total} 個檔案中有 {count} 個上傳失敗。",
