@@ -34,6 +34,17 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.10
+
+Pin the Mantle packages you use to `0.2.3-alpha.10` together. Rebuild Admin and regenerate its descriptors
+to see scheduled and database Trigger paths in the developer diagram (#2282). Existing databases require no
+migration. Developer diagrams show only what the signed-in account can see (#2284).
+
+Describe v1 adds `manifestCounts` (#2283). Update consumers that compare entire report files byte for byte.
+Target hashes and `mantle describe --diff` are unchanged. Trigger acceptance and performance guidance now
+covers scheduled load, backlog, and foreground contention (#2281). Production scheduling and performance
+still depend on the host.
+
 ### Upgrading to 0.2.3-alpha.9
 
 Pin the Mantle packages you use to `0.2.3-alpha.9` together. No migration is required from alpha.8.
