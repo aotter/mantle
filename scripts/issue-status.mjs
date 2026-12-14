@@ -2,7 +2,7 @@
 /**
  * Issue status automation. Dependency-free; run by workflows, tested by --self-test.
  *
- *   node scripts/issue-status.mjs merged     PR merged into develop (reads GITHUB_EVENT_PATH):
+ *   node scripts/issue-status.mjs merged     push to develop (looks up the merged PR for GITHUB_SHA):
  *                                            label, comment on and close each issue it closes
  *   node scripts/issue-status.mjs released   after a release (env VERSION, RELEASE_URL, RELEASE_SHA): comment on and
  *                                            unlabel each closed `pending-release` issue whose PR is in the
@@ -20,7 +20,6 @@
  * "never resolves #N") does not count either, so a Non-goals line cannot close the issue it excludes.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 const LABEL = { name: "pending-release", color: "ededed", description: "Merged into develop; not in a release yet" };
 const KEYWORD =
@@ -46,7 +45,19 @@ export function closingReferences(body, repo) {
   return numbers;
 }
 
+function mergedPull(pulls, sha) {
+  return pulls.find(pr => pr.merged_at && pr.base.ref === "develop" && pr.merge_commit_sha === sha);
+}
+
 function selfTest() {
+  const merged = { base: { ref: "develop" }, merge_commit_sha: "abc", merged_at: "2026-01-01T00:00:00Z" };
+  const others = [
+    { ...merged, merged_at: null },
+    { ...merged, base: { ref: "main" } },
+    { ...merged, merge_commit_sha: "def" },
+  ];
+  assert.equal(mergedPull(others, "abc"), undefined);
+  assert.equal(mergedPull([...others, merged], "abc"), merged);
   const repo = "aotter/mantle";
   const refs = body => closingReferences(body, repo);
   assert.deepEqual(refs("Closes #12"), [12]);
@@ -100,9 +111,11 @@ const call = async (method, path, body, allowed = []) => {
 };
 
 async function merged() {
-  const { pull_request: pr } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
-  if (!pr.merged || pr.base.ref !== "develop") {
-    console.log(`PR #${pr.number}: not merged into develop; nothing to do.`);
+  const sha = process.env.GITHUB_SHA;
+  const { data } = await call("GET", `/commits/${sha}/pulls`);
+  const pr = mergedPull(data, sha);
+  if (!pr) {
+    console.log(`No PR merged into develop at ${sha}.`);
     return;
   }
   const numbers = closingReferences(pr.body, repository);
