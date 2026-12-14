@@ -86,18 +86,6 @@ All 22 languages are retained. English is the fallback in the entry; the saved
 language loads before rendering, and switching waits for its language chunk.
 Rich-text editors and the complete developer workspace load on demand.
 
-### Inspecting the Manifest without reading records
-
-When `authorize` filters Admin metadata, the developer console normally shows only authorized targets.
-Set `allowFullManifest(caller)` on the server to return `true` for trusted inspectors who may see all
-generated definitions, including internal names, relationships, SQL and operation inputs.
-This opt-in applies only to `GET /admin/api/developer-console` after Admin admission.
-Preview queries, navigation, exports, records and writes still use their normal permissions.
-Without `authorize`, the existing unfiltered developer snapshot is unchanged.
-Decide using verified caller roles or subject. A visible View can still have a forbidden preview.
-Compare the signed-in response with `mantle describe`'s `manifestCounts` to distinguish a filtered
-console from a build with no declarations. These counts describe the compiled plan, never the current user.
-
 ## App library
 
 `@aotter/mantle-admin/app` exports `defineAdmin(meta, { nav, pages, home, components, plugins, mcp })`, `<AdminLink>` and `<MantleAdmin admin>`.

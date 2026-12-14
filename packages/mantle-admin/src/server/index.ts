@@ -88,8 +88,6 @@ export interface IdentityMethods {
 }
 export interface Options<Env, Database> extends GatewayOptions {
   authorize?: Authorize;
-  /** With authorize, explicitly grant the full static developer snapshot. Never grants preview or data access. */
-  allowFullManifest?: (caller: Caller) => boolean | Promise<boolean>;
   gateway?: Gateway;
   fields?: import("@aotter/mantle/contracts").UserFields;
   locale?: string;
@@ -472,11 +470,8 @@ export function admin<Env, Database, Handlers = never>(
           {
             method: "GET" as const,
             path: "/developer-console",
-            run: async (c: Context<Env, Database>) => {
-              if (!options.authorize || (await options.allowFullManifest?.(c.caller)) === true)
-                return developerConsole();
-              return (await visibleMetadata(c, true)).developerConsole;
-            },
+            run: (c: Context<Env, Database>) =>
+              options.authorize ? visibleMetadata(c, true).then(m => m.developerConsole) : developerConsole(),
           },
         ]),
     {
