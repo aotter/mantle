@@ -1469,3 +1469,50 @@ test("the site theme stylesheet is public, read as an anonymous caller, and reva
   expect(empty.status).toBe(200);
   expect(await empty.text()).toBe("");
 });
+
+test("the site icon is public: the stored logo, else the deployment's icon, else Admin's (ADR-0050)", async () => {
+  const callers: Caller[] = [];
+  let logo: { asset: string; url: string } | null = { asset: "a", url: "https://media.app.test/logo.png" },
+    icons: { src: string; sizes?: string[]; theme?: string }[] = [
+      { src: "/brand/dark.png", sizes: ["64x64"], theme: "dark" },
+      { src: "/brand/icon.svg", sizes: ["any"] },
+      { src: "/brand/icon-64.png", sizes: ["64x64"] },
+    ],
+    fail = false;
+  const fetch = adminFunction(metadata, [], [], {
+    db: () => ({}),
+    caller: () => {
+      throw Error("the icon resolves no caller");
+    },
+    site: (_db, caller) => {
+      callers.push(caller);
+      return {
+        read: async () => {
+          if (fail) throw Error("down");
+          return { logo, icons };
+        },
+      } as never;
+    },
+  });
+  const get = (method = "GET") => fetch(new Request("https://app.test/admin/api/site-icon", { method }), {});
+  const res = (await get())!;
+  expect([res.status, res.headers.get("location"), res.headers.get("cache-control")]).toEqual([
+    302,
+    "https://media.app.test/logo.png",
+    "no-cache",
+  ]);
+  expect(callers).toEqual([{ kind: "anonymous" }]);
+  expect((await get("HEAD"))!.status).toBe(302);
+  expect((await get("POST"))!.status).toBe(405);
+  // without a logo: the deployment's 64×64 icon without a colour scheme, else its first without one
+  logo = null;
+  expect((await get())!.headers.get("location")).toBe("/brand/icon-64.png");
+  icons = icons.slice(0, 2);
+  expect((await get())!.headers.get("location")).toBe("/brand/icon.svg");
+  fail = true;
+  expect((await get())!.headers.get("location")).toBe("/admin/favicon.svg");
+  const bare = adminFunction(metadata, [], [], { db: () => ({}), caller: () => admin });
+  expect((await bare(new Request("https://app.test/admin/api/site-icon"), {}))!.headers.get("location")).toBe(
+    "/admin/favicon.svg",
+  );
+});

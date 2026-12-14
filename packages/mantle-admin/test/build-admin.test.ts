@@ -57,7 +57,8 @@ describe("@aotter/mantle-admin/build", () => {
     const html = readFileSync(join(out, "index.html"), "utf8");
     expect(html).not.toContain("importmap");
     expect(html).toMatch(/<script type="module" crossorigin src="\.\/assets\/index-[\w-]+\.js"><\/script>/);
-    // the site theme, linked as it is: Vite leaves the runtime URL alone (`vite-ignore`, which it strips)
+    // the site theme and icon, linked as they are: Vite leaves the runtime URLs alone (`vite-ignore`, which it strips)
+    expect(html).toMatch(/<link rel="icon" href="\/admin\/api\/site-icon"\s*\/>/);
     expect(html).toMatch(/<link rel="stylesheet" href="\/admin\/api\/site-theme\.css" data-mantle-site-theme\s*\/>/);
     expect(readFileSync(join(out, "preview.html"), "utf8")).toContain(
       '<meta name="mantle-admin-preview" content="1"><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; form-action \'none\'">',

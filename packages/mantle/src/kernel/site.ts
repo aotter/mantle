@@ -5,6 +5,7 @@ import { mediaLibrary, type MediaDatabase } from "./media.js";
 import type { Dialect } from "./dialect/common.js";
 import type { MantleSite, SiteDefaults, SiteConfig, MediaPurposePolicy } from "./site-types.js";
 import { checkSiteTheme, readSiteTheme } from "./site-theme.js";
+import { checkLogo, checkShareImage, imageUrl, readLogo, readShareImage } from "./site-identity.js";
 export { siteThemeCss } from "./site-theme.js";
 export { SITE_THEME_TOKENS, SITE_THEME_FONTS } from "./site-types.js";
 export type {
@@ -20,6 +21,8 @@ export type {
   SiteThemeToken,
   SiteThemeFont,
   SiteSettings,
+  SiteLogo,
+  SiteShareImage,
 } from "./site-types.js";
 const icons = [
   { src: "/admin/favicon.png", mimeType: "image/png", sizes: ["64x64"] },
@@ -43,6 +46,8 @@ export function createSite(
       title: stored.title ?? defaults.title ?? "CMS",
       description: stored.description ?? defaults.description ?? "",
       theme: readSiteTheme(stored.theme),
+      logo: readLogo(stored.logo),
+      shareImage: readShareImage(stored.share_image),
       origin: defaults.origin ?? "",
       locales,
       canonicalLocale: locales[0] ?? null,
@@ -66,9 +71,25 @@ export function createSite(
           (typeof values[key] !== "string" || values[key]!.length > { brand: 80, title: 200, description: 1000 }[key])
         )
           invalid(`Invalid site setting ${key}`, "site/settings");
-      // stored as one key, `null` deleting it
-      const stored: ["theme", string, (value: unknown) => Promise<string>][] = [
+      // each stored as one key, `null` deleting it; an image's public URL is read from the library once, here
+      const stored: ["theme" | "logo" | "shareImage", string, (value: unknown) => Promise<string>][] = [
         ["theme", "theme", async value => JSON.stringify(checkSiteTheme(value))],
+        [
+          "logo",
+          "logo",
+          async value => {
+            const logo = checkLogo(value);
+            return JSON.stringify({ ...logo, url: await imageUrl(db, d.param, logo.asset, "logo") });
+          },
+        ],
+        [
+          "shareImage",
+          "share_image",
+          async value => {
+            const { asset, ...rest } = checkShareImage(value);
+            return JSON.stringify({ asset, url: await imageUrl(db, d.param, asset, "share image"), ...rest });
+          },
+        ],
       ];
       for (const [name, key, write] of stored)
         if (values[name] === null) steps.push({ sql: `DELETE FROM site_config WHERE key=${d.param(1)}`, binds: [key] });

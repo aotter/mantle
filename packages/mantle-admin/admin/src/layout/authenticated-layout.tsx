@@ -91,10 +91,15 @@ export function AuthenticatedLayout({ children, workspace = "content" }: Authent
     enabled: workspace === "content",
   });
 
+  // the logo from the site settings comes first: it is the site's icon wherever Admin shows one
+  const icons = React.useMemo(
+    () => (site.data?.logo ? [{ src: site.data.logo.url }] : site.data?.icons),
+    [site.data?.logo, site.data?.icons],
+  );
   React.useEffect(() => {
-    if (!site.data?.icons.length) return;
+    if (!icons?.length) return;
     document.querySelectorAll("link[rel~='icon']").forEach(link => link.remove());
-    for (const icon of site.data.icons) {
+    for (const icon of icons) {
       const link = document.createElement("link");
       link.rel = "icon";
       link.href = icon.src;
@@ -103,7 +108,7 @@ export function AuthenticatedLayout({ children, workspace = "content" }: Authent
       if (icon.theme) link.media = `(prefers-color-scheme: ${icon.theme})`;
       document.head.append(link);
     }
-  }, [site.data?.icons]);
+  }, [icons]);
 
   const resolvedBrand = React.useMemo<AdminBrand>(
     () => ({
@@ -112,9 +117,9 @@ export function AuthenticatedLayout({ children, workspace = "content" }: Authent
           ? t(language, "developer.workspaceTitle")
           : (site.data?.brand ?? t(language, "admin.consoleTitle")),
       href: workspace === "developer" ? "/admin/dev" : "/admin",
-      image: workspace === "developer" ? null : preferredAdminIcon(site.data?.icons),
+      image: workspace === "developer" ? null : preferredAdminIcon(icons),
     }),
-    [language, site.data, workspace],
+    [language, site.data, icons, workspace],
   );
 
   const canonical = site.data?.canonicalLocale ?? null;

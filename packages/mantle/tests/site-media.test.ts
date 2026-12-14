@@ -115,6 +115,7 @@ async function scenario(site: any, dbRead: (sql: string) => Promise<any[]>) {
   });
   expect((await site.updateSettings({ title: "Kept" })).theme).toEqual(theme);
   expect((await site.updateSettings({ theme: null })).theme).toEqual({});
+  expect([before.logo, before.shareImage]).toEqual([null, null]);
   const mem = memoryStorage(),
     media = site.media(mem.storage);
   await expect(media.createUpload({ ...upload, purpose: "other" })).rejects.toMatchObject({
@@ -141,6 +142,22 @@ async function scenario(site: any, dbRead: (sql: string) => Promise<any[]>) {
   expect(mem.objects.has(asset.variants[0].storageKey)).toBe(true);
   expect(asset.variants[0].storageKey.startsWith("uploads/")).toBe(false);
   expect(await media.commitUpload(created.uploadGroupId)).toEqual(asset);
+  // the logo and share image name library assets; the primary variant's public URL is stored with them when saved
+  const url = asset.variants.find((v: { role: string }) => v.role === "primary")!.publicUrl!;
+  expect(url.startsWith("https://media.test/")).toBe(true);
+  const shareImage = { asset: asset.id, width: 1200, height: 630, alt: "The site" };
+  expect(await site.updateSettings({ logo: { asset: asset.id }, shareImage })).toMatchObject({
+    logo: { asset: asset.id, url },
+    shareImage: { ...shareImage, url },
+  });
+  await expect(site.updateSettings({ logo: { asset: "missing" } })).rejects.toMatchObject({
+    code: "INPUT_VALIDATION_FAILED",
+  });
+  await expect(
+    site.updateSettings({ logo: { url: "https://elsewhere.test/logo.png" } as never }),
+  ).rejects.toMatchObject({ code: "INPUT_VALIDATION_FAILED" });
+  expect(await site.updateSettings({ title: "Kept" })).toMatchObject({ logo: { asset: asset.id, url } });
+  expect(await site.updateSettings({ logo: null, shareImage: null })).toMatchObject({ logo: null, shareImage: null });
   expect((await media.list({ search: "%_\\" })).rows).toEqual([asset]);
   expect((await media.list({ search: "cat" })).rows).toEqual([asset]);
   expect(await media.update(asset.id, { alt: "" })).toMatchObject({ alt: "", caption: "Cat 100%_\\ caption" });
@@ -435,6 +452,8 @@ test("site and media projections preserve the Admin SPA envelope and null conven
       icons: [],
       media: { purposes: [] },
       theme: {},
+      logo: null,
+      shareImage: null,
     },
     {
       origin: "https://app.test",

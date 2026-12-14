@@ -110,6 +110,9 @@ await site(db, caller).updateSettings({
 - The settings page warns when a text token and its surface (`primary-foreground` on `primary`, `foreground` on
   `background`, …) fall below a 4.5:1 contrast. The server checks only the form of each value.
 - `siteThemeCss(theme)` from `@aotter/mantle/site` writes the same stylesheet, for an application's own pages.
+- The same settings hold the site's `logo` and default `shareImage` ([site settings](../reference/site-config.md)).
+  Admin's shell links `/admin/api/site-icon`, a public redirect to the logo, as its favicon, and the console uses the
+  logo as its favicon and sidebar image ahead of the deployment's `icons`.
 
 The theme does not reach the MCP App (a host supplies its neutral colours and your stylesheet the rest) or Core's
 consent pages, which take [`authRoutes`' `brand`](oauth.md#brand).

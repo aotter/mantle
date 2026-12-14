@@ -4,11 +4,13 @@ import { ContractError } from "@aotter/mantle/contracts";
 import { roleName } from "@aotter/mantle/internal/user-fields";
 import { mediaError, mediaItem } from "@aotter/mantle/media";
 import type { MantleSite } from "@aotter/mantle/site";
-const settings = ({ brand, title, description, theme }: Awaited<ReturnType<MantleSite["read"]>>) => ({
+const settings = ({ brand, title, description, theme, logo, shareImage }: Awaited<ReturnType<MantleSite["read"]>>) => ({
   brand,
   title,
   description,
   theme,
+  logo,
+  shareImage,
 });
 const adminInfo = ({
   id,

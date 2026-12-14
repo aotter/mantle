@@ -30,6 +30,8 @@ export function createAdminDesignSurface(
         });
       case "/admin/api/site-theme.css":
         return new Response("", { headers: { "content-type": "text/css; charset=utf-8" } });
+      case "/admin/api/site-icon":
+        return new Response(null, { status: 302, headers: { location: "/admin/favicon.svg" } });
       case "/admin/api/developer-console":
         return reply(snapshot);
       case "/admin/api/webmcp":

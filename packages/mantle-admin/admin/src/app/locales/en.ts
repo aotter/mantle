@@ -284,6 +284,28 @@ export default {
   "settings.siteTitleHelp": "Used when a page has no title of its own and as the default SEO site name.",
   "settings.siteDescription": "Default site description",
   "settings.siteDescriptionHelp": "Used as the SEO and sharing summary when a page has no description of its own.",
+  "settings.logo": "Logo",
+  "settings.logoHelp":
+    "A square PNG or WebP image from the media library, 192×192 to 1024×1024 (512×512 suits everything). It is the site's icon: the browser tab, the sign-in page, Admin's sidebar and lists of sites.",
+  "settings.shareImage": "Default share image",
+  "settings.shareImageHelp":
+    "From the media library. Shown when a link to the site is shared on Facebook, LinkedIn, X and the like, for pages without an image of their own. 1200×630 is advised.",
+  "settings.shareImageAlt": "Share image description",
+  "settings.shareImageAltHelp": "Describes the image for people who cannot see it.",
+  "settings.imageReplace": "Replace",
+  "settings.imageRemove": "Remove",
+  "settings.imageNeedsMedia": "Images come from the media library, which this site has not set up.",
+  "settings.imagePrivate": "This asset is private: it has no public address, so it cannot be used here.",
+  "settings.imagePick": "Choose from media library",
+  "settings.imageSize": "{width}×{height} px",
+  "settings.imageLoadFailed": "The image could not be loaded: it may have been deleted from the media library.",
+  "settings.logoNotSquare": "The logo is {width}×{height}: a square image keeps its shape as an icon.",
+  "settings.logoTooSmall": "The logo is {width}×{height}: from 192×192 it stays sharp as a phone's home screen icon.",
+  "settings.logoTooLarge":
+    "The logo is {width}×{height}: above 1024×1024 it only makes the download larger; 512×512 is plenty.",
+  "settings.shareImageShape": "The image is {width}×{height}: link previews crop it to 1.91:1, such as 1200×630.",
+  "settings.shareImageTooSmall":
+    "The image is {width}×{height}: link previews need at least 600×315, and 1200×630 looks sharp.",
   "settings.themeSection": "Theme",
   "settings.themeSectionBody":
     "Colours, corner radius and font for Admin and its sign-in page, laid over the application's own stylesheet. Leave a value empty to keep the application's. The theme is public: anyone who can open Admin can read it.",

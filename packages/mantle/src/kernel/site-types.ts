@@ -87,12 +87,35 @@ export interface SiteTheme {
   readonly radius?: string;
   readonly font?: SiteThemeFont;
 }
+/**
+ * The site's logo: a media library asset, a square PNG or WebP from 192×192 to 1024×1024 (512×512 is the size to
+ * suggest), and its public URL, stored when the setting was saved.
+ */
+export interface SiteLogo {
+  readonly asset: string;
+  readonly url: string;
+}
+/**
+ * The picture a link preview shows: a media library asset, 1200×630 advised, and its public URL. `width` and `height`
+ * are the image's own, in pixels, for `og:image:width` and `og:image:height`; `alt` is `og:image:alt`.
+ */
+export interface SiteShareImage {
+  readonly asset: string;
+  readonly url: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly alt?: string;
+}
 export interface SiteConfig {
   readonly brand: string;
   readonly title: string;
   readonly description: string;
   /** The stored theme, `{}` when none. */
   readonly theme: SiteTheme;
+  /** The site's logo, used as its icon; `null` when none. */
+  readonly logo: SiteLogo | null;
+  /** The fallback `og:image` of public pages; `null` when none. */
+  readonly shareImage: SiteShareImage | null;
   readonly origin: string;
   readonly locales: readonly string[];
   readonly canonicalLocale: string | null;
@@ -105,6 +128,14 @@ export interface SiteSettings {
   readonly description?: string;
   /** Replaces the stored theme as a whole; `null` removes it. */
   readonly theme?: SiteTheme | null;
+  /**
+   * The logo: the id of a public image in the media library, whose URL is stored with it. A square PNG or WebP from
+   * 192×192 to 1024×1024 is advised, and 512×512 is the size to suggest or produce: it serves a browser tab, a phone's
+   * home screen and a list of sites alike. Only Admin warns about the size. `null` removes it.
+   */
+  readonly logo?: { readonly asset: string } | null;
+  /** Replaces the stored share image as a whole; `null` removes it. `asset` is the logo's kind of id. */
+  readonly shareImage?: Omit<SiteShareImage, "url"> | null;
 }
 
 export interface MantleSite {

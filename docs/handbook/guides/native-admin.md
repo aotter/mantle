@@ -110,9 +110,11 @@ wrote through the app's own Views with HTTP Triggers (`mantle help trigger`).
 | `POST /admin/invitations` | Body `{ email, role }`; invites an administrator by email. Returns `{ ok, userId, emailSent }`. |
 | `DELETE /admin/invitations/{id}` | Revokes an invitation nobody has signed in to yet (otherwise 409). |
 
-With the `site` option, one `GET` route answers any caller, before the session check, because the shell needs it on the
-sign-in page ([site theme](admin-ui.md#site-theme)): `/site-theme.css`, the stored theme as a stylesheet
-(`Cache-Control: no-cache` with an ETag; an empty sheet without a site).
+With the `site` option, two `GET` routes answer any caller, before the session check, because the shell needs them on
+the sign-in page ([site theme and images](admin-ui.md#site-theme)): `/site-theme.css`, the stored theme as a stylesheet
+(`Cache-Control: no-cache` with an ETag; an empty sheet without a site), and `/site-icon`, a `302` to the stored logo,
+else to the deployment's icon (`siteDefaults.icons`), else to Admin's own `/admin/favicon.svg`. Another service can
+show a site's icon from its origin alone through it.
 
 Entry create/read/patch/transitions return
 `{ collection, entry, parentEntryId, parentEntryTitle, related }`; the entry has
@@ -462,7 +464,8 @@ states inside the console keep their placeholder: the sidebar already shows the 
 
 - the box is at most 40px high and as wide as the card, and clips what overflows, so size a logo for it;
 - the site settings are read only after sign-in, so `title` is the generic console title ("Admin console", localized),
-  `image` is absent, and `renderDefault` renders nothing: render your own logo and name;
+  `image` is absent, and `renderDefault` renders nothing: render your own logo and name (the stored logo is public at
+  `/admin/api/site-icon`);
 - a component that returns `null` for a placement leaves that page as it is without a `Brand`, and so does one that
   throws there, such as one that needs the sidebar's context; the page still works.
 

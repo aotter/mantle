@@ -231,6 +231,8 @@ export interface SiteInfo {
   locales: string[];
   canonicalLocale: string | null;
   icons: SiteIcon[];
+  /** The site's logo from its settings, ahead of `icons`; absent from an older server. */
+  logo?: { asset: string; url: string } | null;
   /** Canonical deployment URL projected by the server. Never derive it from the Admin request origin. */
   publicUrl: string;
   /** Remote MCP endpoints actually mounted by this host. */

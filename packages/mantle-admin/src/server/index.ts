@@ -246,6 +246,8 @@ export function admin<Env, Database, Handlers = never>(
             ],
             media: { purposes: [] },
             theme: {},
+            logo: null,
+            shareImage: null,
           },
       {
         origin: c.url.origin,
@@ -591,6 +593,7 @@ export function admin<Env, Database, Handlers = never>(
   return async (request, env, ctx) => {
     const path = new URL(request.url).pathname;
     if (path === SITE_THEME_PATH) return siteTheme(request, env, options);
+    if (path === SITE_ICON_PATH) return siteIcon(request, env, options);
     return path === ADMIN_API_BASE || path.startsWith(ADMIN_API_BASE + "/") ? api(request, env, ctx) : undefined;
   };
 }
@@ -616,5 +619,32 @@ async function siteTheme<Env, Database>(
   const cached = { ...headers, "cache-control": "no-cache", etag };
   if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: cached });
   return new Response(request.method === "HEAD" ? null : css, { headers: cached });
+}
+/**
+ * The site's icon, public and answered before admission, so the sign-in page and other services show it: the logo from
+ * the site settings, else the deployment's own icon (`SiteDefaults.icons`), else Admin's.
+ */
+const SITE_ICON_PATH = `${ADMIN_API_BASE}/site-icon`;
+async function siteIcon<Env, Database>(
+  request: Request,
+  env: Env,
+  options: Pick<Options<Env, Database>, "db" | "site">,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+  let location = "/admin/favicon.svg";
+  try {
+    if (options.site) {
+      const { logo, icons } = await options.site(options.db(env), { kind: "anonymous" }).read();
+      location =
+        logo?.url ??
+        icons.find(icon => icon.sizes?.includes("64x64") && !icon.theme)?.src ??
+        icons.find(icon => !icon.theme)?.src ??
+        location;
+    }
+  } catch {
+    // Admin's own icon rather than a broken one; a later load reads again
+  }
+  return new Response(null, { status: 302, headers: { location, "cache-control": "no-cache" } });
 }
 export { adminShell } from "./shell.js";
