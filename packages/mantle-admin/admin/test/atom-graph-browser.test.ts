@@ -57,6 +57,18 @@ it("fits the whole system wiring graph on narrow and short canvases", async () =
     return last;
   };
   try {
+    snapshot = { dataModel: { schemas: [], views: [] }, logic: { triggers: [], procedures: [] }, interfaces: { http: [], callable: [] }, graph: { atoms: [], relations: [] } };
+    const empty = await browser.newPage();
+    empty.setDefaultTimeout(10_000);
+    for (const [path, title] of [
+      ["/admin/dev/overview/relationships", "No data model is visible to this account."],
+      ["/admin/dev", "No manifest items are visible to this account."],
+    ] as const) {
+      await empty.goto(origin + path);
+      await empty.getByRole("heading", { name: title }).waitFor();
+      expect(await empty.locator(".react-flow").count()).toBe(0);
+    }
+    await empty.close();
     const cases = [
       { graph: wideSystemGraph(), columns: 4, viewport: { width: 375, height: 812 } },
       { graph: tallSystemGraph(), columns: 3, viewport: { width: 740, height: 360 } },
