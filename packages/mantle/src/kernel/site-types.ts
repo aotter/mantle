@@ -53,6 +53,7 @@ export const SITE_THEME_TOKENS = [
   "destructive",
   "border",
   "input",
+  "input-background",
   "ring",
   "success",
   "warning",

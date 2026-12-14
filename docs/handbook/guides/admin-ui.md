@@ -47,6 +47,7 @@ Admin marks the active theme as both the `.dark` class and `data-theme="dark"` (
 | `--destructive` | Destructive actions and errors |
 | `--border` | Borders and dividers |
 | `--input` | Form control borders |
+| `--input-background` | Form control fill: inputs, text areas, selects, checkboxes; transparent in light, `--input` at 30% in dark |
 | `--ring` | Focus ring |
 | `--radius` | Base corner radius; the other radii derive from it |
 | `--success` | Success status color |

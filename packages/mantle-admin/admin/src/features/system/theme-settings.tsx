@@ -48,6 +48,7 @@ const GROUPS = [
       "muted-foreground",
       "border",
       "input",
+      "input-background",
       "app-base",
     ],
   },
