@@ -4,7 +4,8 @@
 
 Use a database-event Trigger when each change of one Schema must write a row into another in the same transaction,
 whichever path made the change (Admin, the Store or a Procedure), such as a history or outbox row. The example below
-shows transport Triggers.
+shows transport Triggers. For [acceptance](../guides/agent-workflow-acceptance.md#check-data-rules-where-they-hold)
+and [load testing](../guides/performance.md#triggered-work), follow the effects through to the rows written.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2

@@ -95,13 +95,19 @@ evaluator must discover the workflow from public tool descriptions and results.
 For each data rule a goal depends on always holding (a required field, a minimum, an allowed set of values, a unique
 key), name where it is enforced. Generated input validation guards REST, MCP and Admin requests only; Store writes,
 direct Procedure calls and the application's own SQL skip it ([validation](../reference/schema.md#fields-and-storage)).
-Only `required` (in an operational Schema), `checks` and `uniqueIndexes` hold on every write, because the database
-enforces them.
+The database enforces operational `required` columns, `checks` and `uniqueIndexes`. On UPDATE it also enforces
+[transition checks](../reference/schema.md#transition-checks).
 
 - **Test the rule where validation is skipped.** With a disposable fixture, write a value that breaks it through the
   Store or a direct Procedure call. Expect a refusal: a `CONFLICT` of kind `check` or `unique`
   ([diagnostics](../reference/diagnostics.md)), or the database's NOT NULL error. A write that succeeds means only the
   request boundary guards the rule: declare it in `checks` or `required`, or record the gap.
+- **Check triggered effects.** For a transition check, try both allowed and refused changes through
+  different writers.
+  For a [database-event Trigger](../reference/trigger.md#database-event-triggers), verify the committed rows
+  for a matching and a non-matching change. Force the target insert to fail and verify the source write rolls back.
+  For a [schedule](../reference/trigger.md#scheduled-triggers), invoke the host entry, check eligible and
+  ineligible rows, then repeat the tick and check the job's intended replay behavior.
 - **Run it on a database that reached the schema through migrations,** such as staging or a rehearsal copy of real
   data, not one built from the current `schema.sql`. A fresh database has every constraint by construction, so a
   migration that left one out passes there. On the migrated database, also compare its catalog with a fresh one
@@ -248,7 +254,7 @@ handler repair has to re-run what the handler repair reaches.
 | Only presentation: page or Admin layout, CSS, copy, client-side display | Blind acceptance of the affected UI, for each role that uses it. A shared component or layout affects every page that renders it. | REST and MCP evidence from the same business-rule version |
 | A public contract: a tool or route description, input, output or error shape; the generated client or other `generated/` output it changes | That surface for each role that uses it, plus every UI that consumes it | Other surfaces at the same business-rule version |
 | Authentication, sessions, roles, `requires`, row or tenant scope | Every surface that the changed rule guards, for every affected role | Nothing those surfaces depend on |
-| A SQL Procedure or View, a `uniqueIndexes` entry, a check or lock, a migration that changes results, a handler's business rule | Every surface that reads or writes that data | Nothing those surfaces depend on |
+| A SQL Procedure or View, a `uniqueIndexes` entry, a check or lock, a database-event Trigger, a schedule, a migration that changes results, a handler's business rule | Every surface that reads or writes that data | Nothing those surfaces depend on |
 | A shared transport: the service entry, routing, the HTTP or MCP mount, a shared error envelope | Every surface on that transport | Nothing on that transport |
 
 The business-rule version is the revision of the manifests, SQL, migrations,
