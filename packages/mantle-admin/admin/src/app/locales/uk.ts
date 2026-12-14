@@ -179,7 +179,16 @@ export default {
   "developer.graph.audienceDescription.public": "Доступно без входу.",
   "developer.graph.audienceDescription.members": "Будь-який учасник, який увійшов. Роль на сайті не потрібна.",
   "developer.graph.audienceDescription.admin": "Адміністратор, який увійшов у систему.",
-  "developer.graph.audienceDescription.system": "Запускається автоматично подіями життєвого циклу, черги або розкладу.",
+  "developer.graph.pick": "Виберіть вузол для відстеження",
+  "developer.graph.watched": "Відстежувані стовпці",
+  "developer.graph.condition": "Умова",
+  "developer.graph.possible": "Можливий шлях запису",
+  "developer.graph.insert": "вставляє в",
+  "developer.graph.events": "Події бази даних",
+  "developer.graph.databaseSummary":
+    "Якщо {source} відповідає умові, у межах тієї ж транзакції до {target} вставляється рядок.",
+  "developer.graph.scheduleSummary": "Хост викликає {target} за цим розкладом UTC.",
+  "developer.graph.audienceDescription.system": "Запускається подією бази даних або за розкладом хоста.",
   "developer.graph.audienceDescription.storeOnly":
     "Викликається через Store. У маніфесті немає точки входу HTTP або MCP.",
   "developer.graph.audienceDescription.apiClients":

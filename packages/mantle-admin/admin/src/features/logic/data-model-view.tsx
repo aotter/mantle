@@ -384,6 +384,11 @@ function SchemaDefinition({
                 <TableCell className="ps-5">
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-xs">{field.path}</span>
+                    {model.ttl?.field === field.path && (
+                      <Badge variant="secondary" className="font-mono text-[10px]">
+                        TTL{model.ttl.expireAfterSeconds > 0 && ` +${model.ttl.expireAfterSeconds}s`}
+                      </Badge>
+                    )}
                     <FieldMarkers markers={schemaFieldMarkers(field, model, schemas)} onOpenManifest={onOpenManifest} />
                   </div>
                 </TableCell>

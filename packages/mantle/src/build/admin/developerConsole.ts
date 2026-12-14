@@ -50,7 +50,6 @@ export function developerConsole(plan: RuntimePlan) {
   const schemaName = (key: string) => plan.schemas[key]?.name;
   const schemas = Object.values(plan.schemas).sort((a, b) => a.name.localeCompare(b.name));
   const views = Object.entries(plan.views).sort(([a], [b]) => a.localeCompare(b));
-  const procedureAudience = (name: string): Audience => audienceOf(plan.procedures[name]?.requires) ?? "public";
   const procedureTriggers = Object.entries(plan.triggers)
     .filter((e): e is [string, Extract<PlanTrigger, { procedure: string }>] => "procedure" in e[1])
     .sort(([a], [b]) => a.localeCompare(b));
@@ -62,6 +61,10 @@ export function developerConsole(plan: RuntimePlan) {
   const dbTriggers = Object.entries(plan.dbTriggers ?? {}).sort(([a], [b]) => a.localeCompare(b));
   // Scheduled Triggers (ADR-0049): Trigger -> Procedure (or TTL Schema).
   const scheduleTriggers = Object.entries(plan.schedules ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const scheduledOnly = new Set(scheduleTriggers.filter(([, s]) => !s.sweep).map(([, s]) => s.procedure));
+  for (const [, trigger] of procedureTriggers) scheduledOnly.delete(trigger.procedure);
+  const procedureAudience = (name: string): Audience =>
+    scheduledOnly.has(name) ? "system" : (audienceOf(plan.procedures[name]?.requires) ?? "public");
   const sweepSchema = (s: { readonly sweep?: true; readonly procedure: string }) =>
     s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
   const handlerOf = (h: RuntimePlan["procedures"][string]["handler"]) =>
@@ -392,7 +395,9 @@ export function developerConsole(plan: RuntimePlan) {
           title,
           description,
           audience: adminProcedures.has(name) && !otherProcedures.has(name) ? ("admin" as const) : audience,
-          ...(!adminProcedures.has(name) && !otherProcedures.has(name) && { storeOnly: true as const }),
+          ...(!scheduledOnly.has(name) &&
+            !adminProcedures.has(name) &&
+            !otherProcedures.has(name) && { storeOnly: true as const }),
           handler,
           input,
         })),

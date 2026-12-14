@@ -203,6 +203,12 @@ spec:
 
     // Developer Console wiring (matches Admin UI DeveloperConsoleSnapshot["operations"]["schedules"] shape)
     const consoleSnap = developerConsole(withSchedules.plan);
+    const digest = consoleSnap.graph.atoms.find(atom => atom.id === "Procedure:send-digest");
+    expect(digest).toMatchObject({ audience: "system" });
+    expect(digest).not.toHaveProperty("storeOnly");
+    expect(consoleSnap.logic.procedures.find(p => p.name === "send-digest")?.audience).toBe("system");
+    // A procedure shared by HTTP and a schedule keeps its HTTP audience.
+    expect(consoleSnap.logic.procedures.find(p => p.name === "close-stale-carts")?.audience).toBe("public");
     expect(consoleSnap.operations.schedules).toEqual([
       {
         id: "close-stale",

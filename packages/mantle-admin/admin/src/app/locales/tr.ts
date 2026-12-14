@@ -177,7 +177,16 @@ export default {
   "developer.graph.audienceDescription.public": "Oturum açmadan kullanılabilir.",
   "developer.graph.audienceDescription.members": "Oturum açmış herhangi bir üye. Site rolü gerekmez.",
   "developer.graph.audienceDescription.admin": "Oturum açmış bir yönetici.",
-  "developer.graph.audienceDescription.system": "Yaşam döngüsü, kuyruk veya zamanlama olaylarından otomatik çalışır.",
+  "developer.graph.pick": "İzlenecek düğümü seçin",
+  "developer.graph.watched": "İzlenen sütunlar",
+  "developer.graph.condition": "Koşul",
+  "developer.graph.possible": "Olası yazma yolu",
+  "developer.graph.insert": "satır ekler",
+  "developer.graph.events": "Veritabanı olayları",
+  "developer.graph.databaseSummary":
+    "{source} koşulu sağladığında aynı işlem içinde {target} tablosuna bir satır eklenir.",
+  "developer.graph.scheduleSummary": "Ana bilgisayar bu UTC zamanlamasına göre {target} çağrısı yapar.",
+  "developer.graph.audienceDescription.system": "Veritabanı olayı veya ana bilgisayarın zamanlamasıyla tetiklenir.",
   "developer.graph.audienceDescription.storeOnly":
     "Store üzerinden çağrılır. Manifest, HTTP veya MCP giriş noktası açmaz.",
   "developer.graph.audienceDescription.apiClients": "Kimliği doğrulanmış bir API istemcisi veya kapsam gerektirir.",

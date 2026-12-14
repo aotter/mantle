@@ -177,7 +177,15 @@ export default {
   "developer.graph.audienceDescription.members":
     "로그인한 모든 회원이 사용할 수 있습니다. 사이트 역할은 필요하지 않습니다.",
   "developer.graph.audienceDescription.admin": "로그인한 관리자입니다.",
-  "developer.graph.audienceDescription.system": "수명 주기, 대기열 또는 예약 이벤트에서 자동으로 실행됩니다.",
+  "developer.graph.pick": "추적할 노드 선택",
+  "developer.graph.watched": "감시 열",
+  "developer.graph.condition": "조건",
+  "developer.graph.possible": "가능한 쓰기 경로",
+  "developer.graph.insert": "삽입 대상",
+  "developer.graph.events": "데이터베이스 이벤트",
+  "developer.graph.databaseSummary": "{source}에서 조건이 충족되면 같은 트랜잭션에서 {target}에 행이 삽입됩니다.",
+  "developer.graph.scheduleSummary": "호스트가 이 UTC 일정에 따라 {target}을 호출합니다.",
+  "developer.graph.audienceDescription.system": "데이터베이스 이벤트 또는 호스트 일정에 따라 실행됩니다.",
   "developer.graph.audienceDescription.storeOnly":
     "Store를 통해 호출합니다. 매니페스트에 HTTP 또는 MCP 진입점이 없습니다.",
   "developer.graph.audienceDescription.apiClients": "인증된 API 클라이언트 또는 범위가 필요합니다.",

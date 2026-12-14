@@ -176,8 +176,16 @@ export default {
   "developer.graph.audienceDescription.public": "Disponível sem entrar.",
   "developer.graph.audienceDescription.members": "Qualquer membro conectado. Nenhuma função do site é necessária.",
   "developer.graph.audienceDescription.admin": "Um administrador conectado.",
-  "developer.graph.audienceDescription.system":
-    "Executado automaticamente por eventos de ciclo de vida, fila ou agendamento.",
+  "developer.graph.pick": "Selecione um nó para rastrear",
+  "developer.graph.watched": "Colunas monitoradas",
+  "developer.graph.condition": "Condição",
+  "developer.graph.possible": "Possível caminho de gravação",
+  "developer.graph.insert": "insere em",
+  "developer.graph.events": "Eventos do banco de dados",
+  "developer.graph.databaseSummary":
+    "Se {source} atender à condição, uma linha será inserida em {target} na mesma transação.",
+  "developer.graph.scheduleSummary": "O host chama {target} conforme este agendamento em UTC.",
+  "developer.graph.audienceDescription.system": "Acionado por um evento de banco de dados ou agendamento do host.",
   "developer.graph.audienceDescription.storeOnly":
     "É chamada pelo Store. O manifesto não expõe um ponto de entrada HTTP ou MCP.",
   "developer.graph.audienceDescription.apiClients": "Requer um cliente de API autenticado ou um escopo apropriado.",

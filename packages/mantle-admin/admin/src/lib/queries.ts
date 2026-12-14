@@ -142,7 +142,25 @@ export function developerConsoleQueryOptions(): {
 } {
   return {
     queryKey: ["developer-console"] as const,
-    queryFn: () => api.get<DeveloperConsoleSnapshot>("/developer-console"),
+    queryFn: async () => {
+      // Keep only the static TTL declarations from the legacy operations payload.
+      const { operations, ...snapshot } = await api.get<
+        DeveloperConsoleSnapshot & {
+          operations?: { ttlPolicies?: Array<{ schema: string; field: string; expireAfterSeconds: number }> };
+        }
+      >("/developer-console");
+      const schemas = new Map(snapshot.dataModel.schemas.map(schema => [schema.name, schema]));
+      for (const { schema, field, expireAfterSeconds } of operations?.ttlPolicies ?? []) {
+        const model = schemas.get(schema);
+        if (model) model.ttl = { field, expireAfterSeconds };
+      }
+      const models = snapshot.logic?.triggers ?? [];
+      const triggers = new Map(models.map(trigger => [trigger.name, trigger]));
+      for (const atom of snapshot.graph.atoms) {
+        if (atom.kind === "Trigger") atom.trigger = triggers.get(atom.name);
+      }
+      return snapshot;
+    },
   };
 }
 

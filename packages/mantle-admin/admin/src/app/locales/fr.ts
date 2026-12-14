@@ -180,8 +180,17 @@ export default {
   "developer.graph.audienceDescription.public": "Disponible sans connexion.",
   "developer.graph.audienceDescription.members": "Tout membre connecté. Aucun rôle de site n’est requis.",
   "developer.graph.audienceDescription.admin": "Un administrateur connecté.",
+  "developer.graph.pick": "Choisir un nœud à suivre",
+  "developer.graph.watched": "Colonnes surveillées",
+  "developer.graph.condition": "Condition",
+  "developer.graph.possible": "Chemin d’écriture possible",
+  "developer.graph.insert": "insère dans",
+  "developer.graph.events": "Événements de base de données",
+  "developer.graph.databaseSummary":
+    "Si {source} remplit la condition, une ligne est insérée dans {target} dans la même transaction.",
+  "developer.graph.scheduleSummary": "L’hôte appelle {target} selon ce calendrier UTC.",
   "developer.graph.audienceDescription.system":
-    "S’exécute automatiquement à partir d’événements de cycle de vie, de file d’attente ou de planification.",
+    "Déclenché par un événement de base de données ou par le calendrier de l’hôte.",
   "developer.graph.audienceDescription.storeOnly":
     "Appelée via le Store. Le manifeste ne déclare aucun point d’entrée HTTP ou MCP.",
   "developer.graph.audienceDescription.apiClients": "Nécessite un client API authentifié ou une portée appropriée.",

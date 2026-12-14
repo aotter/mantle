@@ -180,8 +180,16 @@ export default {
   "developer.graph.audienceDescription.public": "Доступно без входа.",
   "developer.graph.audienceDescription.members": "Любой вошедший участник. Роль на сайте не требуется.",
   "developer.graph.audienceDescription.admin": "Администратор, вошедший в систему.",
-  "developer.graph.audienceDescription.system":
-    "Запускается автоматически событиями жизненного цикла, очереди или расписания.",
+  "developer.graph.pick": "Выберите узел для отслеживания",
+  "developer.graph.watched": "Отслеживаемые столбцы",
+  "developer.graph.condition": "Условие",
+  "developer.graph.possible": "Возможный путь записи",
+  "developer.graph.insert": "вставляет в",
+  "developer.graph.events": "События базы данных",
+  "developer.graph.databaseSummary":
+    "Если {source} соответствует условию, в рамках той же транзакции в {target} вставляется строка.",
+  "developer.graph.scheduleSummary": "Хост вызывает {target} по этому расписанию UTC.",
+  "developer.graph.audienceDescription.system": "Запускается событием базы данных или по расписанию хоста.",
   "developer.graph.audienceDescription.storeOnly": "Вызывается через Store. В манифесте нет точки входа HTTP или MCP.",
   "developer.graph.audienceDescription.apiClients": "Требуется аутентифицированный клиент API или область доступа.",
   "developer.graph.relation.translationParent": "переводит",

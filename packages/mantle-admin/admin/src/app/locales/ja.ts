@@ -226,8 +226,15 @@ export default {
   "developer.graph.audienceDescription.members":
     "サインイン済みのすべてのメンバーが対象です。サイト上の役割は不要です。",
   "developer.graph.audienceDescription.admin": "ログイン済みの管理者。",
-  "developer.graph.audienceDescription.system":
-    "ライフサイクル、キュー、またはスケジュールイベントから自動実行されます。",
+  "developer.graph.pick": "追跡するノードを選択",
+  "developer.graph.watched": "監視対象の列",
+  "developer.graph.condition": "条件",
+  "developer.graph.possible": "書き込み経路の候補",
+  "developer.graph.insert": "挿入先",
+  "developer.graph.events": "データベースイベント",
+  "developer.graph.databaseSummary": "{source} が条件を満たすと、同じトランザクションで {target} に行が挿入されます。",
+  "developer.graph.scheduleSummary": "ホストはこの UTC スケジュールに従って {target} を呼び出します。",
+  "developer.graph.audienceDescription.system": "データベースイベントまたはホストのスケジュールで起動します。",
   "developer.graph.audienceDescription.storeOnly":
     "Store 経由で呼び出します。マニフェストに HTTP や MCP の入口はありません。",
   "developer.graph.audienceDescription.apiClients": "認証済みの API クライアントまたはスコープが必要です。",

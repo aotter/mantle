@@ -8,7 +8,6 @@ import { Skeleton } from "@aotter/mantle-ui/kit";
 import { AtomGraph } from "./atom-graph";
 import { developerDetailHref } from "./developer-route";
 import { SchemaDiagram } from "./schema-diagram";
-import { DeveloperOperations } from "./developer-operations";
 
 export function DeveloperOverviewView(): React.ReactElement {
   const location = useAdminLocation();
@@ -37,19 +36,14 @@ export function DeveloperOverviewView(): React.ReactElement {
 
   if (relationships) return <SchemaDiagram snapshot={snapshot.data} onOpen={id => navigate(developerDetailHref(id))} />;
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <DeveloperOperations operations={snapshot.data.operations} />
-      <div className="min-h-0 flex-1">
-        <AtomGraph
-          graph={snapshot.data.graph}
-          schemas={snapshot.data.dataModel.schemas}
-          selectedAtomId={selectedId}
-          diagramMode={params.get("diagram")}
-          onDiagramModeChange={diagram => updateQuery({ diagram, selected: null })}
-          onSelect={selected => updateQuery({ selected })}
-          onOpen={atom => navigate(developerDetailHref(atom.id))}
-        />
-      </div>
-    </div>
+    <AtomGraph
+      graph={snapshot.data.graph}
+      schemas={snapshot.data.dataModel.schemas}
+      selectedAtomId={selectedId}
+      diagramMode={params.get("diagram")}
+      onDiagramModeChange={diagram => updateQuery({ diagram, selected: null })}
+      onSelect={selected => updateQuery({ selected })}
+      onOpen={atom => navigate(developerDetailHref(atom.id))}
+    />
   );
 }

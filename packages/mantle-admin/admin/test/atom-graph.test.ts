@@ -1,4 +1,6 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { api } from "../src/lib/api";
+import { developerConsoleQueryOptions } from "../src/lib/queries";
 import { loadLanguage } from "../src/app/i18n";
 import { atomKindLabel, focusSlice, traceAtomIds, layoutComponents } from "../src/features/logic/atom-graph";
 import { wideSystemGraph } from "./wide-system-graph";
@@ -22,10 +24,32 @@ const graph: DeveloperConsoleSnapshot["graph"] = {
   ],
 };
 
+it("retains the declared TTL on its schema without exposing legacy host observations to the UI", async () => {
+  const get = vi.spyOn(api, "get").mockResolvedValueOnce({
+    dataModel: { schemas: [{ name: "events" }, { name: "users" }] },
+    logic: { triggers: [] },
+    graph: { atoms: [], relations: [] },
+    operations: {
+      ttlPolicies: [{ schema: "events", field: "expiresAt", expireAfterSeconds: 0, sweepObservation: "unavailable" }],
+      observationAvailability: "available", runs: [{ scheduleId: "expire" }], latestRuns: [],
+    },
+  });
+  try {
+    const snapshot = await developerConsoleQueryOptions().queryFn();
+    expect(snapshot).not.toHaveProperty("operations");
+    expect(snapshot.dataModel.schemas).toEqual([
+      { name: "events", ttl: { field: "expiresAt", expireAfterSeconds: 0 } },
+      { name: "users" },
+    ]);
+  } finally {
+    get.mockRestore();
+  }
+});
+
 describe("manifest graph trace", () => {
   it("keeps the selected trigger path ordered for HUD navigation", () => {
     const slice = focusSlice(graph, "Trigger:place-order-http");
-    expect(traceAtomIds(graph, slice.nodeIds, slice.startId)).toEqual([
+    expect(traceAtomIds(graph, slice)).toEqual([
       "Trigger:place-order-http",
       "Procedure:place-order",
       "Schema:orders",
@@ -35,7 +59,7 @@ describe("manifest graph trace", () => {
 
   it("traces a schema through its outgoing references", () => {
     const slice = focusSlice(graph, "Schema:orders");
-    expect(traceAtomIds(graph, slice.nodeIds, slice.startId)).toEqual(["Trigger:place-order-http", "Procedure:place-order", "Schema:orders", "Schema:customers"]);
+    expect(traceAtomIds(graph, slice)).toEqual(["Trigger:place-order-http", "Procedure:place-order", "Schema:orders", "Schema:customers"]);
     expect([...slice.nodeIds]).toEqual(expect.arrayContaining(["Trigger:place-order-http", "Procedure:place-order", "Schema:orders", "Schema:customers"]));
     expect([...slice.relationIds]).toEqual(["reference", "schema", "trigger"]);
   });
@@ -231,3 +255,47 @@ function schemaModel(name: string, translates: DeveloperSchemaModel["translates"
     manifest: {},
   };
 }
+
+it("follows a scheduled status update into its conditional database event, excluding other writes", () => {
+  const event = {
+    name: "record", audience: "system" as const, target: "ledger", targetKind: "schema" as const,
+    source: { kind: "database" as const, schema: "orders", events: ["update"], of: ["state"] },
+    manifest: { when: "OLD.state IS DISTINCT FROM NEW.state" },
+  };
+  const step = {
+    index: 0, operation: "UPDATE", table: "orders", mode: "set" as const, reads: [], writes: ["orders"],
+    returns: [], filter: null, cases: [],
+    logic: { kind: "statement", label: "UPDATE", children: [
+      { kind: "clause", label: "SET", children: [{ kind: "field", label: "state", children: [] }] },
+    ] },
+  };
+  const wiring: DeveloperConsoleSnapshot["graph"] = {
+    atoms: [
+      { id: "Trigger:expire", kind: "Trigger", name: "expire", title: null, transport: "schedule" },
+      { id: "Procedure:expire", kind: "Procedure", name: "expire", title: null, handler: { kind: "sql", statement: "", flow: [step] } },
+      { id: "Schema:orders", kind: "Schema", name: "orders", title: null },
+      { id: "Trigger:record", kind: "Trigger", name: "record", title: null, transport: "database", trigger: event },
+      { id: "Schema:ledger", kind: "Schema", name: "ledger", title: null },
+    ],
+    relations: [
+      { id: "a", kind: "trigger-target", sourceId: "Trigger:expire", targetId: "Procedure:expire", pointer: "", value: "" },
+      { id: "b", kind: "procedure-schema", sourceId: "Procedure:expire", targetId: "Schema:orders", pointer: "", value: "" },
+      { id: "c", kind: "lifecycle-source", sourceId: "Schema:orders", targetId: "Trigger:record", pointer: "", value: "" },
+      { id: "d", kind: "trigger-target", sourceId: "Trigger:record", targetId: "Schema:ledger", pointer: "", value: "" },
+    ],
+  };
+  const trace = () => traceAtomIds(wiring, focusSlice(wiring, "Trigger:expire"));
+  expect(trace()).toEqual(wiring.atoms.map(atom => atom.id));
+  step.operation = "INSERT";
+  expect(trace()).not.toContain("Trigger:record");
+  step.operation = "UPDATE";
+  event.source.of = ["note"];
+  expect(trace()).not.toContain("Schema:ledger");
+  event.source.of = ["STATE"];
+  wiring.atoms.push({ id: "Trigger:notify", kind: "Trigger", name: "notify", title: null, transport: "database", trigger: { ...event, name: "notify" } });
+  wiring.relations.push({ id: "parallel", kind: "lifecycle-source", sourceId: "Schema:orders", targetId: "Trigger:notify", pointer: "", value: "" });
+  const branches = focusSlice(wiring, "Trigger:expire");
+  expect(branches.nodeIds.has("Trigger:notify")).toBe(true);
+  expect(branches.nodeIds.has("Trigger:record")).toBe(true);
+  expect(traceAtomIds(wiring, branches)).toEqual([]);
+});
