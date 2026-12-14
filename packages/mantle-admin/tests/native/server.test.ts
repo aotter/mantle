@@ -611,10 +611,15 @@ test("Admin navigation, bootstrap and developer metadata hide unauthorized targe
     webmcp: { tools, routes: { visible: { path: "visible" }, hidden: { path: "hidden" } } },
     developerConsole: {
       dataModel: { schemas: collections, views: collections },
-      logic: { procedures: collections, triggers: [] },
+      logic: { procedures: collections, triggers: collections.map(({ name }) => ({ name, target: name })) },
       interfaces: { callable: tools.map(t => ({ ...t, kind: "view", target: t.name })), http: [] },
       graph: { atoms: [], relations: [] },
-      operations: { schedules: [], ttlPolicies: [] },
+      operations: {
+        schedules: collections.map(({ name }) => ({ id: name })),
+        ttlPolicies: [],
+        runs: collections.map(({ name }) => ({ scheduleId: name })),
+        latestRuns: collections.map(({ name }) => ({ scheduleId: name })),
+      },
     },
   };
   const seen: Target[] = [];
@@ -648,6 +653,8 @@ test("Admin navigation, bootstrap and developer metadata hide unauthorized targe
   expect(developer.dataModel.schemas).toEqual([{ name: "visible" }]);
   expect(developer.dataModel.views).toEqual([{ name: "visible" }]);
   expect(developer.logic.procedures).toEqual([{ name: "visible" }]);
+  expect(developer.operations.runs).toEqual([{ scheduleId: "visible" }]);
+  expect(developer.operations.latestRuns).toEqual([{ scheduleId: "visible" }]);
   expect(seen.some(t => t.kind === "schema" && t.action === "read")).toBe(true);
   const omitted = adminFunction(data, views, operations, {
     db: () => {

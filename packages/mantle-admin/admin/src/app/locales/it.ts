@@ -178,8 +178,16 @@ export default {
   "developer.graph.audienceDescription.public": "Disponibile senza accesso.",
   "developer.graph.audienceDescription.members": "Qualsiasi membro autenticato. Non è richiesto alcun ruolo del sito.",
   "developer.graph.audienceDescription.admin": "Un amministratore autenticato.",
-  "developer.graph.audienceDescription.system":
-    "Viene eseguito automaticamente da eventi del ciclo di vita, della coda o pianificati.",
+  "developer.graph.pick": "Seleziona un nodo da tracciare",
+  "developer.graph.watched": "Colonne monitorate",
+  "developer.graph.condition": "Condizione",
+  "developer.graph.possible": "Possibile percorso di scrittura",
+  "developer.graph.insert": "inserisce in",
+  "developer.graph.events": "Eventi del database",
+  "developer.graph.databaseSummary":
+    "Se {source} soddisfa la condizione, viene inserita una riga in {target} nella stessa transazione.",
+  "developer.graph.scheduleSummary": "L’host richiama {target} secondo questa pianificazione UTC.",
+  "developer.graph.audienceDescription.system": "Attivato da un evento del database o dalla pianificazione dell’host.",
   "developer.graph.audienceDescription.storeOnly":
     "Si chiama tramite Store. Il manifest non espone un punto di ingresso HTTP o MCP.",
   "developer.graph.audienceDescription.apiClients": "Richiede un client API autenticato o un ambito appropriato.",

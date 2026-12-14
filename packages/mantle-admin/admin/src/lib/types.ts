@@ -341,6 +341,7 @@ export interface ViewManifestInfo {
 }
 
 export interface DeveloperSchemaModel {
+  ttl?: { field: string; expireAfterSeconds: number };
   name: string;
   title: LocalizedText;
   lifecycle: Lifecycle;
@@ -423,12 +424,12 @@ export type DeveloperTriggerSource =
   | { kind: "mcp"; surface: "public" | "admin" }
   | { kind: "lifecycle"; schema: string; on: string[] }
   | { kind: "database"; schema: string; events: string[]; of?: string[] }
-  | { kind: "schedule"; cron: string; enabled?: boolean };
+  | { kind: "schedule"; cron: string };
 
 export interface DeveloperTriggerModel {
   name: string;
   target: string;
-  /** Set for a GET View Trigger or a database-event Trigger (ADR-0048); `target` names a Procedure otherwise. */
+  /** GET routes target Views. Database events and TTL sweeps target Schemas. Other Triggers target Procedures. */
   targetKind?: "view" | "schema";
   audience: DeveloperAudience;
   source: DeveloperTriggerSource;
@@ -445,6 +446,8 @@ export type DeveloperRelationKind =
   | "lifecycle-source";
 
 export interface DeveloperAtom {
+  /** The visible trigger definition, joined on load. */
+  trigger?: DeveloperTriggerModel;
   id: string;
   kind: DeveloperAtomKind;
   name: string;
@@ -466,36 +469,7 @@ export interface DeveloperAtomRelation {
   value: string;
 }
 
-export interface DeveloperRunObservation {
-  scheduleId: string;
-  runId: string;
-  attempt: number;
-  scheduledAt: number;
-  startedAt: number;
-  finishedAt: number | null;
-  status: "started" | "succeeded" | "failed";
-  durationMs: number | null;
-  errorSummary: string | null;
-  counts: { scanned?: number; removed?: number } | null;
-}
-
 export interface DeveloperConsoleSnapshot {
-  operations?: {
-    schedules: Array<{
-      id: string;
-      procedure: string;
-      cron: string;
-      enabled: boolean;
-      registration: "not-observed";
-      hasInput?: boolean;
-      targetKind?: "schema";
-      schema?: string;
-    }>;
-    ttlPolicies: Array<{ schema: string; field: string; expireAfterSeconds: number; sweepObservation: "unavailable" }>;
-    observationAvailability: "available" | "unavailable";
-    runs: DeveloperRunObservation[];
-    latestRuns: DeveloperRunObservation[];
-  };
   dataModel: {
     schemas: DeveloperSchemaModel[];
     views: DeveloperViewModel[];

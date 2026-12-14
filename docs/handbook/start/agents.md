@@ -52,6 +52,9 @@ scope.
    and password, apply that recipe now (`mantle help sign-in-methods`), so acceptance runs with it.
 2. Map the brief to the [four atoms](../concepts/four-atoms.md): Schemas, Views, Procedures, Triggers.
    Decide what each role (`admin`, `user`) does on each surface: Admin, MCP, REST and any visitor pages.
+   Declare links between Schemas on the field that stores the referenced ID, including in history rows.
+   For example, use `holdId: { type: string, x-mantle-ref: holds }` for a link to `holds.id`. Leave external IDs
+   unlinked. The `Id` suffix alone declares no relationship.
 3. For each need, find the pattern in `mantle help examples` (the **Combining** table) and read that example's
    manifest and source. Examples are references: take the pattern into your own manifests; do not copy an example
    directory into the app.
@@ -83,8 +86,9 @@ scope.
 5. **Show the user the wiring.** As soon as the manifests generate, run `pnpm accept --open`: it starts the app,
    signs the admin in without a one-time code and opens the Developer UI (`/admin/dev`) in the user's browser, showing
    the Schemas, Views, Procedures and Triggers and how they connect, with each surface's routes and tools. Tell the user
-   what they are looking at. Keep building while they look; the app rebuilds on every change. Without a browser on the
-   machine, give the user the admin URL it prints.
+   what they are looking at. Check the Relationships diagram against the links you mapped in step 2. Keep building
+   while they look; the app rebuilds on every change. Without a browser on the machine, give the user the admin URL
+   it prints.
 6. **Run [role-only acceptance](../guides/agent-workflow-acceptance.md)** (`mantle help agent-workflow-acceptance`) as
    planned. Scripted smoke is not acceptance. `pnpm accept` starts the app and prints, for each role, a URL that carries
    that role's session; give each URL to a fresh evaluator. After a repair, the guide's

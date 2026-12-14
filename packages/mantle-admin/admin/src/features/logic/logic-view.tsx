@@ -23,7 +23,15 @@ import { SidebarContent, SidebarHeader, SidebarInput } from "@aotter/mantle-ui/k
 import { Skeleton } from "@aotter/mantle-ui/kit";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@aotter/mantle-ui/kit";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@aotter/mantle-ui/kit";
-import { atomKindLabel, atomKindTone, audienceLabel, focusSlice, traceAtomIds } from "./atom-graph";
+import {
+  atomKindLabel,
+  atomKindTone,
+  audienceLabel,
+  focusSlice,
+  traceAtomIds,
+  triggerDetails,
+  triggerSummary,
+} from "./atom-graph";
 import { CodeBlock, CodeTab, FactGrid, flattenSchemaFields } from "./data-model-view";
 import { DeveloperExplorer } from "./developer-explorer";
 import { developerDetailHref, developerSelectionHref } from "./developer-route";
@@ -254,7 +262,8 @@ function LogicDefinition({
   const summary =
     description ||
     (item.kind === "Trigger"
-      ? t(language, "developer.graph.summary.trigger", {
+      ? triggerSummary(language, item.model) ||
+        t(language, "developer.graph.summary.trigger", {
           audience: audienceLabel(language, item.model.audience),
           transport: triggerChannel(item.model.source),
           target: item.model.target,
@@ -365,16 +374,17 @@ function ExecutionStrip({
   const { language } = usePreferences();
   const slice = focusSlice(graph, selectedId);
   const atoms = new Map(graph.atoms.map(atom => [atom.id, atom]));
-  const trace = traceAtomIds(graph, slice.nodeIds, slice.startId)
+  const path = traceAtomIds(graph, slice);
+  const trace = (path.length ? path : [...slice.nodeIds])
     .map(id => atoms.get(id))
     .filter((atom): atom is DeveloperAtom => Boolean(atom));
   return (
     <section className="space-y-3">
-      <h2 className="text-sm font-medium">{t(language, "logic.execution")}</h2>
+      <h2 className="text-sm font-medium">{t(language, path.length ? "logic.execution" : "model.relationships")}</h2>
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 p-3">
         {trace.map((atom, index) => (
           <React.Fragment key={atom.id}>
-            {index ? <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
+            {index && path.length ? <ArrowRight className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : null}
             <button
               type="button"
               onClick={() => onNavigate(atom.id)}
@@ -491,7 +501,7 @@ function triggerFacts(
   model: DeveloperTriggerModel,
 ): Array<[string, string]> {
   const base: Array<[string, string]> = [
-    [t(language, "logic.target"), model.target],
+    [t(language, model.targetKind ? "docs.target" : "logic.target"), model.target],
     [t(language, "developer.graph.fact.audience"), audienceLabel(language, model.audience)],
     [t(language, "developer.graph.fact.transport"), triggerChannel(model.source)],
   ];
@@ -502,21 +512,8 @@ function triggerFacts(
       [t(language, "model.path"), model.source.path],
     ];
   if (model.source.kind === "mcp") return [...base, [t(language, "logic.surface"), model.source.surface]];
-  if (model.source.kind === "schedule")
-    return [
-      ...base,
-      [t(language, "developer.operations.cronUtc"), model.source.cron],
-      [
-        t(language, "developer.operations.activation"),
-        t(language, model.source.enabled === false ? "developer.operations.disabled" : "developer.operations.enabled"),
-      ],
-    ];
-  if (model.source.kind === "database")
-    return [
-      ...base,
-      [t(language, "developer.graph.fact.schema"), model.source.schema],
-      [t(language, "logic.hooks"), model.source.events.join(", ")],
-    ];
+  if (model.source.kind === "schedule" || model.source.kind === "database")
+    return [...base, ...triggerDetails(language, model)];
   return [
     ...base,
     [t(language, "developer.graph.fact.schema"), model.source.schema],

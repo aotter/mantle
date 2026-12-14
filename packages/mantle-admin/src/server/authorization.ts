@@ -86,6 +86,9 @@ export async function visibleMetadata<Database, Handlers>(
       return (item.targetKind === "view" ? viewNames : names).has(item.target);
     });
     const triggerNames = new Set(triggers.map(item => item.name));
+    const schedules = (d.operations?.schedules ?? []).filter(item => triggerNames.has(String(item.id ?? item.name)));
+    const scheduleIds = new Set(schedules.map(item => item.id ?? item.name));
+    const visibleRun = (run: Item) => scheduleIds.has(run.scheduleId);
     const atoms = new Set([
       ...schemas.map(item => "Schema:" + item.name),
       ...devViews.map(item => "View:" + item.name),
@@ -114,7 +117,9 @@ export async function visibleMetadata<Database, Handlers>(
       },
       operations: {
         ...d.operations,
-        schedules: (d.operations?.schedules ?? []).filter(item => triggerNames.has(String(item.id ?? item.name))),
+        schedules,
+        runs: (d.operations?.runs ?? []).filter(visibleRun),
+        latestRuns: (d.operations?.latestRuns ?? []).filter(visibleRun),
         ttlPolicies: (d.operations?.ttlPolicies ?? []).filter(item => atoms.has("Schema:" + item.schema)),
       },
     };

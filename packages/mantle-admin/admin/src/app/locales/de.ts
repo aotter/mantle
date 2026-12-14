@@ -181,8 +181,16 @@ export default {
   "developer.graph.audienceDescription.public": "Ohne Anmeldung verfügbar.",
   "developer.graph.audienceDescription.members": "Jedes angemeldete Mitglied. Keine Website-Rolle erforderlich.",
   "developer.graph.audienceDescription.admin": "Ein angemeldeter Administrator.",
-  "developer.graph.audienceDescription.system":
-    "Wird automatisch durch Lebenszyklus-, Warteschlangen- oder Zeitplanereignisse ausgeführt.",
+  "developer.graph.pick": "Knoten zur Nachverfolgung wählen",
+  "developer.graph.watched": "Überwachte Spalten",
+  "developer.graph.condition": "Bedingung",
+  "developer.graph.possible": "Möglicher Schreibpfad",
+  "developer.graph.insert": "fügt ein in",
+  "developer.graph.events": "Datenbankereignisse",
+  "developer.graph.databaseSummary":
+    "Erfüllt {source} die Bedingung, wird in derselben Transaktion eine Zeile in {target} eingefügt.",
+  "developer.graph.scheduleSummary": "Der Host ruft {target} nach diesem UTC-Zeitplan auf.",
+  "developer.graph.audienceDescription.system": "Ausgelöst durch ein Datenbankereignis oder einen Zeitplan des Hosts.",
   "developer.graph.audienceDescription.storeOnly":
     "Wird über den Store aufgerufen. Es gibt keinen HTTP- oder MCP-Einstiegspunkt.",
   "developer.graph.audienceDescription.apiClients":

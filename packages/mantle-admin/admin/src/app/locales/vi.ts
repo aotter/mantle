@@ -179,7 +179,16 @@ export default {
   "developer.graph.audienceDescription.members":
     "Bất kỳ thành viên đã đăng nhập nào. Không yêu cầu vai trò trên trang.",
   "developer.graph.audienceDescription.admin": "Quản trị viên đã đăng nhập.",
-  "developer.graph.audienceDescription.system": "Tự động chạy từ sự kiện vòng đời, hàng đợi hoặc lịch biểu.",
+  "developer.graph.pick": "Chọn nút để theo dõi",
+  "developer.graph.watched": "Cột được theo dõi",
+  "developer.graph.condition": "Điều kiện",
+  "developer.graph.possible": "Đường ghi có thể xảy ra",
+  "developer.graph.insert": "chèn vào",
+  "developer.graph.events": "Sự kiện cơ sở dữ liệu",
+  "developer.graph.databaseSummary":
+    "Khi {source} đáp ứng điều kiện, một hàng được chèn vào {target} trong cùng giao dịch.",
+  "developer.graph.scheduleSummary": "Máy chủ gọi {target} theo lịch UTC này.",
+  "developer.graph.audienceDescription.system": "Được kích hoạt bởi sự kiện cơ sở dữ liệu hoặc lịch của máy chủ.",
   "developer.graph.audienceDescription.storeOnly":
     "Được gọi qua Store. Bản kê khai không có điểm truy cập HTTP hay MCP.",
   "developer.graph.audienceDescription.apiClients": "Yêu cầu máy khách API đã xác thực hoặc phạm vi phù hợp.",

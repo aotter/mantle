@@ -178,8 +178,16 @@ export default {
   "developer.graph.audienceDescription.public": "Dostępne bez logowania.",
   "developer.graph.audienceDescription.members": "Każdy zalogowany członek. Rola w witrynie nie jest wymagana.",
   "developer.graph.audienceDescription.admin": "Zalogowany administrator.",
-  "developer.graph.audienceDescription.system":
-    "Uruchamiane automatycznie przez zdarzenia cyklu życia, kolejki lub harmonogramu.",
+  "developer.graph.pick": "Wybierz węzeł do śledzenia",
+  "developer.graph.watched": "Obserwowane kolumny",
+  "developer.graph.condition": "Warunek",
+  "developer.graph.possible": "Możliwa ścieżka zapisu",
+  "developer.graph.insert": "wstawia do",
+  "developer.graph.events": "Zdarzenia bazy danych",
+  "developer.graph.databaseSummary":
+    "Gdy {source} spełnia warunek, w ramach tej samej transakcji do {target} wstawiany jest wiersz.",
+  "developer.graph.scheduleSummary": "Host wywołuje {target} zgodnie z tym harmonogramem UTC.",
+  "developer.graph.audienceDescription.system": "Uruchamiane przez zdarzenie bazy danych lub harmonogram hosta.",
   "developer.graph.audienceDescription.storeOnly":
     "Wywoływana przez Store. Manifest nie udostępnia punktu wejścia HTTP ani MCP.",
   "developer.graph.audienceDescription.apiClients": "Wymaga uwierzytelnionego klienta API lub odpowiedniego zakresu.",

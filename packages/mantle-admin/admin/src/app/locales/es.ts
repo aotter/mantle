@@ -180,8 +180,17 @@ export default {
   "developer.graph.audienceDescription.members":
     "Cualquier miembro con sesión iniciada. No se requiere un rol del sitio.",
   "developer.graph.audienceDescription.admin": "Un administrador con sesión iniciada.",
+  "developer.graph.pick": "Seleccionar un nodo para rastrear",
+  "developer.graph.watched": "Columnas supervisadas",
+  "developer.graph.condition": "Condición",
+  "developer.graph.possible": "Posible ruta de escritura",
+  "developer.graph.insert": "inserta en",
+  "developer.graph.events": "Eventos de base de datos",
+  "developer.graph.databaseSummary":
+    "Si {source} cumple la condición, se inserta una fila en {target} en la misma transacción.",
+  "developer.graph.scheduleSummary": "El host invoca {target} según esta programación en UTC.",
   "developer.graph.audienceDescription.system":
-    "Se ejecuta automáticamente a partir de eventos de ciclo de vida, cola o programación.",
+    "Se activa por un evento de la base de datos o una programación del host.",
   "developer.graph.audienceDescription.storeOnly":
     "Se llama a través de Store. El manifiesto no expone un punto de entrada HTTP ni MCP.",
   "developer.graph.audienceDescription.apiClients": "Requiere un cliente de API autenticado o un ámbito adecuado.",

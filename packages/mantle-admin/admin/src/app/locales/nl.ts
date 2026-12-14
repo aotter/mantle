@@ -180,8 +180,16 @@ export default {
   "developer.graph.audienceDescription.public": "Beschikbaar zonder inloggen.",
   "developer.graph.audienceDescription.members": "Elk ingelogd lid. Geen siterol vereist.",
   "developer.graph.audienceDescription.admin": "Een ingelogde beheerder.",
-  "developer.graph.audienceDescription.system":
-    "Wordt automatisch uitgevoerd door levenscyclus-, wachtrij- of planninggebeurtenissen.",
+  "developer.graph.pick": "Selecteer een knooppunt om te volgen",
+  "developer.graph.watched": "Bewaakte kolommen",
+  "developer.graph.condition": "Voorwaarde",
+  "developer.graph.possible": "Mogelijk schrijfpad",
+  "developer.graph.insert": "voegt toe aan",
+  "developer.graph.events": "Databasegebeurtenissen",
+  "developer.graph.databaseSummary":
+    "Als {source} aan de voorwaarde voldoet, wordt in dezelfde transactie een rij aan {target} toegevoegd.",
+  "developer.graph.scheduleSummary": "De host roept {target} aan volgens dit UTC-schema.",
+  "developer.graph.audienceDescription.system": "Geactiveerd door een databasegebeurtenis of een planning van de host.",
   "developer.graph.audienceDescription.storeOnly":
     "Wordt aangeroepen via de Store. Het manifest biedt geen HTTP- of MCP-ingang.",
   "developer.graph.audienceDescription.apiClients": "Vereist een geverifieerde API-client of passend bereik.",

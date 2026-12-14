@@ -144,7 +144,7 @@ function RelationCard({
       {title && title !== atom.name ? (
         <div className="mt-1 truncate ps-5 text-xs text-muted-foreground">{title}</div>
       ) : null}
-      <div className="mt-2 text-xs font-medium">{relationLabel(language, relation.kind)}</div>
+      <div className="mt-2 text-xs font-medium">{relationLabel(language, relation.kind, relation.pointer)}</div>
       <button
         type="button"
         onClick={() => onOpenManifest(relation.sourceId, relation.pointer)}

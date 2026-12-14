@@ -176,7 +176,16 @@ export default {
   "developer.graph.audienceDescription.public": "Tersedia tanpa masuk.",
   "developer.graph.audienceDescription.members": "Anggota mana pun yang sudah masuk. Peran situs tidak diperlukan.",
   "developer.graph.audienceDescription.admin": "Administrator yang masuk.",
-  "developer.graph.audienceDescription.system": "Berjalan otomatis dari peristiwa siklus hidup, antrean, atau jadwal.",
+  "developer.graph.pick": "Pilih simpul untuk ditelusuri",
+  "developer.graph.watched": "Kolom yang dipantau",
+  "developer.graph.condition": "Kondisi",
+  "developer.graph.possible": "Kemungkinan jalur penulisan",
+  "developer.graph.insert": "menyisipkan ke",
+  "developer.graph.events": "Peristiwa basis data",
+  "developer.graph.databaseSummary":
+    "Saat {source} memenuhi kondisi, satu baris disisipkan ke {target} dalam transaksi yang sama.",
+  "developer.graph.scheduleSummary": "Host memanggil {target} sesuai jadwal UTC ini.",
+  "developer.graph.audienceDescription.system": "Dipicu oleh peristiwa basis data atau jadwal host.",
   "developer.graph.audienceDescription.storeOnly":
     "Dipanggil melalui Store. Manifes tidak menyediakan titik masuk HTTP atau MCP.",
   "developer.graph.audienceDescription.apiClients": "Memerlukan klien API terautentikasi atau cakupan yang sesuai.",
