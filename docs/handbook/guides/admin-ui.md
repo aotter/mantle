@@ -70,6 +70,15 @@ Admin marks the active theme as both the `.dark` class and `data-theme="dark"` (
 
 Every other variable, including `--mantle-blue-*` and `--chrome-glass`, is internal and may change without notice.
 
+The default tokens follow `--primary`: borders, inputs, the `-foreground` text of tinted surfaces, the secondary, muted
+and hover surfaces, the focus ring, the sidebar and the background glow are mixed from it (in the dark scheme, whose
+surfaces are neutral greys, the focus ring and the sidebar's active item), so overriding `--primary` alone gives a
+consistent palette. The tinted ones use lighter shades of `--primary` that need CSS relative colour syntax; older
+browsers keep Mantle's blue for those. Override any token to take it out of that mix.
+
+Badges have `success`, `warning` and `info` variants beside `destructive`, written the same way: a tinted surface and
+coloured text, so the status tokens need no foreground.
+
 ## Eject a component
 
 `@aotter/mantle-admin` ships a [shadcn registry](https://ui.shadcn.com/docs/registry) of starting-point components for the `defineAdmin` slots. Ejecting copies one into your source: you own that file and edit it freely, while the hooks it calls (`@aotter/mantle-admin/hooks`) and the slot prop types (`@aotter/mantle-admin/app`) keep upgrading with the package. The registry is inside the installed package, so the copy matches the version you run and no registry host is involved (the shadcn CLI itself downloads from npm and needs network). Install from the package, in the app's root:

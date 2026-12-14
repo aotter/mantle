@@ -1,13 +1,18 @@
 :root {
   color-scheme: light;
+  /* Mantle's own blues: fixed base colours, read only through the semantic tokens below. */
   --mantle-blue-deep: #1a3062;
   --mantle-blue-mid: #345093;
   --mantle-blue-light: #4d6aac;
+  /* Two lighter shades of `--primary` for the tinted tokens: Mantle's blues here, derived from `--primary` by the
+     @supports rules at the end, so a changed `--primary` carries them. */
+  --mantle-primary-mid: var(--mantle-blue-mid);
+  --mantle-primary-light: var(--mantle-blue-light);
   --app-base: #f6f8fc;
   --chrome-glass: color-mix(in srgb, var(--app-base) 72%, transparent);
   --app-background:
-    radial-gradient(120% 85% at 50% -20%, color-mix(in srgb, var(--mantle-blue-light) 12%, transparent), transparent 58%),
-    radial-gradient(90% 70% at 100% 100%, color-mix(in srgb, var(--mantle-blue-mid) 7%, transparent), transparent 64%),
+    radial-gradient(120% 85% at 50% -20%, color-mix(in srgb, var(--mantle-primary-light) 12%, transparent), transparent 58%),
+    radial-gradient(90% 70% at 100% 100%, color-mix(in srgb, var(--mantle-primary-mid) 7%, transparent), transparent 64%),
     var(--app-base);
   --radius: 0.625rem;
   --background: rgb(247 249 253 / 72%);
@@ -18,16 +23,16 @@
   --popover-foreground: #172033;
   --primary: var(--mantle-blue-deep);
   --primary-foreground: #ffffff;
-  --secondary: color-mix(in srgb, var(--mantle-blue-light) 9%, white);
-  --secondary-foreground: var(--mantle-blue-deep);
-  --muted: color-mix(in srgb, var(--mantle-blue-light) 7%, white);
+  --secondary: color-mix(in srgb, var(--mantle-primary-light) 9%, white);
+  --secondary-foreground: var(--primary);
+  --muted: color-mix(in srgb, var(--mantle-primary-light) 7%, white);
   --muted-foreground: #596579;
-  --accent: color-mix(in srgb, var(--mantle-blue-mid) 13%, white);
-  --accent-foreground: var(--mantle-blue-deep);
+  --accent: color-mix(in srgb, var(--mantle-primary-mid) 13%, white);
+  --accent-foreground: var(--primary);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: color-mix(in srgb, var(--mantle-blue-deep) 14%, transparent);
-  --input: color-mix(in srgb, var(--mantle-blue-deep) 18%, transparent);
-  --ring: var(--mantle-blue-light);
+  --border: color-mix(in srgb, var(--primary) 14%, transparent);
+  --input: color-mix(in srgb, var(--primary) 18%, transparent);
+  --ring: var(--mantle-primary-light);
   --success: oklch(0.627 0.194 149.214);
   --warning: oklch(0.769 0.188 70.08);
   --info: oklch(0.623 0.214 259.815);
@@ -38,18 +43,19 @@
   --chart-5: oklch(0.769 0.188 70.08);
   --sidebar: rgb(250 252 255 / 72%);
   --sidebar-foreground: #172033;
-  --sidebar-primary: var(--mantle-blue-deep);
+  --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: color-mix(in srgb, var(--mantle-blue-mid) 9%, transparent);
-  --sidebar-accent-foreground: var(--mantle-blue-deep);
-  --sidebar-border: color-mix(in srgb, var(--mantle-blue-deep) 14%, transparent);
-  --sidebar-ring: var(--mantle-blue-light);
+  --sidebar-accent: color-mix(in srgb, var(--mantle-primary-mid) 9%, transparent);
+  --sidebar-accent-foreground: var(--primary);
+  --sidebar-border: color-mix(in srgb, var(--primary) 14%, transparent);
+  --sidebar-ring: var(--mantle-primary-light);
 }
 
 /* `:where` keeps this at the specificity of `.dark`, so an application's own `.dark {}` loaded later still wins */
 .dark,
 :where(:root[data-theme="dark"]) {
   color-scheme: dark;
+  --mantle-primary-light: var(--mantle-blue-light);
   --app-base: #171717;
   --chrome-glass: #202020;
   --app-background: var(--app-base);
@@ -70,7 +76,7 @@
   --destructive: oklch(0.704 0.191 22.216);
   --border: #404040;
   --input: #525252;
-  --ring: color-mix(in srgb, var(--mantle-blue-light) 76%, white);
+  --ring: color-mix(in srgb, var(--mantle-primary-light) 76%, white);
   --success: oklch(0.723 0.219 149.579);
   --warning: oklch(0.828 0.189 84.429);
   --info: oklch(0.707 0.165 254.624);
@@ -87,4 +93,19 @@
   --sidebar-accent-foreground: var(--foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+}
+
+/* The offsets reproduce Mantle's blues from the default `--primary` (`--mantle-blue-deep` light, `--mantle-blue-mid`
+   dark), so the default look is unchanged. A browser without relative colour syntax keeps the fixed blues above for
+   the tinted tokens; the rest follow `--primary` everywhere. */
+@supports (color: oklch(from red l c h)) {
+  :root {
+    --mantle-primary-mid: oklch(from var(--primary) calc(l + 0.1235) calc(c + 0.0221) calc(h + 0.99));
+    --mantle-primary-light: oklch(from var(--primary) calc(l + 0.2113) calc(c + 0.0167) calc(h + 0.95));
+  }
+
+  .dark,
+  :where(:root[data-theme="dark"]) {
+    --mantle-primary-light: oklch(from var(--primary) calc(l + 0.0877) calc(c - 0.0054) calc(h - 0.04));
+  }
 }

@@ -40,7 +40,7 @@
   }
 
   ::selection {
-    background: color-mix(in srgb, var(--mantle-blue-light) 34%, transparent);
+    background: color-mix(in srgb, var(--mantle-primary-light) 34%, transparent);
   }
 
   button:not(:disabled),
@@ -59,7 +59,7 @@
   }
 
   [data-slot="card"] {
-    box-shadow: 0 12px 36px color-mix(in srgb, var(--mantle-blue-deep) 6%, transparent);
+    box-shadow: 0 12px 36px color-mix(in srgb, var(--primary) 6%, transparent);
   }
 
   :is(.dark, :root[data-theme="dark"]) [data-slot="card"] {
