@@ -21,6 +21,11 @@ It loads no compiler, SQL parser or Node API.
 
 The schemaVersion 1 report contains:
 
+- `manifestCounts` gives the number of compiled `schemas`, `views`, `procedures`
+  and `triggers` across the application. Each Trigger counts once, including
+  database events and schedules. These totals are independent of what a caller
+  can see. Older reports omit the field, so treat missing totals as unknown.
+  Counts do not affect target hashes or `--diff`.
 - `access`: `plan.access.userFields`, mapping every user field, inferred from a
   `scope` or `restrict` or [declared](authorization.md#declared-user-fields) by a
   `UserField`, to its type, multiplicity and optional enum, and a declaration's
