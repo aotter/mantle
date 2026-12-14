@@ -139,15 +139,6 @@ test("CLI JSON equals describeApp and --diff writes nothing into the project", a
     );
     const json = execFileSync("node", [cli, "describe", "bun-sqlite", manifest], { cwd: dir, encoding: "utf8" });
     expect(JSON.parse(json)).toEqual(report);
-    const inspection = execFileSync("node", [cli, "describe", "bun-sqlite", manifest], {
-      cwd: dir,
-      encoding: "utf8",
-      env: { ...process.env, MANTLE_DESCRIBE_COUNTS: "1" },
-    });
-    expect(JSON.parse(inspection)).toEqual({
-      ...report,
-      manifestCounts: { schemas: 3, views: 7, procedures: 3, triggers: 2 },
-    });
     expect(await readdir(dir)).toEqual([]);
     await writeFile(join(dir, "old.json"), json);
     expect(
@@ -554,14 +545,14 @@ test("targetHash formula v1 keeps its literal values, and the saved v1 report ca
   }
 });
 
-test("the saved v1 report equals today's report and diffApp reads it in both directions", async () => {
+test("only declaration counts extend the saved v1 report and diffApp reads both directions", async () => {
   const report = JSON.parse(JSON.stringify(await describeApp(await fixture()))),
     saved = await savedV1();
   expect(saved.schemaVersion).toBe(1);
   expect("targetHashVersion" in saved).toBe(false);
-  expect(report).toEqual(saved);
-  // Byte-identical, key order included: describe's output for an app without GET View Triggers is 0.2.2's.
-  expect(JSON.stringify(report)).toBe(JSON.stringify(saved));
+  const { manifestCounts, ...legacy } = report;
+  expect(manifestCounts).toEqual({ schemas: 3, views: 7, procedures: 3, triggers: 2 });
+  expect(JSON.stringify(legacy)).toBe(JSON.stringify(saved));
   expect(diffApp(saved, saved)).toEqual([]);
   expect(diffApp(saved, report)).toEqual([]);
   expect(diffApp(report, saved)).toEqual([]);
