@@ -33,8 +33,10 @@ registry facts that such work would read.
 > changed, and a non-English `title` or `description` edit moved no pin, both found and fixed only in review
 > (#2176).
 >
-> Consequences now: for an application without a GET View Trigger, describe output and the generated
-> `access-targets.ts` are byte-identical to 0.2.2's. Adding a GET View Trigger changes the `targetHash` of every target
+> As of #2283, v1 reports add `manifestCounts` for schemas, views, procedures and triggers (including database
+> events and schedules). Older reports omit it. Counts do not participate in target hashes or permission diffs.
+> For an application without a GET View Trigger, the remaining fields and generated `access-targets.ts`
+> are byte-identical to 0.2.2's. Adding a GET View Trigger changes the `targetHash` of every target
 > that lists it in `triggers` (`view:<name>`, the built-in `rest:GET /api/views/<name>`, Admin's `admin:GET /developer/views/:name` and its own `rest:GET` target), as an http Trigger changes its Procedure's, and its `rest:GET` entry is pinned
 > by the same formula, so a changed path
 > template, path-parameter binding, View SQL, `requires` or `restrict` moves that pin (fail-closed). A path-only move

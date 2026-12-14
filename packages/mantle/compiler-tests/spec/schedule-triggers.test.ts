@@ -183,6 +183,7 @@ spec:
     // Zero targetHash or surface pollution (send-digest is schedule-only and must not become rest/public)
     expect(nextDesc.targets).toEqual(baseDesc.targets);
     expect(nextDesc.schemaVersion).toBe(1);
+    expect(nextDesc.manifestCounts?.triggers).toBe(4); // HTTP and three schedules, including the TTL sweep
     expect(nextDesc.schedules).toEqual({
       "close-stale": {
         cron: "0 3 * * 1",

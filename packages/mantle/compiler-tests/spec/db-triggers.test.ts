@@ -1028,6 +1028,7 @@ describe("ADR-0048: describe, writer-scoped targetHash, and Developer Console", 
     expect(nextCompiled.ok).toBe(true);
     if (!nextCompiled.ok) return;
     const nextDesc = await describeApp(nextCompiled.plan);
+    expect(nextDesc.manifestCounts?.triggers).toBe(3); // HTTP, MCP and one database event
 
     // Structural metadata present, no raw SQL leaked anywhere in describe JSON
     expect(nextDesc.transitionChecks).toEqual({ orders: ["closed-is-terminal"] });
