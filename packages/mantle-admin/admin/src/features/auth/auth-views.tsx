@@ -10,7 +10,7 @@ import { t } from "../../app/i18n";
 import { authMethodsQueryOptions } from "../../lib/queries";
 import { ErrorBox, PageHeader, SectionCard } from "../../ui/page";
 
-import { AdminAuthCard, GateError, GateLoading } from "./gate-views";
+import { AdminAuthCard, GateError, GateLoading, usePublicSiteBrand } from "./gate-views";
 import { Slot } from "../../app/slots";
 import type { SignInMethod, SignInProps } from "../../app/slot-props";
 
@@ -65,6 +65,16 @@ export function SignInView(): React.ReactElement {
   const oauthQuery = signedOAuthQuery(window.location.search);
 
   const methods = useQuery<SignInMethod[]>(authMethodsQueryOptions());
+  // the tab says which site this sign-in is for, once its name is known
+  const siteName = usePublicSiteBrand()?.name;
+  React.useEffect(() => {
+    if (!siteName) return;
+    const before = document.title;
+    document.title = `${t(language, "auth.signIn.title")} · ${siteName}`;
+    return () => {
+      document.title = before;
+    };
+  }, [language, siteName]);
 
   return (
     <AdminAuthCard placement="sign-in">

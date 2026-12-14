@@ -594,6 +594,7 @@ export function admin<Env, Database, Handlers = never>(
     const path = new URL(request.url).pathname;
     if (path === SITE_THEME_PATH) return siteTheme(request, env, options);
     if (path === SITE_ICON_PATH) return siteIcon(request, env, options);
+    if (path === SITE_BRAND_PATH) return siteBrand(request, env, options);
     return path === ADMIN_API_BASE || path.startsWith(ADMIN_API_BASE + "/") ? api(request, env, ctx) : undefined;
   };
 }
@@ -634,17 +635,47 @@ async function siteIcon<Env, Database>(
     return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
   let location = "/admin/favicon.svg";
   try {
-    if (options.site) {
-      const { logo, icons } = await options.site(options.db(env), { kind: "anonymous" }).read();
-      location =
-        logo?.url ??
-        icons.find(icon => icon.sizes?.includes("64x64") && !icon.theme)?.src ??
-        icons.find(icon => !icon.theme)?.src ??
-        location;
-    }
+    if (options.site) location = iconOf(await options.site(options.db(env), { kind: "anonymous" }).read()) ?? location;
   } catch {
     // Admin's own icon rather than a broken one; a later load reads again
   }
   return new Response(null, { status: 302, headers: { location, "cache-control": "no-cache" } });
+}
+/** The site's icon: its logo, else the deployment's 64×64 icon without a colour scheme, else its first without one. */
+function iconOf({ logo, icons }: Pick<Awaited<ReturnType<MantleSite["read"]>>, "logo" | "icons">): string | undefined {
+  return (
+    logo?.url ??
+    icons.find(icon => icon.sizes?.includes("64x64") && !icon.theme)?.src ??
+    icons.find(icon => !icon.theme)?.src
+  );
+}
+/**
+ * The site's name and icon, public and answered before admission, so the pages shown before sign-in say which site they
+ * belong to (ADR-0050): `{ name, icon }`, each `null` when unknown (no site; a failed read answers 503).
+ */
+const SITE_BRAND_PATH = `${ADMIN_API_BASE}/site-brand`;
+async function siteBrand<Env, Database>(
+  request: Request,
+  env: Env,
+  options: Pick<Options<Env, Database>, "db" | "site">,
+): Promise<Response> {
+  const headers = { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff" };
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+  let body: { name: string | null; icon: string | null } = { name: null, icon: null },
+    status = 200;
+  try {
+    if (options.site) {
+      const config = await options.site(options.db(env), { kind: "anonymous" }).read();
+      body = { name: config.brand || null, icon: iconOf(config) ?? null };
+    }
+  } catch {
+    // the pages before sign-in show no brand rather than failing; a later load reads again
+    status = 503;
+  }
+  return new Response(request.method === "HEAD" ? null : JSON.stringify(body), {
+    status,
+    headers: { ...headers, "cache-control": status === 200 ? "no-cache" : "no-store" },
+  });
 }
 export { adminShell } from "./shell.js";

@@ -1470,6 +1470,50 @@ test("the site theme stylesheet is public, read as an anonymous caller, and reva
   expect(await empty.text()).toBe("");
 });
 
+test("the site brand is public: the stored name and the site's icon, for the pages before sign-in (ADR-0050)", async () => {
+  const callers: Caller[] = [];
+  let read: () => Promise<unknown> = async () => ({
+    brand: "Recipes",
+    logo: { asset: "a", url: "https://media.app.test/logo.png" },
+    icons: [{ src: "/brand/icon.svg" }],
+  });
+  const fetch = adminFunction(metadata, [], [], {
+    db: () => ({}),
+    caller: () => {
+      throw Error("the brand resolves no caller");
+    },
+    site: (_db, caller) => {
+      callers.push(caller);
+      return { read: () => read() } as never;
+    },
+  });
+  const get = (method = "GET") => fetch(new Request("https://app.test/admin/api/site-brand", { method }), {});
+  const res = (await get())!;
+  expect([res.status, res.headers.get("cache-control"), await res.json()]).toEqual([
+    200,
+    "no-cache",
+    { name: "Recipes", icon: "https://media.app.test/logo.png" },
+  ]);
+  expect(callers).toEqual([{ kind: "anonymous" }]);
+  expect(await (await get("HEAD"))!.text()).toBe("");
+  expect((await get("POST"))!.status).toBe(405);
+  read = async () => ({ brand: "Recipes", logo: null, icons: [{ src: "/brand/dark.png", theme: "dark" }] });
+  expect(await (await get())!.json()).toEqual({ name: "Recipes", icon: null });
+  read = async () => {
+    throw Error("down");
+  };
+  const failed = (await get())!;
+  expect([failed.status, failed.headers.get("cache-control"), await failed.json()]).toEqual([
+    503,
+    "no-store",
+    { name: null, icon: null },
+  ]);
+  const bare = adminFunction(metadata, [], [], { db: () => ({}), caller: () => admin });
+  expect(await (await bare(new Request("https://app.test/admin/api/site-brand"), {}))!.json()).toEqual({
+    name: null,
+    icon: null,
+  });
+});
 test("the site icon is public: the stored logo, else the deployment's icon, else Admin's (ADR-0050)", async () => {
   const callers: Caller[] = [];
   let logo: { asset: string; url: string } | null = { asset: "a", url: "https://media.app.test/logo.png" },

@@ -78,8 +78,10 @@ describe("sign-in", () => {
       getItem: (key: string) => key === "cms.preference.language" ? "zh-TW" : null,
       setItem: () => undefined,
     });
+    // the pages before sign-in read the site's public brand, so they render inside the console's QueryClient
     const html = renderToStaticMarkup(
-      createElement(AuthPreferences, { initialLanguage: readInitialLanguage() }, createElement(AccessDeniedView, { login: "MrCorn" })),
+      createElement(QueryClientProvider, { client: new QueryClient() },
+        createElement(AuthPreferences, { initialLanguage: readInitialLanguage() }, createElement(AccessDeniedView, { login: "MrCorn" }))),
     );
     expect(html).toContain("使用者：MrCorn");
     expect(html).not.toContain("GitHub:");
