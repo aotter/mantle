@@ -111,9 +111,10 @@ fast at a realistic volume, and no hot path scans a table that grows.
 
 - **Data:** seed an isolated local database, never a shared or production one,
   with data shaped like real use: several owners and roles, every state, long
-  text where fields allow it, and more than one page of results everywhere. Size
-  the largest tables at 100,000 rows or 10 times the expected first-year volume,
-  whichever is larger. Seed with SQL straight into that database, setting the
+  text where fields allow it, and more than one page of results everywhere.
+  Grow the largest tables in tenfold steps from 1,000 to 10,000 to 100,000 rows.
+  Continue to 10 times the expected first-year volume if that is larger.
+  Seed with SQL straight into that database, setting the
   native columns as [reserved entry columns](../reference/schema.md#reserved-entry-columns)
   describes: it is test data, not an application write. Seed the database the
   app's local dev server uses, not the one a test harness creates and throws
@@ -124,16 +125,17 @@ fast at a realistic volume, and no hot path scans a table that grows.
   the application uses, as each role. The app's local test harness already
   starts it on a fresh database, signs each role in and calls routes and MCP
   tools as that role ([local HTTP checks](local-testing.md#what-smoke-covers)).
-  Record typical and slow-tail latency and
-  rows read, then run concurrent writers wherever contention matters. A business
+  At each size, repeat the same workload and compare p50, p95 and rows read.
+  Then run concurrent writers wherever contention matters. A business
   rule that breaks under concurrency (oversell, double approval, lost update) is
   a correctness defect, not a performance finding: fix it first.
 - **Aim:** hot reads stay in the tens of milliseconds locally at seeded volume,
   and their cost does not grow with table size.
 - **Repair in this order:**
-  1. Read the native query plan of each hot path, using the SQL in its generated
-     query module under `generated/` against the seeded database; a full scan of a
-     growing table is a finding.
+  1. Inspect the native query plan for each hot path and every View against the
+     seeded database. Use the complete SQL from its query module under `generated/`,
+     including correlated subqueries. Flag a full scan of a growing table even
+     when timings look fast at a small size.
   2. Add the index that serves it in the Schema's `indexes`
      ([indexes](../reference/schema.md#indexes-checks-and-search))
      together with a native migration ([database changes](../cloudflare/deploy-and-operate.md#install-and-change-schemas)).
