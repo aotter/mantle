@@ -41,6 +41,12 @@ test("describe is deterministic, uses MCP names, reports access without SQL or r
   };
   expect(await describeApp(reversed)).toEqual(a);
   expect(a.schemaVersion).toBe(1);
+  expect(a.manifestCounts).toEqual({
+    schemas: Object.keys(plan.schemas).length,
+    views: Object.keys(plan.views).length,
+    procedures: Object.keys(plan.procedures).length,
+    triggers: Object.keys(plan.triggers).length,
+  });
   const unguarded = copy(plan);
   delete unguarded.views["notes-list"].requires;
   expect(target(await describeApp(unguarded), "view:notes-list").requires.all).toContain("ctx.admin");

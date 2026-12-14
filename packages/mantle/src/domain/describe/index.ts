@@ -71,6 +71,8 @@ export interface DescribedSchedule {
 
 export interface AppDescription {
   schemaVersion: 1;
+  /** Compiled declarations before caller filtering. Absent from older descriptions. */
+  manifestCounts?: { schemas: number; views: number; procedures: number; triggers: number };
   /** Every user field, declared or inferred; a `UserField` declaration adds its `description`. */
   access: Readonly<Record<string, UserFieldSpec & { description?: LocalizedText }>>;
   targets: DescribeTarget[];
@@ -186,6 +188,12 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
   return JSON.parse(
     canonical({
       schemaVersion: 1,
+      manifestCounts: {
+        schemas: Object.keys(plan.schemas).length,
+        views: Object.keys(plan.views).length,
+        procedures: Object.keys(plan.procedures).length,
+        triggers: Object.keys(plan.triggers).length,
+      },
       access,
       targets,
       ...(Object.keys(transitionChecks).length ? { transitionChecks } : {}),

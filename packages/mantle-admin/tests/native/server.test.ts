@@ -665,6 +665,21 @@ test("Admin navigation, bootstrap and developer metadata hide unauthorized targe
   expect(
     (await (await omitted(new Request("https://app.test/admin/api/collections"), {}))!.json()).collections,
   ).toEqual(collections);
+  for (const inspect of [false, true]) {
+    const inspectAdmin = adminFunction(data, views, operations, {
+      db: () => {
+        throw Error("metadata provider");
+      },
+      caller: () => admin,
+      authorize: target => target.name === "visible",
+      allowFullManifest: async caller => inspect && caller.subject === admin.subject,
+    });
+    const get = async (path: string) => (await inspectAdmin(new Request("https://app.test/admin/api" + path), {}))!;
+    expect(await (await get("/developer-console")).json()).toEqual(inspect ? data.developerConsole : developer);
+    expect((await (await get("/bootstrap")).json()).collections).toEqual(bootstrap.collections);
+    for (const path of ["/views/hidden", "/developer/views/hidden", "/views/hidden/export"])
+      expect((await get(path)).status).toBe(403);
+  }
   // generated output loads the snapshot on the developer-console request only; the response is the same
   let loads = 0;
   const lazy = {
