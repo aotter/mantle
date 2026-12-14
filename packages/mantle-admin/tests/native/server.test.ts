@@ -1428,3 +1428,44 @@ test("GET /admin and GET /members resolve options.identity.directory once per re
   expect((await deniedFetch(new Request("https://app.test/admin/api/members"), {}))!.status).toBe(403);
   expect(directoryCalls).toBe(2);
 });
+
+test("the site theme stylesheet is public, read as an anonymous caller, and revalidated by ETag (ADR-0050)", async () => {
+  const callers: Caller[] = [];
+  let fail = false;
+  const fetch = adminFunction(metadata, [], [], {
+    db: () => ({}),
+    caller: () => {
+      throw Error("the stylesheet resolves no caller");
+    },
+    site: (_db, caller) => {
+      callers.push(caller);
+      return {
+        read: async () => {
+          if (fail) throw Error("down");
+          return { theme: { light: { primary: "#0f766e" }, radius: "0.5rem" } };
+        },
+      } as never;
+    },
+  });
+  const get = (headers: Record<string, string> = {}, method = "GET") =>
+    fetch(new Request("https://app.test/admin/api/site-theme.css", { method, headers }), {});
+  const res = (await get())!;
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("text/css; charset=utf-8");
+  expect(res.headers.get("cache-control")).toBe("no-cache");
+  expect(await res.text()).toBe(
+    ':root:not(.dark):not([data-theme="dark"]){--primary:#0f766e;}\n:root:root{--radius:0.5rem;}',
+  );
+  expect(callers).toEqual([{ kind: "anonymous" }]);
+  expect((await get({ "if-none-match": res.headers.get("etag")! }))!.status).toBe(304);
+  expect((await get({}, "POST"))!.status).toBe(405);
+  fail = true;
+  const down = (await get())!;
+  expect(down.status).toBe(503);
+  expect(await down.text()).toBe("");
+  // a service without the site capability answers an empty sheet
+  const bare = adminFunction(metadata, [], [], { db: () => ({}), caller: () => admin });
+  const empty = (await bare(new Request("https://app.test/admin/api/site-theme.css"), {}))!;
+  expect(empty.status).toBe(200);
+  expect(await empty.text()).toBe("");
+});

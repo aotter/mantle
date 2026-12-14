@@ -9,12 +9,30 @@ import { Input } from "@aotter/mantle-ui/kit";
 import { Textarea } from "@aotter/mantle-ui/kit";
 import { Skeleton } from "@aotter/mantle-ui/kit";
 import { ErrorBox, FormActionBar, OperationErrorBox, PageHeader, SectionCard } from "../../ui/page";
+import type { SiteTheme } from "@aotter/mantle/site";
+import { ThemeSettings, cleanTheme, reloadSiteTheme } from "./theme-settings";
 
 interface SiteSettings {
   brand: string;
   title: string;
   description: string;
+  theme: SiteTheme;
 }
+
+/** The form: the settings, with the theme always an object. */
+interface SettingsForm {
+  brand: string;
+  title: string;
+  description: string;
+  theme: SiteTheme;
+}
+
+const toForm = (settings: SiteSettings): SettingsForm => ({
+  brand: settings.brand,
+  title: settings.title,
+  description: settings.description,
+  theme: settings.theme ?? {},
+});
 
 export function SettingsView(): React.ReactElement {
   const { language } = usePreferences();
@@ -23,20 +41,22 @@ export function SettingsView(): React.ReactElement {
     queryKey: ["site-settings"],
     queryFn: () => api.get<SiteSettings>("/site-settings"),
   });
-  const [form, setForm] = React.useState<SiteSettings | null>(null);
+  const [form, setForm] = React.useState<SettingsForm | null>(null);
   React.useEffect(() => {
-    if (query.data) setForm(query.data);
+    if (query.data) setForm(toForm(query.data));
   }, [query.data]);
 
   const save = useMutation({
-    mutationFn: (next: SiteSettings) => api.patch<SiteSettings | { ok: true }>("/site-settings", next),
+    mutationFn: (next: SettingsForm) =>
+      api.patch<SiteSettings | { ok: true }>("/site-settings", { ...next, theme: cleanTheme(next.theme) }),
     onSuccess: data => {
+      reloadSiteTheme();
       void queryClient.invalidateQueries({ queryKey: ["site"] });
       if ("ok" in data) {
         void queryClient.invalidateQueries({ queryKey: ["site-settings"] });
       } else {
         queryClient.setQueryData(["site-settings"], data);
-        setForm(data);
+        setForm(toForm(data));
       }
     },
   });
@@ -47,7 +67,7 @@ export function SettingsView(): React.ReactElement {
   const dirty = !sameSettings(form, query.data);
   const saved = save.isSuccess && !dirty;
 
-  function change(key: keyof SiteSettings, value: string): void {
+  function change<K extends keyof SettingsForm>(key: K, value: SettingsForm[K]): void {
     save.reset();
     setForm(current => (current ? { ...current, [key]: value } : current));
   }
@@ -75,6 +95,11 @@ export function SettingsView(): React.ReactElement {
             onChange={event => change("description", event.target.value)}
           />
         </Field>
+      </SectionCard>
+
+      <SectionCard className="grid max-w-5xl gap-4">
+        <SectionIntro title={t(language, "settings.themeSection")} body={t(language, "settings.themeSectionBody")} />
+        <ThemeSettings theme={form.theme} onChange={theme => change("theme", theme)} />
       </SectionCard>
 
       <FormActionBar
@@ -124,6 +149,8 @@ function Field({
   );
 }
 
-function sameSettings(a: SiteSettings, b: SiteSettings | undefined): boolean {
-  return Boolean(b) && Object.keys(a).every(key => a[key as keyof SiteSettings] === b![key as keyof SiteSettings]);
+function sameSettings(a: SettingsForm, b: SiteSettings | undefined): boolean {
+  const comparable = (form: SettingsForm) =>
+    JSON.stringify([form.brand, form.title, form.description, cleanTheme(form.theme ?? {})]);
+  return Boolean(b) && comparable(a) === comparable(toForm(b!));
 }

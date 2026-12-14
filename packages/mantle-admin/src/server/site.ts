@@ -3,10 +3,12 @@ import { json, type Context, type Options, type Route, type IdentityMethods } fr
 import { ContractError } from "@aotter/mantle/contracts";
 import { roleName } from "@aotter/mantle/internal/user-fields";
 import { mediaError, mediaItem } from "@aotter/mantle/media";
-const settings = ({ brand, title, description }: { brand: string; title: string; description: string }) => ({
+import type { MantleSite } from "@aotter/mantle/site";
+const settings = ({ brand, title, description, theme }: Awaited<ReturnType<MantleSite["read"]>>) => ({
   brand,
   title,
   description,
+  theme,
 });
 const adminInfo = ({
   id,

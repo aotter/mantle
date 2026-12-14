@@ -106,6 +106,15 @@ async function scenario(site: any, dbRead: (sql: string) => Promise<any[]>) {
   await expect(site.updateSettings({ title: "x".repeat(201) })).rejects.toMatchObject({
     code: "INPUT_VALIDATION_FAILED",
   });
+  // ADR-0050: the theme is stored whole, checked first, and removed with null
+  expect(before.theme).toEqual({});
+  const theme = { light: { primary: "#0f766e" }, dark: { primary: "#2dd4bf" }, radius: "0.5rem", font: "serif" };
+  expect((await site.updateSettings({ theme })).theme).toEqual(theme);
+  await expect(site.updateSettings({ theme: { light: { primary: "red" } } })).rejects.toMatchObject({
+    code: "INPUT_VALIDATION_FAILED",
+  });
+  expect((await site.updateSettings({ title: "Kept" })).theme).toEqual(theme);
+  expect((await site.updateSettings({ theme: null })).theme).toEqual({});
   const mem = memoryStorage(),
     media = site.media(mem.storage);
   await expect(media.createUpload({ ...upload, purpose: "other" })).rejects.toMatchObject({
@@ -425,6 +434,7 @@ test("site and media projections preserve the Admin SPA envelope and null conven
       canonicalLocale: null,
       icons: [],
       media: { purposes: [] },
+      theme: {},
     },
     {
       origin: "https://app.test",

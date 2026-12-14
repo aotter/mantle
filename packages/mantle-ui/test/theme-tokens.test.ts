@@ -45,7 +45,8 @@ test("the shipped theme.css is only the @theme mapping and references defined to
   const theme = read("../dist/kit/theme.css")
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .trim();
-  expect(theme).toMatch(/^@theme inline \{[^{}]*\}$/);
+  // the fonts in a plain @theme block (runtime variables), the token mapping inline
+  expect(theme).toMatch(/^@theme \{\s*--font-sans:[^{}]*--font-mono:[^{}]*\}\s*@theme inline \{[^{}]*\}$/);
   const defined = new Set(names(read("../dist/kit/tokens.css")));
   const used = [...theme.matchAll(/var\((--[\w-]+)\)/g)].map(m => m[1]!);
   expect(used.length).toBeGreaterThan(0);

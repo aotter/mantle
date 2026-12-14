@@ -110,6 +110,10 @@ wrote through the app's own Views with HTTP Triggers (`mantle help trigger`).
 | `POST /admin/invitations` | Body `{ email, role }`; invites an administrator by email. Returns `{ ok, userId, emailSent }`. |
 | `DELETE /admin/invitations/{id}` | Revokes an invitation nobody has signed in to yet (otherwise 409). |
 
+With the `site` option, one `GET` route answers any caller, before the session check, because the shell needs it on the
+sign-in page ([site theme](admin-ui.md#site-theme)): `/site-theme.css`, the stored theme as a stylesheet
+(`Cache-Control: no-cache` with an ETag; an empty sheet without a site).
+
 Entry create/read/patch/transitions return
 `{ collection, entry, parentEntryId, parentEntryTitle, related }`; the entry has
 `{ id, collection, locale, status, version, data, created_at, updated_at }`. On a Schema with
@@ -480,8 +484,9 @@ export default defineAdmin(admin, {
 ```
 
 Your colours reach these pages the same way as the console's: they use the [public tokens](admin-ui.md) your stylesheet
-overrides. Core's own consent and connected-apps pages, for a service without Admin, run no React; give them the same
-name, logo and primary colour through [`authRoutes`' `brand`](oauth.md#brand).
+overrides, and the [site theme](admin-ui.md#site-theme), which is read before sign-in. Core's own consent and
+connected-apps pages, for a service without Admin, run no React; give them the same name, logo and primary colour
+through [`authRoutes`' `brand`](oauth.md#brand).
 
 ### Components that also render in an MCP host
 
