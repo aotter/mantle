@@ -155,6 +155,44 @@ describe("layoutComponents", () => {
     expect(positions.get("Schema:records")!.x).toBeLessThan(positions.get("View:standalone")!.x);
   });
 
+  it("groups entries, nests both events once and keeps a shared history and TTL sweep clear", () => {
+    const graph: DeveloperConsoleSnapshot["graph"] = { atoms: [], relations: [] };
+    for (const name of ["orders", "history", "codes"]) {
+      graph.atoms.push({ id: "Schema:" + name, kind: "Schema", name, title: null });
+    }
+    graph.atoms.push({ id: "View:list", kind: "View", name: "list", title: null });
+    for (const name of ["confirm", "internal"]) {
+      graph.atoms.push({ id: "Procedure:" + name, kind: "Procedure", name, title: null });
+    }
+    const edge = (kind: "trigger-target" | "lifecycle-source", sourceId: string, targetId: string) =>
+      graph.relations.push({ id: sourceId + targetId, sourceId, targetId, kind, pointer: "", value: "" });
+    for (const [name, transport, target] of [
+      ["clear", "schedule", "Schema:codes"], ["assistant", "mcp", "Procedure:confirm"],
+      ["web", "http", "Procedure:confirm"], ["insert", "database", "Schema:history"],
+      ["update", "database", "Schema:history"],
+    ] as const) {
+      const id = "Trigger:" + name;
+      graph.atoms.push({ id, kind: "Trigger", name, title: null, transport });
+      edge("trigger-target", id, target);
+      if (transport === "database") edge("lifecycle-source", "Schema:orders", id);
+    }
+    const positions = layoutComponents(graph);
+    const at = (id: string) => positions.get(id)!;
+    expect(positions.size).toBe(graph.atoms.length);
+    expect(at("Trigger:web").y).toBeLessThan(at("Trigger:assistant").y);
+    expect(at("Trigger:assistant").y).toBeLessThan(at("Trigger:clear").y);
+    expect(at("Trigger:clear").y).toBeGreaterThan(at("Procedure:internal").y);
+    for (const name of ["insert", "update"]) {
+      const event = at("Trigger:" + name);
+      expect(event.x).toBeGreaterThan(at("Schema:orders").x);
+      expect(event.x).toBeLessThan(at("View:list").x);
+      expect(event.y).toBeGreaterThan(at("Schema:orders").y);
+      expect(event.y).toBeLessThan(at("Schema:history").y);
+    }
+    const rows = ["Schema:orders", "Trigger:insert", "Trigger:update", "Schema:history", "Schema:codes"].map(id => at(id).y);
+    for (let i = 1; i < rows.length; i++) expect(rows[i]! - rows[i - 1]!).toBeGreaterThanOrEqual(50);
+  });
+
   it("keeps each chain on one row", () => {
     const graph: DeveloperConsoleSnapshot["graph"] = {
       atoms: [

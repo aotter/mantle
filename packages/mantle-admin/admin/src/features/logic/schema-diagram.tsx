@@ -207,6 +207,7 @@ function SchemaDiagramCanvas({
       onNodeDoubleClick={(_, node) => onOpen(node.id)}
       onPaneClick={() => select(null)}
       nodesConnectable={false}
+      nodesDraggable={false}
       onlyRenderVisibleElements
       fitView
       fitViewOptions={{ padding: 0.08, maxZoom: 1 }}

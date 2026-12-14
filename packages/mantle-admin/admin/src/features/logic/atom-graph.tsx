@@ -468,7 +468,7 @@ export function AtomGraph({
             maxZoom={1.8}
             deleteKeyCode={null}
             nodesConnectable={false}
-            nodesDraggable
+            nodesDraggable={false}
             onNodeClick={(_, node) => {
               if (atomsById.has(node.id)) moveAlongTrace(node.id);
             }}
@@ -532,11 +532,23 @@ function layoutGraph(
   language: AdminLanguage,
   schemas: readonly DeveloperSchemaModel[],
 ): { nodes: Node[]; edges: Edge[] } {
-  const { positions, columns } = layoutColumns(graph);
+  const { positions, columns, groups, eventCount, lanes } = layoutColumns(graph);
   const ttl = new Set(schemas.filter(s => s.ttl).map(s => `Schema:${s.name}`));
-  const column = new Map(graph.atoms.map(atom => [atom.id, wiringColumn[lane(atom)]]));
+  const schemaWidth = wiringNode.width + (eventCount ? indent : 0);
   return {
     nodes: [
+      ...groups.map(({ label, count, y }) => ({
+        id: "Group:" + label,
+        type: "column",
+        position: { x: 0, y },
+        data: { label, count, group: true },
+        style: { width: wiringNode.width, height: 24 },
+        selectable: false,
+        draggable: false,
+        focusable: false,
+        connectable: false,
+        zIndex: -1,
+      })),
       ...columns.map(
         ({ kind, x, count }) =>
           ({
@@ -544,16 +556,15 @@ function layoutGraph(
             type: "column",
             position: { x, y: -56 },
             data: {
-              label:
-                kind === "Event"
-                  ? t(language, "developer.graph.events")
-                  : t(
-                      language,
-                      `developer.wiring.column.${kind.toLowerCase() as "trigger" | "procedure" | "schema" | "view"}`,
-                    ),
+              label: t(
+                language,
+                `developer.wiring.column.${kind.toLowerCase() as "trigger" | "procedure" | "schema" | "view"}`,
+              ),
               count,
+              eventLabel:
+                kind === "Schema" && eventCount ? t(language, "developer.graph.events") + " " + eventCount : undefined,
             },
-            style: { width: wiringNode.width, height: 32 },
+            style: { width: kind === "Schema" ? schemaWidth : wiringNode.width, height: 32 },
             selectable: false,
             draggable: false,
             connectable: false,
@@ -577,8 +588,17 @@ function layoutGraph(
           id: atom.id,
           type: "atom",
           position: positions.get(atom.id) ?? { x: 0, y: 0 },
-          data: { atom, title, language, ttl: ttl.has(atom.id) },
-          style: { width: wiringNode.width, height: wiringNode.height },
+          data: {
+            atom,
+            title,
+            language,
+            grouped: groups.length > 0 && lane(atom) === "Trigger",
+            ttl: ttl.has(atom.id),
+          },
+          style: {
+            width: atom.kind === "Schema" ? schemaWidth : wiringNode.width,
+            height: lane(atom) === "Event" ? eventHeight : wiringNode.height,
+          },
           ariaLabel: `${atomKindLabel(language, atom.kind)} ${atom.name}`,
         } satisfies Node;
       }),
@@ -586,8 +606,13 @@ function layoutGraph(
     // Edges leave a node on the side that faces the other end: right to left along the columns, left to right for a
     // View reading the Schema column before it, and right to right within one column.
     edges: graph.relations.map(relation => {
-      const from = column.get(relation.sourceId) ?? 0,
-        to = column.get(relation.targetId) ?? 0;
+      const from = wiringColumn[lanes.get(relation.sourceId) ?? "Trigger"];
+      const to = wiringColumn[lanes.get(relation.targetId) ?? "Trigger"];
+      const child = relation.kind === "lifecycle-source" && lanes.get(relation.targetId) === "Event";
+      const reference =
+        relation.kind === "schema-reference" &&
+        lanes.get(relation.sourceId) === "Schema" &&
+        lanes.get(relation.targetId) === "Schema";
       const reads =
         relation.kind === "view-source" ||
         relation.kind === "schema-reference" ||
@@ -596,8 +621,8 @@ function layoutGraph(
         id: relation.id,
         source: relation.sourceId,
         target: relation.targetId,
-        sourceHandle: from > to ? "l" : "r",
-        targetHandle: from < to ? "l" : "r",
+        sourceHandle: reference ? "ref" : child ? "child" : from > to ? "l" : "r",
+        targetHandle: reference ? "ref" : child || from < to ? "l" : "r",
         type: "wire",
         data: { kind: relation.kind, label: relationLabel(language, relation.kind, relation.pointer), opacity: 1 },
         ariaLabel: `${relationLabel(language, relation.kind, relation.pointer)}: ${relation.sourceId} to ${relation.targetId}`,
@@ -613,8 +638,10 @@ function layoutGraph(
   };
 }
 
+const indent = 32;
+const eventHeight = 40;
 const wiringNode = { width: 236, height: 50 };
-const wiringColumn = { Trigger: 0, Procedure: 1, Schema: 2, Event: 3, View: 4 } as const;
+const wiringColumn = { Trigger: 0, Procedure: 1, Schema: 2, Event: 2, View: 3 } as const;
 type Lane = keyof typeof wiringColumn;
 function lane(atom: DeveloperAtom): Lane {
   return atom.transport === "database" ? "Event" : atom.kind;
@@ -628,8 +655,11 @@ const wiringKindAccent = {
 const wiringKindIcon = { Trigger: Zap, Procedure: Workflow, Schema: Database, View: Eye } as const;
 const wiringKindColor = { Trigger: "#f43f5e", Procedure: "#f59e0b", Schema: "#3b82f6", View: "#8b5cf6" } as const;
 
-type AtomGraphNode = Node<{ atom: DeveloperAtom; title: string; language: AdminLanguage; ttl: boolean }, "atom">;
-type ColumnGraphNode = Node<{ label: string; count: number }, "column">;
+type AtomGraphNode = Node<
+  { atom: DeveloperAtom; title: string; language: AdminLanguage; grouped: boolean; ttl: boolean },
+  "atom"
+>;
+type ColumnGraphNode = Node<{ label: string; count: number; group?: boolean; eventLabel?: string }, "column">;
 
 /** One compact card per atom: a kind accent and icon, one line of title, and the one badge that tells entries apart. */
 function AtomNode({ data, selected }: NodeProps<AtomGraphNode>): React.ReactElement {
@@ -643,6 +673,7 @@ function AtomNode({ data, selected }: NodeProps<AtomGraphNode>): React.ReactElem
         : wiringKindIcon[atom.kind];
   const source = atom.trigger?.source;
   const badge = source?.kind === "database" ? source.events.join(", ").toUpperCase() : atom.transport;
+  const handleClass = "!size-1 !min-h-0 !min-w-0 !border-0 !bg-transparent";
   const sides = (["l", "r"] as const).flatMap(side =>
     (["source", "target"] as const).map(type => (
       <Handle
@@ -651,7 +682,7 @@ function AtomNode({ data, selected }: NodeProps<AtomGraphNode>): React.ReactElem
         type={type}
         position={side === "l" ? Position.Left : Position.Right}
         isConnectable={false}
-        className="!size-1 !min-h-0 !min-w-0 !border-0 !bg-transparent"
+        className={handleClass}
       />
     )),
   );
@@ -664,6 +695,28 @@ function AtomNode({ data, selected }: NodeProps<AtomGraphNode>): React.ReactElem
       )}
     >
       {sides}
+      {atom.kind === "Schema" &&
+        (["source", "target"] as const).map(type => (
+          <Handle
+            key={type}
+            type={type}
+            id="ref"
+            position={Position.Right}
+            style={{ top: "80%" }}
+            isConnectable={false}
+            className={handleClass}
+          />
+        ))}
+      {atom.kind === "Schema" && (
+        <Handle
+          type="source"
+          position={Position.Bottom}
+          id="child"
+          style={{ left: 14 }}
+          isConnectable={false}
+          className={handleClass}
+        />
+      )}
       <span className={cn("h-full w-1 shrink-0", wiringKindAccent[atom.kind])} aria-hidden />
       <Icon
         className={cn(
@@ -687,7 +740,7 @@ function AtomNode({ data, selected }: NodeProps<AtomGraphNode>): React.ReactElem
       {data.ttl && (
         <span className="rounded bg-muted px-1 py-0.5 text-[10px] font-semibold text-muted-foreground">TTL</span>
       )}
-      {badge && source?.kind !== "schedule" ? (
+      {badge && !data.grouped && source?.kind !== "schedule" ? (
         <span className="shrink-0 rounded bg-muted px-1 py-px font-mono text-[9px] font-semibold uppercase text-muted-foreground">
           {badge}
         </span>
@@ -702,10 +755,19 @@ function AtomNode({ data, selected }: NodeProps<AtomGraphNode>): React.ReactElem
 }
 
 function ColumnNode({ data }: NodeProps<ColumnGraphNode>): React.ReactElement {
+  if (data.group)
+    return (
+      <div className="pointer-events-none flex h-full items-center gap-2 px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <span>{data.label}</span>
+        <span className="font-mono text-[11px]">{data.count}</span>
+        <span className="flex-1 border-b" />
+      </div>
+    );
   return (
     <div className="pointer-events-none flex h-full items-end justify-between border-b px-1 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
       <span>{data.label}</span>
-      <span className="font-mono">{data.count}</span>
+      <span className={data.eventLabel ? "font-mono ms-2" : "font-mono"}>{data.count}</span>
+      {data.eventLabel && <span className="ms-auto ps-2">{data.eventLabel}</span>}
     </div>
   );
 }
@@ -722,18 +784,21 @@ function WireEdge({
   style,
 }: EdgeProps<ManifestGraphEdge>): React.ReactElement {
   const [path] =
-    sourcePosition === targetPosition
-      ? getSmoothStepPath({
-          sourceX,
-          sourceY,
-          sourcePosition,
-          targetX,
-          targetY,
-          targetPosition,
-          offset: 28,
-          borderRadius: 12,
-        })
-      : getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+    sourcePosition === Position.Bottom
+      ? [`M ${sourceX} ${sourceY} V ${targetY - 7} q 0 7 7 7 H ${targetX}`]
+      : sourcePosition === targetPosition
+        ? getSmoothStepPath({
+            sourceX,
+            sourceY,
+            sourcePosition,
+            targetX,
+            targetY,
+            targetPosition,
+            // Keep references outside the shorter event-to-target arrows.
+            offset: style?.strokeDasharray ? 48 : Math.min(38, 12 + Math.abs(targetY - sourceY) / 8),
+            borderRadius: 12,
+          })
+        : getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
   return <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />;
 }
 
@@ -792,17 +857,16 @@ export function layoutComponents(graph: DeveloperConsoleSnapshot["graph"]): Map<
   return layoutColumns(graph).positions;
 }
 
-// Fixed columns left to right: entry points, Procedures, Schemas, Views (#1890 follow-up). Within a column a node sits
-// at the mean height of its already placed neighbours, packed without overlap in that order; a second sweep re-aligns
-// the entry points to their Procedures and the rest follows.
-function layoutColumns(graph: DeveloperConsoleSnapshot["graph"]): {
-  positions: Map<string, { x: number; y: number }>;
-  columns: Array<{ kind: Lane; x: number; count: number }>;
-} {
+// Order by downstream neighbours within each transport. A database trigger belongs to its source Schema.
+function layoutColumns(graph: DeveloperConsoleSnapshot["graph"]) {
   const slot = wiringNode.height + 14;
-  const columnGap = 74;
+  const eventSlot = eventHeight + 12;
   const kinds = (Object.keys(wiringColumn) as Lane[]).filter(kind => graph.atoms.some(atom => lane(atom) === kind));
-  const x = (kind: Lane): number => kinds.indexOf(kind) * (wiringNode.width + columnGap);
+  const eventCount = graph.atoms.filter(a => lane(a) === "Event").length;
+  const columns = kinds.filter(kind => kind !== "Event");
+  const x = (kind: Exclude<Lane, "Event">): number =>
+    columns.indexOf(kind) * (wiringNode.width + 74) + (kind === "View" && eventCount ? indent : 0);
+  const groups: Array<{ label: string; count: number; y: number }> = [];
   const neighbours = new Map<string, string[]>();
   graph.relations.forEach(({ sourceId, targetId }) => {
     if (sourceId === targetId) return;
@@ -813,8 +877,23 @@ function layoutColumns(graph: DeveloperConsoleSnapshot["graph"]): {
     atom.storeOnly ? audiences.length : audiences.indexOf(atom.audience ?? "public");
   const positions = new Map<string, { x: number; y: number }>();
   const kindOf = new Map(graph.atoms.map(atom => [atom.id, lane(atom)]));
+  const children = new Map<string, string[]>();
+  const targets = new Map<string, string>();
+  const sweeps = new Map<string, string>();
+  for (const edge of graph.relations) {
+    const { sourceId, targetId } = edge;
+    if (edge.kind === "lifecycle-source" && kindOf.get(sourceId) === "Schema" && kindOf.get(targetId) === "Event") {
+      const list = children.get(sourceId) ?? [];
+      list.push(targetId);
+      children.set(sourceId, list);
+    }
+    if (edge.kind !== "trigger-target" || kindOf.get(targetId) !== "Schema") continue;
+    if (kindOf.get(sourceId) === "Event") targets.set(sourceId, targetId);
+    else if (kindOf.get(sourceId) === "Trigger") sweeps.set(sourceId, targetId);
+  }
+
   // `from` lists neighbour kinds in order of preference: the first kind with a placed neighbour decides the height.
-  const place = (kind: Lane, ...from: Lane[]): void => {
+  const place = (kind: Exclude<Lane, "Event">, ...from: Lane[]): void => {
     const wanted = graph.atoms
       .filter(atom => lane(atom) === kind)
       .map(atom => {
@@ -829,40 +908,113 @@ function layoutColumns(graph: DeveloperConsoleSnapshot["graph"]): {
       })
       .sort(
         (a, b) =>
+          Number(sweeps.has(a.atom.id)) - Number(sweeps.has(b.atom.id)) ||
           (a.y ?? Infinity) - (b.y ?? Infinity) ||
           audience(a.atom) - audience(b.atom) ||
           a.atom.name.localeCompare(b.atom.name),
       );
     let next = 0;
-    wanted.forEach(({ atom, y }) => {
+    if (kind === "Trigger") {
+      groups.length = 0;
+      const transports = ["http", "mcp", "lifecycle", "schedule"].filter(t =>
+        wanted.some(({ atom }) => atom.transport === t),
+      );
+      if (transports.length > 1 && wanted.every(({ atom }) => atom.transport)) {
+        for (const label of transports) {
+          const entries = wanted.filter(({ atom }) => atom.transport === label);
+          groups.push({ label, count: entries.length, y: next });
+          next += 32;
+          for (const { atom } of entries) {
+            positions.set(atom.id, { x: x(kind), y: next });
+            next += slot;
+          }
+          next += 12;
+        }
+        return;
+      }
+    }
+    for (const { atom, y } of wanted) {
       const top = Math.max(y ?? next, next);
       positions.set(atom.id, { x: x(kind), y: top });
       next = top + slot;
-    });
+    }
   };
   place("Trigger");
   place("Procedure", "Trigger");
   place("Schema", "Procedure");
+  place("Trigger", "Procedure", "Schema");
   place("Procedure", "Trigger", "Schema");
   place("Schema", "Procedure");
-  // A sweep bypasses the Procedure column. Keep its lane clear of Procedure cards.
-  const sweeps = graph.relations.filter(
-    r => r.kind === "trigger-target" && kindOf.get(r.targetId) === "Schema" && kindOf.get(r.sourceId) === "Trigger",
-  );
-  let bottom = 0;
-  for (const [id, point] of positions) {
-    if (kindOf.get(id) === "Procedure" || kindOf.get(id) === "Schema") bottom = Math.max(bottom, point.y + slot);
+
+  // Each sweep bypasses the Procedure column. Keep its lane clear even with internal Procedures.
+  const sweepRows = new Map<string, number>();
+  if (sweeps.size) {
+    let floor = 0;
+    for (const [id, point] of positions) if (kindOf.get(id) === "Procedure") floor = Math.max(floor, point.y + slot);
+    for (const [id, point] of positions) {
+      const target = sweeps.get(id);
+      if (!target) continue;
+      point.y = Math.max(point.y, floor);
+      sweepRows.set(target, point.y);
+      floor = point.y + slot;
+    }
   }
-  for (const id of new Set(sweeps.map(r => r.targetId))) {
-    positions.set(id, { x: x("Schema"), y: bottom });
-    bottom += slot;
+
+  // Keep each source with its events. Only pull a destination into the block if
+  // no Procedure, sweep or event on that destination needs its own row.
+  if (eventCount || sweeps.size) {
+    const destinations = new Set<string>();
+    for (const events of children.values())
+      for (const event of events) {
+        const target = targets.get(event);
+        if (
+          target &&
+          !children.has(target) &&
+          !sweepRows.has(target) &&
+          !neighbours.get(target)?.some(n => kindOf.get(n) === "Procedure")
+        )
+          destinations.add(target);
+      }
+    const schemas = [...positions.keys()]
+      .filter(id => kindOf.get(id) === "Schema" && !destinations.has(id))
+      .sort((a, b) => Number(sweepRows.has(a)) - Number(sweepRows.has(b)) || positions.get(a)!.y - positions.get(b)!.y);
+    let next = 0;
+    for (const id of schemas) {
+      const events = children.get(id) ?? [];
+      const extra: string[] = [];
+      for (const event of events) {
+        const target = targets.get(event);
+        if (target && destinations.delete(target)) extra.push(target);
+      }
+      const height = events.length * eventSlot + extra.length * slot;
+      const point = positions.get(id)!;
+      point.y = Math.max(next, sweepRows.get(id) ?? point.y - height / 2);
+      next = point.y + slot;
+      for (const event of events) {
+        positions.set(event, { x: x("Schema") + indent, y: next });
+        next += eventSlot;
+      }
+      // Reverse order nests the outgoing arrows instead of crossing them.
+      for (const target of extra.reverse()) {
+        positions.set(target, { x: x("Schema"), y: next });
+        next += slot;
+      }
+      if (events.length) next += 12;
+    }
+    for (const atom of graph.atoms) {
+      if (lane(atom) === "Event" && !positions.has(atom.id)) {
+        positions.set(atom.id, { x: x("Schema") + indent, y: next });
+        next += eventSlot;
+      }
+    }
   }
-  place("Trigger", "Procedure", "Schema");
   place("View", "Schema");
-  place("Event", "Schema");
   return {
     positions,
-    columns: kinds.map(kind => ({ kind, x: x(kind), count: graph.atoms.filter(atom => lane(atom) === kind).length })),
+    groups,
+    lanes: kindOf,
+    eventCount,
+    columns: columns.map(kind => ({ kind, x: x(kind), count: graph.atoms.filter(atom => lane(atom) === kind).length })),
   };
 }
 
@@ -982,7 +1134,7 @@ export function traceAtomIds(graph: DeveloperConsoleSnapshot["graph"], slice: Fo
 }
 
 function relationOpacity(kind: DeveloperRelationKind): number {
-  return ["schema-reference", "translation-parent", "authorization-guard"].includes(kind) ? 0.12 : 0.58;
+  return kind === "translation-parent" || kind === "authorization-guard" ? 0.12 : 0.58;
 }
 
 function GraphHud({

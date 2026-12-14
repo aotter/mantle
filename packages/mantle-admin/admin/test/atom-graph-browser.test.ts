@@ -92,11 +92,28 @@ it("fits the whole system wiring graph on narrow and short canvases", async () =
       graph: { ...procedureSnapshot.graph, atoms: procedureSnapshot.graph.atoms.map(atom => atom.kind === "Procedure" ? { ...atom, storeOnly: true } : atom) },
     };
     await page.goto(`${origin}/admin/dev`);
+    const checkFixedCard = async (id: string) => {
+      const card = page.locator(`[data-id="${id}"]`);
+      await card.waitFor();
+      await settled(page);
+      const position = () => card.evaluate(node => (node as HTMLElement).style.transform);
+      const before = await position();
+      const box = (await card.boundingBox())!;
+      const x = box.x + box.width / 2, y = box.y + 16;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 60, y + 40, { steps: 8 });
+      await page.mouse.up();
+      expect(await position()).toBe(before);
+    };
+    await checkFixedCard("Procedure:approve-request-write");
     const storeOnly = page.locator('[data-id="Procedure:approve-request-write"]');
     await storeOnly.getByText("Store only", { exact: true }).waitFor();
     expect(await storeOnly.getByText("Administrators", { exact: true }).count()).toBe(0);
     await storeOnly.click();
     await page.getByRole("button", { name: "Store only: Called through the Store. The manifest exposes no HTTP or MCP entry point." }).waitFor();
+    await page.goto(`${origin}/admin/dev?diagram=relationships`);
+    await checkFixedCard("Schema:requests");
     snapshot = procedureSnapshot;
     const readable = () => page.evaluate(() => [...document.querySelectorAll(".react-flow")].filter((flow) => flow.checkVisibility()).map((flow) => {
       const pane = flow.getBoundingClientRect();
