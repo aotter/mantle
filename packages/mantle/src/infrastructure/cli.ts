@@ -149,6 +149,17 @@ try {
     if (values.diff) {
       const changes = diffApp(JSON.parse(await readFile(values.diff, "utf8")), report);
       console.log(JSON.stringify(changes, null, 2));
+    } else if (process.env.MANTLE_DESCRIBE_COUNTS === "1") {
+      // Opt in so the default v1 report stays byte-identical, including on older CLI consumers.
+      const { schemas, views, procedures, triggers, dbTriggers, schedules } = compiled.plan;
+      const manifestCounts = {
+        schemas: Object.keys(schemas).length,
+        views: Object.keys(views).length,
+        procedures: Object.keys(procedures).length,
+        triggers:
+          Object.keys(triggers).length + Object.keys(dbTriggers ?? {}).length + Object.keys(schedules ?? {}).length,
+      };
+      console.log(JSON.stringify({ ...report, manifestCounts }, null, 2));
     } else console.log(JSON.stringify(report, null, 2));
   } else if (command === "bundle") {
     const [entry, outdir] = positionals;

@@ -41,12 +41,6 @@ test("describe is deterministic, uses MCP names, reports access without SQL or r
   };
   expect(await describeApp(reversed)).toEqual(a);
   expect(a.schemaVersion).toBe(1);
-  expect(a.manifestCounts).toEqual({
-    schemas: Object.keys(plan.schemas).length,
-    views: Object.keys(plan.views).length,
-    procedures: Object.keys(plan.procedures).length,
-    triggers: Object.keys(plan.triggers).length,
-  });
   const unguarded = copy(plan);
   delete unguarded.views["notes-list"].requires;
   expect(target(await describeApp(unguarded), "view:notes-list").requires.all).toContain("ctx.admin");
@@ -145,6 +139,15 @@ test("CLI JSON equals describeApp and --diff writes nothing into the project", a
     );
     const json = execFileSync("node", [cli, "describe", "bun-sqlite", manifest], { cwd: dir, encoding: "utf8" });
     expect(JSON.parse(json)).toEqual(report);
+    const inspection = execFileSync("node", [cli, "describe", "bun-sqlite", manifest], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, MANTLE_DESCRIBE_COUNTS: "1" },
+    });
+    expect(JSON.parse(inspection)).toEqual({
+      ...report,
+      manifestCounts: { schemas: 3, views: 7, procedures: 3, triggers: 2 },
+    });
     expect(await readdir(dir)).toEqual([]);
     await writeFile(join(dir, "old.json"), json);
     expect(

@@ -94,7 +94,8 @@ generated definitions, including internal names, relationships, SQL and operatio
 This opt-in applies only to `GET /admin/api/developer-console` after Admin admission.
 Preview queries, navigation, exports, records and writes still use their normal permissions.
 Without `authorize`, the existing unfiltered developer snapshot is unchanged.
-Compare the signed-in response with `mantle describe`'s `manifestCounts` to distinguish a filtered
+Decide using verified caller roles or subject. A visible View can still have a forbidden preview.
+Compare the signed-in response with `MANTLE_DESCRIBE_COUNTS=1 mantle describe`'s `manifestCounts` to distinguish a filtered
 console from a build with no declarations. These counts describe the compiled plan, never the current user.
 
 ## App library
