@@ -3,13 +3,16 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useAdminLocation, useAdminRouter } from "../../app/router";
 import { developerConsoleQueryOptions } from "../../lib/queries";
-import { ErrorBox } from "../../ui/page";
+import { t } from "../../app/i18n";
+import { usePreferences } from "../../app/preferences";
+import { EmptyState, ErrorBox } from "../../ui/page";
 import { Skeleton } from "@aotter/mantle-ui/kit";
 import { AtomGraph } from "./atom-graph";
 import { developerDetailHref } from "./developer-route";
 import { SchemaDiagram } from "./schema-diagram";
 
 export function DeveloperOverviewView(): React.ReactElement {
+  const { language } = usePreferences();
   const location = useAdminLocation();
   const { navigate } = useAdminRouter();
   const snapshot = useQuery(developerConsoleQueryOptions());
@@ -33,6 +36,13 @@ export function DeveloperOverviewView(): React.ReactElement {
     );
   if (snapshot.isLoading) return <Skeleton className="h-full w-full rounded-none" />;
   if (!snapshot.data) return <></>;
+
+  if (relationships ? !snapshot.data.dataModel.schemas.length : !snapshot.data.graph.atoms.length)
+    return (
+      <div className="p-6">
+        <EmptyState title={t(language, relationships ? "model.noneVisible" : "developer.graph.noneVisible")} />
+      </div>
+    );
 
   if (relationships) return <SchemaDiagram snapshot={snapshot.data} onOpen={id => navigate(developerDetailHref(id))} />;
   return (
