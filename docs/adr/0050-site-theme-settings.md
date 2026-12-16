@@ -69,6 +69,8 @@ Four facts of the current tokens shape the decision:
    anonymous caller, answers `text/css` with `Cache-Control: no-cache` and an ETag, and answers an empty sheet when the
    service has no site capability or the read fails. Admin's shell links it in its `<head>`, so the sign-in page, the
    loading frame and the console have the stored look on first paint. The settings page reloads the link after a save.
+   The same-origin preview document (`preview.html`) does not link it: its data comes only through the host's bridge,
+   which a link bypasses, so a preview shows Admin's default look.
 5. **Base colours, then semantic tokens.** `--mantle-blue-*` stay fixed literals, Mantle's base colours, and only
    `--primary` (`var(--mantle-blue-deep)` light, `var(--mantle-blue-mid)` dark) reads them. Every other default token
    reads `--primary`: directly (`border`, `input`, the `-foreground` tokens, `sidebar-primary`, …) or through two
@@ -116,6 +118,8 @@ Four facts of the current tokens shape the decision:
     `<link rel="icon">` points to it, so the sign-in page shows the site's icon, and another service (a list of sites)
     can show it from the site's origin alone. Signed in, Admin uses the logo as its favicon and the sidebar's brand
     image, ahead of `SiteDefaults.icons`: the deployment's icons are the default, the operator's logo overrides them.
+    The preview document links Admin's own icon instead, for the reason in decision 4; its console still shows the
+    site's icon from the bridged `/admin/api/site`.
 14. **The share image is the pages' fallback.** `site(db, caller).read()` returns `logo` and `shareImage`; a public page
     with no image of its own writes `shareImage.url` as `og:image`, with `og:image:width`, `og:image:height` and
     `og:image:alt`. Mantle keeps writing no Open Graph tags itself.

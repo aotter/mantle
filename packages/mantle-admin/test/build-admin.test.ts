@@ -60,9 +60,13 @@ describe("@aotter/mantle-admin/build", () => {
     // the site theme and icon, linked as they are: Vite leaves the runtime URLs alone (`vite-ignore`, which it strips)
     expect(html).toMatch(/<link rel="icon" href="\/admin\/api\/site-icon"\s*\/>/);
     expect(html).toMatch(/<link rel="stylesheet" href="\/admin\/api\/site-theme\.css" data-mantle-site-theme\s*\/>/);
-    expect(readFileSync(join(out, "preview.html"), "utf8")).toContain(
+    const preview = readFileSync(join(out, "preview.html"), "utf8");
+    expect(preview).toContain(
       '<meta name="mantle-admin-preview" content="1"><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; form-action \'none\'">',
     );
+    // the preview's data comes through the host's bridge only, which a link bypasses: Admin's own icon, no site theme
+    expect(preview).toContain('<link rel="icon" type="image/svg+xml" sizes="any" href="/admin/favicon.svg" />');
+    expect(preview).not.toContain("/admin/api/");
     // Tailwind sees Admin's library and the kit: their classes are generated
     expect(assets(out, ".css")).toMatch(/\.bg-sidebar\{/);
   }, 120_000);
