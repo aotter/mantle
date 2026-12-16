@@ -73,7 +73,7 @@ export async function imageUrl(
     // an unreadable row is no usable image
   }
   const primary = variants.find(variant => variant.role === "primary") ?? variants[0];
-  if (!primary?.mimeType.startsWith("image/")) return fail(`The ${name} must be an image.`);
+  if (!primary?.mimeType?.startsWith("image/")) return fail(`The ${name} must be an image.`);
   if (!isImageUrl(primary.publicUrl)) return fail(`The ${name} must be a public media asset served over https.`);
   return primary.publicUrl;
 }

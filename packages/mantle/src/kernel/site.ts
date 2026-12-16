@@ -6,6 +6,7 @@ import type { Dialect } from "./dialect/common.js";
 import type { MantleSite, SiteDefaults, SiteConfig, MediaPurposePolicy } from "./site-types.js";
 import { checkSiteTheme, readSiteTheme } from "./site-theme.js";
 import { checkLogo, checkShareImage, imageUrl, readLogo, readShareImage } from "./site-identity.js";
+// Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
 export { siteThemeCss } from "./site-theme.js";
 export { SITE_THEME_TOKENS, SITE_THEME_FONTS } from "./site-types.js";
 export type {
@@ -71,7 +72,13 @@ export function createSite(
           (typeof values[key] !== "string" || values[key]!.length > { brand: 80, title: 200, description: 1000 }[key])
         )
           invalid(`Invalid site setting ${key}`, "site/settings");
-      // each stored as one key, `null` deleting it; an image's public URL is read from the library once, here
+      // each stored as one key, `null` deleting it; an image's public URL is read from the library once, when its asset
+      // is chosen: an unchanged asset keeps its stored URL, so deleting that asset does not block a later save
+      let current: Promise<SiteConfig> | undefined;
+      const storedUrl = async (name: "logo" | "shareImage", asset: string) => {
+        const image = (await (current ??= read()))[name];
+        return image?.asset === asset ? image.url : undefined;
+      };
       const stored: ["theme" | "logo" | "shareImage", string, (value: unknown) => Promise<string>][] = [
         ["theme", "theme", async value => JSON.stringify(checkSiteTheme(value))],
         [
@@ -79,7 +86,8 @@ export function createSite(
           "logo",
           async value => {
             const logo = checkLogo(value);
-            return JSON.stringify({ ...logo, url: await imageUrl(db, d.param, logo.asset, "logo") });
+            const url = (await storedUrl("logo", logo.asset)) ?? (await imageUrl(db, d.param, logo.asset, "logo"));
+            return JSON.stringify({ ...logo, url });
           },
         ],
         [
@@ -87,7 +95,8 @@ export function createSite(
           "share_image",
           async value => {
             const { asset, ...rest } = checkShareImage(value);
-            return JSON.stringify({ asset, url: await imageUrl(db, d.param, asset, "share image"), ...rest });
+            const url = (await storedUrl("shareImage", asset)) ?? (await imageUrl(db, d.param, asset, "share image"));
+            return JSON.stringify({ asset, url, ...rest });
           },
         ],
       ];

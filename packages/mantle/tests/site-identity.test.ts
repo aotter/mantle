@@ -44,6 +44,7 @@ test("the asset must be a public image served over https, http only on a loopbac
     plain: variant("image/png", "http://media.test/a.png"),
     private: variant("image/png"),
     pdf: variant("application/pdf", "https://media.test/a.pdf"),
+    untyped: [{ role: "primary", storageKey: "k", byteSize: 1, publicUrl: "https://media.test/a.png" }],
   };
   const db = {
     read: (_sql: string, binds: unknown[]) => {
@@ -55,7 +56,8 @@ test("the asset must be a public image served over https, http only on a loopbac
   const url = (id: string) => imageUrl(db, index => "?" + index, id, "logo");
   expect(await url("png")).toBe("https://media.test/a.png");
   expect(await url("local")).toBe("http://127.0.0.1:8787/a.png");
-  for (const id of ["missing", "plain", "private", "pdf"]) await expect(url(id)).rejects.toMatchObject(refused);
+  for (const id of ["missing", "plain", "private", "pdf", "untyped"])
+    await expect(url(id)).rejects.toMatchObject(refused);
 });
 
 test("a stored logo or share image that no longer validates reads as none", () => {

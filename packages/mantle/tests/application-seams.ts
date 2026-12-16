@@ -311,4 +311,14 @@ export const SEAMS: readonly Seam[] = [
     decided: "docs/adr/0049-scheduled-triggers.md",
     check: "packages/mantle/tests/seams/cron-cloudflare.ts",
   },
+  {
+    id: "site-theme-css",
+    package: "@aotter/mantle",
+    subpath: "./site",
+    exports: ["siteThemeCss", "SITE_THEME_TOKENS", "SITE_THEME_FONTS"],
+    entry: "siteThemeCss(theme: SiteTheme): string, SITE_THEME_TOKENS, SITE_THEME_FONTS",
+    stacks: [],
+    decided: "docs/adr/0050-site-theme-settings.md",
+    check: "packages/mantle/tests/seams/site-theme.ts",
+  },
 ];

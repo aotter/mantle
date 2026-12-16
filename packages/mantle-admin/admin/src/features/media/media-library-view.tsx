@@ -286,7 +286,7 @@ function MediaPickTile({
       type="button"
       className="group relative aspect-square overflow-hidden rounded-md border bg-muted/40 outline-none transition hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-ring"
       title={item.alt || item.filename || item.id}
-      aria-label={t(language, "media.use")}
+      aria-label={`${t(language, "media.use")}: ${item.alt || item.filename || item.id}`}
       onClick={() => onPick(item)}
     >
       {item.primaryUrl && image ? (

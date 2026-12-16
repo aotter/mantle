@@ -87,6 +87,19 @@ const PAIRS: readonly (readonly [SiteThemeToken, SiteThemeToken])[] = [
   ["sidebar-accent-foreground", "sidebar-accent"],
 ];
 
+/**
+ * The colour forms Core stores (`CSS_COLOR` of `packages/mantle/src/kernel/css-color.ts`, which this mirrors): hex, or
+ * rgb(), hsl(), lab(), lch(), oklab() or oklch() of plain numbers. The browser accepts more (named colours,
+ * `color-mix()`, `var()`), which the save would refuse.
+ */
+const PART = String.raw`(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|g?rad|turn)?|none)`;
+const THEME_COLOUR = new RegExp(
+  String.raw`^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgba?|hsla?|oklch|oklab|lab|lch)\(\s*(?:${PART}(?:\s*,\s*${PART}){2,3}|${PART}(?:\s+${PART}){2}(?:\s*/\s*${PART})?)\s*\))$`,
+  "i",
+);
+/** Whether a typed colour is one the site theme can store (surrounding spaces are trimmed on save). */
+export const isThemeColour = (value: string): boolean => THEME_COLOUR.test(value.trim());
+
 /** The site theme link in Admin's shell, re-fetched after a save so the page shows the stored look at once. */
 export function reloadSiteTheme(): void {
   const link = document.querySelector<HTMLLinkElement>("link[data-mantle-site-theme]");
@@ -215,9 +228,10 @@ function ColourField({
   clearLabel: string;
 }): React.ReactElement {
   const id = `theme-${token}`;
-  // the swatch shows any valid CSS colour (as the browser paints it); the picker itself takes and gives #rrggbb.
-  // Unset or invalid, the swatch is striped: a black picker would read as "black".
-  const bytes = value ? rgb(value) : undefined;
+  // the swatch shows a colour the theme can store (as the browser paints it); the picker itself takes and gives
+  // #rrggbb. Unset or not storable, the swatch is striped (a black picker would read as "black") and the field invalid.
+  const invalid = !!value.trim() && !isThemeColour(value);
+  const bytes = value && !invalid ? rgb(value) : undefined;
   const hex = bytes ? `#${bytes.map(byte => byte.toString(16).padStart(2, "0")).join("")}` : "#000000";
   return (
     <div className="flex items-center gap-2">
@@ -239,7 +253,13 @@ function ColourField({
       <label htmlFor={id} className="w-44 shrink-0 truncate font-mono text-xs">
         --{token}
       </label>
-      <Input id={id} value={value} spellCheck={false} onChange={event => onChange(event.target.value)} />
+      <Input
+        id={id}
+        value={value}
+        spellCheck={false}
+        aria-invalid={invalid || undefined}
+        onChange={event => onChange(event.target.value)}
+      />
       <Button
         type="button"
         variant="ghost"
@@ -256,14 +276,18 @@ function ColourField({
 
 /**
  * The pairs below 4.5:1, as `[text, surface, ratio]`. A token the theme leaves out is read from the page when the scheme
- * edited is the one shown; otherwise the pair is not checked. The browser resolves every CSS colour form.
+ * edited is the one shown; otherwise the pair is not checked. A value the theme cannot store is not checked; the page's
+ * own may be any CSS colour form, which the browser resolves.
  */
 function useContrastWarnings(values: SiteTheme["light"] & object, scheme: Scheme): [string, string, string][] {
   return React.useMemo(() => {
     const shown = document.documentElement.classList.contains("dark") ? "dark" : "light";
     const page = getComputedStyle(document.documentElement);
-    const colour = (token: SiteThemeToken) =>
-      values[token] ?? (scheme === shown ? page.getPropertyValue(`--${token}`).trim() || undefined : undefined);
+    const colour = (token: SiteThemeToken) => {
+      const set = values[token];
+      if (set !== undefined) return isThemeColour(set) ? set : undefined;
+      return scheme === shown ? page.getPropertyValue(`--${token}`).trim() || undefined : undefined;
+    };
     return PAIRS.flatMap(([text, surface]) => {
       if (values[text] === undefined && values[surface] === undefined) return [];
       const a = colour(text),

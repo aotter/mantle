@@ -32,7 +32,7 @@ export function AdminAuthCard({
   );
 }
 
-/** The site's public name and icon (`GET /admin/api/site-brand`, ADR-0050), `null` each when unknown. */
+/** The site's public name and icon (`GET /admin/api/site-brand`, ADR-0050), `null` each when Admin has no site. */
 export interface PublicSiteBrand {
   readonly name: string | null;
   readonly icon: string | null;

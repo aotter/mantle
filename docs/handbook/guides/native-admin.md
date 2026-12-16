@@ -114,8 +114,9 @@ With the `site` option, three `GET` routes answer any caller, before the session
 the sign-in page ([site theme and images](admin-ui.md#site-theme)): `/site-theme.css`, the stored theme as a stylesheet
 (`Cache-Control: no-cache` with an ETag; an empty sheet without a site); `/site-icon`, a `302` to the stored logo, else
 to the deployment's icon (`siteDefaults.icons`), else to Admin's own `/admin/favicon.svg`; and `/site-brand`,
-`{ name, icon }`, the site's brand name and that icon (`null` when there is none, `503` when the read fails), which the
-pages before sign-in show. Another service can show a site's name and icon from its origin alone through them. The
+`{ name, icon }`, the brand name the console shows (the settings', else `siteDefaults.brand`, else `AotterMantle`) and
+that icon (an icon is `null` when there is none, both are `null` without the `site` option, `503` when the read fails),
+which the pages before sign-in show. Another service can show a site's name and icon from its origin alone through them. The
 brand name is therefore public; the page title and description are not.
 
 Entry create/read/patch/transitions return

@@ -174,8 +174,19 @@ async function scenario(site: any, dbRead: (sql: string) => Promise<any[]>) {
   }
   expect(await media.get(asset.id)).toMatchObject({ id: asset.id });
   mem.failDelete(undefined);
+  expect(await site.updateSettings({ logo: { asset: asset.id }, shareImage })).toMatchObject({ logo: { url } });
   expect(await media.delete(asset.id)).toEqual({ deleted: true, variantsRemoved: 2 });
   await expect(media.get(asset.id)).rejects.toMatchObject({ code: "MEDIA_ASSET_NOT_FOUND" });
+  // the form sends the images back on every save: an unchanged asset keeps its stored URL, even once deleted
+  expect(await site.updateSettings({ title: "Saved", logo: { asset: asset.id }, shareImage })).toMatchObject({
+    title: "Saved",
+    logo: { asset: asset.id, url },
+    shareImage: { ...shareImage, url },
+  });
+  await expect(site.updateSettings({ shareImage: { asset: "missing" } })).rejects.toMatchObject({
+    code: "INPUT_VALIDATION_FAILED",
+  });
+  expect(await site.updateSettings({ logo: null, shareImage: null })).toMatchObject({ logo: null, shareImage: null });
   const rejected = await media.createUpload(upload);
   for (const c of rejected.capabilities)
     mem.objects.set(new URL(c.uploadUrl).pathname.slice(1), { type: "image/svg+xml", size: 1 });

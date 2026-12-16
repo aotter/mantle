@@ -120,9 +120,10 @@ Four facts of the current tokens shape the decision:
     with no image of its own writes `shareImage.url` as `og:image`, with `og:image:width`, `og:image:height` and
     `og:image:alt`. Mantle keeps writing no Open Graph tags itself.
 15. **The site's name is public, before sign-in.** Admin answers `GET /admin/api/site-brand` for any caller, before its
-    admission check, with `{ name, icon }`: the settings' brand name and the icon of decision 13, or `null` (an icon
-    is `null` when the deployment has none without a colour scheme, both are `null` without a site capability, and a
-    failed read answers `503`). The pages Admin shows before or without the console (sign-in, consent, connected apps,
+    admission check, with `{ name, icon }`: the brand name the console shows (the settings', else the deployment's,
+    else `AotterMantle`) and the icon of decision 13, or `null` (an icon is `null` when the deployment has none without
+    a colour scheme, both are `null` without a site capability, and a failed read answers `503`). A site that sets no
+    brand is therefore named `AotterMantle` before sign-in too, as it is in the console. The pages Admin shows before or without the console (sign-in, consent, connected apps,
     access denied, error, the loading frame) show that name and icon: a card leads with the icon large (64px) and
     centred and the name below it, the loading frame's bar in one row; and the sign-in tab reads
     `Sign in · <name>`. An application's `Brand` receives them there as `title` and `image`, and its `renderDefault`

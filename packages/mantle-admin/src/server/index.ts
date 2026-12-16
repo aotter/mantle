@@ -651,7 +651,8 @@ function iconOf({ logo, icons }: Pick<Awaited<ReturnType<MantleSite["read"]>>, "
 }
 /**
  * The site's name and icon, public and answered before admission, so the pages shown before sign-in say which site they
- * belong to (ADR-0050): `{ name, icon }`, each `null` when unknown (no site; a failed read answers 503).
+ * belong to (ADR-0050): `{ name, icon }`. The name is the one the console shows, so with a site it is never `null`: the
+ * settings' brand, else the deployment's, else `AotterMantle`. Both are `null` without a site; a failed read answers 503.
  */
 const SITE_BRAND_PATH = `${ADMIN_API_BASE}/site-brand`;
 async function siteBrand<Env, Database>(
