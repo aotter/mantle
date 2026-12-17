@@ -853,7 +853,7 @@ async function accountErasure(pg?: SQL) {
   expect(() => accountDeletion(undefined as never, { planHash: "plan-1" })).toThrow("accountDeletion");
   expect(() => plugin.init({ options: { plugins: [] } } as never)).toThrow("admin plugin");
   // An admin's unban landing after Better Auth read the user and before the delete (its hook runs first).
-  let race = false;
+  let race: boolean | "reban" = false;
   const racer = {
     id: "erasure-race",
     init: () => ({
@@ -861,14 +861,22 @@ async function accountErasure(pg?: SQL) {
         databaseHooks: {
           user: {
             delete: {
-              before: async (user: { id: string }) => {
+              before: async (user: { id: string; banReason?: string | null }) => {
                 if (!race) return;
+                const reban = race === "reban";
                 race = false;
-                await a.ctx.adapter.update({
-                  model: "user",
-                  where: [{ field: "id", value: user.id }],
-                  update: { banned: false, banReason: null },
-                });
+                const set = (update: Record<string, unknown>) =>
+                  a.ctx.adapter.update({
+                    model: "user",
+                    where: [{ field: "id", value: user.id }],
+                    update: { ...update, updatedAt: new Date() },
+                  });
+                await set({ banned: false, banReason: null });
+                if (!reban) return;
+                // the user signs in and writes; an admin then bans again with the copied reason
+                rows.push(user.id);
+                await Bun.sleep(20);
+                await set({ banned: true, banReason: user.banReason });
               },
             },
           },
@@ -936,6 +944,16 @@ async function accountErasure(pg?: SQL) {
   expect(rows).not.toContain(r.id);
   expect(await exists(r.id)).toBe(false);
 
+  // The same race with a re-ban that copies the fence's reason: the fence's timestamp still tells them apart.
+  const u = await member("u@example.test");
+  race = "reban";
+  await expect(a.directory.deleteUser(u.id)).rejects.toMatchObject({ code: "ERASURE_FENCE_STALE" });
+  expect(await exists(u.id)).toBe(true);
+  expect(rows).toContain(u.id);
+  expect(await a.directory.deleteUser(u.id)).toBe(true);
+  expect(rows).not.toContain(u.id);
+  expect(await exists(u.id)).toBe(false);
+
   // A ban an admin sets, whatever its reason, is no evidence: raw removal refuses, identity.deleteUser erases.
   const o = await member("o@example.test");
   for (const banReason of ["account erased", "account erasure"])
@@ -981,6 +999,24 @@ async function accountErasure(pg?: SQL) {
   const kept = both[0]!.status === "rejected" ? "s" : "t";
   expect(Boolean(((await a.ctx.internalAdapter.findUserById(kept)) as { banned?: unknown }).banned)).toBe(false);
   expect(await a.ctx.internalAdapter.listSessions(kept)).not.toHaveLength(0);
+  // A protected write narrows one case-sensitive id: a case-insensitive id match is refused, never widened.
+  for (const id of ["Case", "case"])
+    await a.ctx.internalAdapter.createUser(
+      { id, email: `${id}-${id === "Case" ? 1 : 2}@example.test`, name: id, emailVerified: true, role: "user" },
+      { method: "admin" },
+    );
+  const loose = [
+    { field: "id", value: "case", mode: "insensitive" as const },
+    { field: "role", value: "user" },
+  ];
+  await expect(
+    a.ctx.adapter.updateMany({ model: "user", where: loose, update: { banned: true } }),
+  ).rejects.toMatchObject({ body: { code: "AUTH_DENIED" } });
+  await expect(a.ctx.adapter.deleteMany({ model: "user", where: loose })).rejects.toMatchObject({
+    body: { code: "AUTH_DENIED" },
+  });
+  for (const id of ["Case", "case"])
+    expect(Boolean(((await a.ctx.internalAdapter.findUserById(id)) as { banned?: unknown }).banned)).toBe(false);
 }
 test("account erasure: every deletion path bans, erases, then deletes (SQLite)", async () => {
   await accountErasure();

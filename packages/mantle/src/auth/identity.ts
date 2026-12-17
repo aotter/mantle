@@ -247,7 +247,7 @@ export function accountDeletion(
                       message:
                         "Erase the account before deleting it: use Mantle's identity.deleteUser or self-service deletion.",
                     });
-                  // The user row goes here, in one statement that requires the fence: D1 has no transaction between this
+                  // The user row goes here, in one statement that requires the fence (ban, nonce, timestamp): D1 has no transaction between this
                   // hook and Better Auth's own delete, so an unban in between must leave the identity (sessions and
                   // accounts follow by ON DELETE CASCADE; Better Auth's own deletes then find nothing).
                   const deleted = await (
@@ -258,6 +258,8 @@ export function accountDeletion(
                       { field: "id", value: id },
                       { field: "banned", value: true },
                       { field: "banReason", value: `account erasure ${fence!.nonce}` },
+                      // the fence's own write: an unban and a re-ban with a copied reason change it
+                      { field: "updatedAt", value: new Date(fence!.at) },
                     ],
                   });
                   if (!deleted)
