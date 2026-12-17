@@ -51,6 +51,11 @@ The schemaVersion 1 report contains:
   additions under `id: "schedule:<name>"` as `widened`, removals as `narrowed`, and field edits
   (`cron`, `procedure`, `hasInput`, `inputHash`) as `changed`. Schedules never enter `targets` or
   `targetHash` (ADR-0049).
+- `erasure` (omitted until every Schema declares [`erasure`](schema.md#erasure)): `{ contract: 1, planHash,
+  schemas: [{ schema, action, columns, anonymize?, reason? }] }`, ordered by Schema name. `columns` names the columns
+  that hold the subject (the scope owner column, if any, and `author_id`); `anonymize` lists storage columns. `planHash`
+  is what a host pins in the [host erasure contract](../guides/account-erasure.md#host-erasure-contract); `diffApp`
+  reports a change to it as `{ id: "erasure", field: "planHash" }`. It never enters `targets` or `targetHash`.
 
 Each target’s `_meta` contains:
 

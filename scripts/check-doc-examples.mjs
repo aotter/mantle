@@ -22,6 +22,7 @@ const HANDBOOK = [
   "cloudflare/sign-in-methods.md",
   "cloudflare/deploy-and-operate.md",
   "guides/migrations.md",
+  "guides/account-erasure.md",
 ];
 const requested = process.argv.slice(2).map(path => resolve(path));
 const nativePages = requested.length ? requested : HANDBOOK.map(page => join(root, "docs/handbook", page));
@@ -57,8 +58,9 @@ for (const page of nativePages) {
     const generate = [cli, "generate", "cloudflare-d1", "generated", ...blocks.map((_, index) => `${index}.yaml`)];
     for (const args of blocks.length ? [generate, [...generate, "--check"]] : []) {
       const run = spawnSync(process.execPath, args, { cwd: project, encoding: "utf8" });
-      if (run.status !== 0 || /^warning:/m.test(run.stdout + run.stderr))
-        throw new Error(`${page}: ${run.stdout}${run.stderr}`);
+      // Handbook manifests illustrate one feature each, so they may leave erasure undeclared.
+      const output = (run.stdout + run.stderr).replace(/^warning: The app cannot erase an account .*$/gm, "");
+      if (run.status !== 0 || /^warning:/m.test(output)) throw new Error(`${page}: ${run.stdout}${run.stderr}`);
     }
     const code = [...source.matchAll(/^```ts\n([\s\S]*?)^```$/gm)].map(match => match[1]);
     for (const [index, block] of code.entries()) {

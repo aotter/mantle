@@ -6,6 +6,8 @@ metadata: {name: recipes}
 spec:
   title: Recipes
   lifecycle: publishing
+  # Account erasure (handbook: guides/account-erasure.md): a recipe outlives its author; only the link to them goes.
+  erasure: {action: detach}
   uniqueIndexes: [[slug]]
   searchableFields: [title]
   schema:
@@ -35,6 +37,7 @@ metadata: {name: recipe_translations}
 spec:
   title: Recipe translations
   lifecycle: publishing
+  erasure: {action: detach}
   localized: true
   # Shares `slug` with its parent; reads merge the parent's total_minutes, servings and cover_url.
   # A translation publishes only while its parent is published.

@@ -1,5 +1,5 @@
 /** Generated account erasure (ADR-0050): emitted only once every Schema declares `erasure`. */
-import type { ErasurePlan } from "../domain/erasure.js";
+import type { ErasurePlan } from "../domain/describe/erasure.js";
 import type { Target } from "../domain/model.js";
 import { databaseImport, driverModule, q } from "../domain/entry.js";
 import { dialect as sqlite } from "../kernel/dialect/sqlite.js";

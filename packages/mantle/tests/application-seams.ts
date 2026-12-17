@@ -311,4 +311,15 @@ export const SEAMS: readonly Seam[] = [
     decided: "docs/adr/0049-scheduled-triggers.md",
     check: "packages/mantle/tests/seams/cron-cloudflare.ts",
   },
+  {
+    id: "account-deletion",
+    package: "@aotter/mantle",
+    subpath: "./auth/identity",
+    exports: ["accountDeletion"],
+    entry:
+      "accountDeletion(erase, { sendDeleteAccountVerification?, deleteTokenExpiresIn? }): Better Auth user.deleteUser",
+    stacks: [],
+    decided: "docs/adr/0050-account-erasure.md",
+    check: "packages/mantle/tests/seams/account-deletion.ts",
+  },
 ];

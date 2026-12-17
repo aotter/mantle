@@ -5,8 +5,8 @@ import type { LocalizedText } from "../../build/spec/domain/model/ManifestGramma
 import { canonical, hash, hashDefinition } from "./target-hash.js";
 import { targetDefinitions, type TargetDefinition } from "./targets.js";
 import { localizedSchema } from "../../kernel/localized-schema.js";
-import { erasurePlan, type ErasurePlan } from "../erasure.js";
-export type { ErasurePlan, ErasurePlanSchema } from "../erasure.js";
+import { erasurePlan, type ErasurePlan } from "./erasure.js";
+export type { ErasurePlan, ErasurePlanSchema } from "./erasure.js";
 export { matchTarget, matchVariant, type TargetRequest } from "./match.js";
 
 export interface DescribeTarget {

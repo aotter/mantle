@@ -1,6 +1,6 @@
 # Schema
 
-A Schema declares one table and its typed Store collection. Required keys are title and an object JSON Schema. Optional keys include lifecycle, scope, lock, transitionChecks, TTL, indexes, uniqueIndexes, checks, searchableFields, localized, translates and uiSchema. Unknown keys fail validation.
+A Schema declares one table and its typed Store collection. Required keys are title and an object JSON Schema. Optional keys include lifecycle, scope, lock, transitionChecks, TTL, erasure, indexes, uniqueIndexes, checks, searchableFields, localized, translates and uiSchema. Unknown keys fail validation.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
@@ -132,6 +132,16 @@ spec:
 - Changing, renaming, or removing a transition check updates `generated/schema.sql` and requires a [migration](../guides/migrations.md#transition-checks-and-database-event-triggers).
 
 `localized` and `translates: { parent, on }` declare a translation child. Parent visibility and publication are retained, with matching scope where needed. Locale values stay plain strings.
+
+### Erasure
+
+`erasure` says what [account erasure](../guides/account-erasure.md) does to the Schema's rows: `{ action: delete }`
+(owner-scoped: rows the subject owns go, and the subject's `author_id` on other owners' rows is cleared; otherwise rows
+the subject authored go), `{ action: detach, anonymize: [field, ...] }` (`author_id` and the listed fields become NULL;
+not on an owner-scoped Schema, whose owner column is NOT NULL; only fields that are not `required` and not scope columns)
+or `{ action: retain, reason: "..." }` (rows stay; describe reports the reason). A Schema that a database Trigger copies
+on UPDATE or DELETE accepts only `retain`. Generate warns about each Schema without `erasure`; the app offers erasure
+only when every Schema declares it. Invalid declarations fail with `SCHEMA_ERASURE_INVALID`.
 
 ## Indexes, checks and search
 
