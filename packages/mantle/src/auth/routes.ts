@@ -5,7 +5,6 @@ import { draining } from "../kernel/drain.js";
 import { guardAuthAdminRequest } from "./admin.js";
 import { CONSENT, MAX_BODY, PRIVATE, json, readBody, text } from "./route-http.js";
 import { resolveCaller, type AuthInstance, type AuthLoader } from "./caller.js";
-import type { IdentityAuth } from "./identity.js";
 
 export interface AuthRoutesOptions {
   /** Same basePath as app-owned betterAuth options. */
@@ -48,19 +47,6 @@ const COLOR_FORMS =
   "a hex colour (3, 4, 6 or 8 digits) or rgb(), rgba(), hsl(), hsla(), lab(), lch(), oklab() or oklch() of three numbers, percentages, angles (deg, rad, grad, turn) or none, separated by spaces with an optional / alpha, or by commas with an optional fourth";
 const sameOriginPath = (path: string) => path.startsWith("/") && !path.startsWith("//") && !/[\\\s]/.test(path);
 
-/** Any spelling Better Auth's router might still route to `/admin/remove-user` (case, repeated or trailing slashes, escapes). */
-const removesUser = (pathname: string, base: string) => {
-  let path = pathname;
-  try {
-    path = decodeURIComponent(pathname);
-  } catch {}
-  return (
-    path
-      .replace(/\/{2,}/g, "/")
-      .replace(/\/+$/, "")
-      .toLowerCase() === `${base}/admin/remove-user`.toLowerCase()
-  );
-};
 const basePathOf = (options: { basePath?: string }) => (options.basePath ?? "/api/auth").replace(/\/+$/, "");
 const WELL_KNOWN = /^\/\.well-known\/(oauth-authorization-server|oauth-protected-resource)(\/|$)/;
 
@@ -93,15 +79,6 @@ export function authRoutes(
       try {
         const bounded = request.body ? new Request(request, { body: await readBody(request) }) : request;
         await guardAuthAdminRequest(bounded, () => resolve(bounded), base);
-        // ADR-0050: the raw admin removal fences and erases the account like every other deletion path.
-        const removal =
-          bounded.method === "POST" && removesUser(pathname, base)
-            ? await import("./identity.js").then(async m => {
-                const caller = await resolve(bounded);
-                const actor = caller.kind === "user" ? caller.subject : "";
-                return { m, email: await m.rawRemoveUser(auth as unknown as IdentityAuth, bounded, actor) };
-              })
-            : undefined;
         const registration =
           bounded.method === "POST" && pathname === `${base}/oauth2/register`
             ? await loopbackClientsAreNative(bounded)
@@ -109,7 +86,6 @@ export function authRoutes(
         const response = await normalizeAuthResponseCookies(
           await normalizeEmailOtpResponse(await auth.handler(registration)),
         );
-        if (removal?.email && response.ok) await removal.m.removeAccountProofs(auth, removal.email);
         if (response.headers.has("cache-control")) return response;
         // Better Auth states no Cache-Control on most answers (list-sessions, a sign-in redirect): a shared cache would keep them.
         const copy = new Response(response.body, response);
