@@ -33,3 +33,24 @@ export async function erasurePlan(plan: RuntimePlan): Promise<ErasurePlan | unde
   });
   return { contract: 1, planHash: await hash({ contract: 1, schemas }), schemas };
 }
+
+/** Generate's one warning naming every Schema without `erasure`, each with the action it would suggest. */
+export function erasureWarnings(plan: RuntimePlan): string[] {
+  const suggest = (key: string): string => {
+    const s = plan.schemas[key]!,
+      parent = s.translates?.parent.toLowerCase();
+    if (s.scope) return "delete";
+    // a translation of an entry erasure deletes goes with it
+    if (parent && plan.schemas[parent])
+      return (plan.erasure?.[parent]?.action ?? suggest(parent)) === "delete" ? "delete" : "detach";
+    return "detach";
+  };
+  const missing = Object.keys(plan.schemas)
+    .filter(key => !plan.erasure?.[key])
+    .map(key => `${plan.schemas[key]!.name} (${suggest(key)})`);
+  return missing.length
+    ? [
+        `The app cannot erase an account until every Schema declares erasure (ADR-0050). Without erasure, with the suggested action: ${missing.join(", ")}. Add erasure: { action: <action> } to each, or { action: retain, reason: "..." }.`,
+      ]
+    : [];
+}

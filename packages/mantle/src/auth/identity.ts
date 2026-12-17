@@ -108,16 +108,8 @@ type Fenced = User & { banned?: unknown; banReason?: string | null; banExpires?:
 /** Verification rows only server code writes: the fence in force, and evidence that its erasure completed. */
 const FENCE = (id: string) => `mantle-erasure-fence-${id}`,
   ERASED = (id: string) => `mantle-erasure-done-${id}`;
-const hex = (bytes: ArrayBuffer | Uint8Array) =>
-  [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, "0")).join("");
-async function mac(secret: string, message: string) {
-  const encode = (v: string) => new TextEncoder().encode(v),
-    key = await crypto.subtle.importKey("raw", encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return hex(await crypto.subtle.sign("HMAC", key, encode(message))).slice(0, 32);
-}
-/** Opaque, stable for one fence of one user under one plan: a retry resumes; a new fence or plan starts over. */
-const requestIdOf = async (secret: string, planHash: string, id: string, nonce: string) =>
-  "account-" + (await mac(secret, `account-erasure\0${planHash}\0${id}\0${nonce}`));
+/** Stable for one fence of one user under one plan: a retry resumes; a new fence or plan starts over. */
+const requestIdOf = (planHash: string, nonce: string) => `account-${planHash.slice(0, 16)}-${nonce}`;
 const at = (v: unknown) => new Date(v as string).getTime();
 type Fence = { nonce: string; at: number };
 async function fenceOf(context: AuthContext, id: string): Promise<Fence | null> {
@@ -166,7 +158,7 @@ function prepareWith(erase: EraseAccount, planHash: string): Preparer {
       });
     }
     await context.internalAdapter.deleteUserSessions(id);
-    const requestId = await requestIdOf(context.secret, planHash, id, fence!.nonce);
+    const requestId = requestIdOf(planHash, fence!.nonce);
     const receipt = await erase(id, { requestId });
     if (
       receipt?.requestId !== requestId ||
@@ -179,7 +171,6 @@ function prepareWith(erase: EraseAccount, planHash: string): Preparer {
         "erase must return eraseSubject's completed receipt.",
         "identity",
       );
-    await removeProofs(context, user.email);
     // ponytail: the evidence lives a minute, enough for the deletion that follows; a later attempt prepares again.
     await context.internalAdapter.deleteVerificationByIdentifier(ERASED(id));
     await context.internalAdapter.createVerificationValue({
@@ -240,7 +231,7 @@ export function accountDeletion(
                     !holds(user as Fenced, fence) ||
                     !done ||
                     at(done.expiresAt) <= Date.now() ||
-                    done.value !== (await requestIdOf(context.secret, planHash, id, fence!.nonce))
+                    done.value !== requestIdOf(planHash, fence!.nonce)
                   )
                     throw new APIError("CONFLICT", {
                       code: "ERASURE_REQUIRED",
@@ -267,10 +258,10 @@ export function accountDeletion(
                       code: "ERASURE_FENCE_STALE",
                       message: "The user changed during deletion; delete again to ban and erase afresh.",
                     });
-                  // An OTP issued since the preparation goes too; then the server-only rows.
-                  await removeProofs(context, user.email as string);
+                  // The server-only rows go first, so a later failure leaves none behind; then every email OTP.
                   for (const identifier of [FENCE(id), ERASED(id)])
                     await context.internalAdapter.deleteVerificationByIdentifier(identifier);
+                  await removeProofs(context, user.email as string);
                 },
               },
             },

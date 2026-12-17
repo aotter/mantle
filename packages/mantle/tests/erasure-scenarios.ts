@@ -4,7 +4,7 @@ import { userCaller } from "../src/kernel/user-caller.js";
 
 const schema = (name: string, spec: Record<string, unknown>) =>
   JSON.stringify({ apiVersion: "cms.mantle.aotter.net/v2", kind: "Schema", metadata: { name }, spec });
-/** Owner-scoped notes are deleted, shared posts detached (signature cleared), invoices retained. */
+/** Owner-scoped notes are deleted, shared posts detached (signature cleared), invoices retained; extras pad to 7. */
 export const erasureManifest = [
   schema("notes", {
     title: "Notes",
@@ -33,6 +33,14 @@ export const erasureManifest = [
     erasure: { action: "retain", reason: "Tax law keeps invoices for 7 years." },
     schema: { type: "object", required: ["total"], properties: { total: { type: "integer" } } },
   }),
+  // More Schemas than D1's 5 terms in one compound SELECT: each counts in its own statement.
+  ...[1, 2, 3, 4].map(i =>
+    schema(`extras${i}`, {
+      title: `Extras ${i}`,
+      erasure: { action: "detach" },
+      schema: { type: "object", properties: { n: { type: ["integer", "null"] } } },
+    }),
+  ),
 ].join("\n---\n");
 
 /** `native` runs SQL with `?n` (SQLite) or `$n` (PostgreSQL) placeholders. */
@@ -58,6 +66,7 @@ export async function verifyErasure(
     notes: { deleted: 1, detached: 1 },
     posts: { deleted: 0, detached: 1 },
     invoices: { deleted: 0, detached: 0 },
+    ...Object.fromEntries([1, 2, 3, 4].map(i => [`extras${i}`, { deleted: 0, detached: 0 }])),
   });
   assert.equal(receipt.requestId, "req-1");
   assert.equal(receipt.planHash, erasure.erasurePlan.planHash);

@@ -173,14 +173,43 @@ test("generate refuses detach on an owner column, anonymize of a required field 
     }),
   ].join("\n---\n");
   expect((await refused(trigger)).join("\n")).toMatch(/SCHEMA_ERASURE_INVALID.*'copy-stock'/);
-  const many = Array.from({ length: 501 }, (_, i) =>
-    schema(`t${i}`, {
-      title: `T${i}`,
-      erasure: { action: "detach" },
-      schema: { type: "object", properties: { n: { type: "integer" } } },
+  // A Trigger's inserted rows carry no author_id: erasure by author would leave the copies.
+  const copied = trigger
+    .replace('"events":["update"]', '"events":["insert"]')
+    .replace('"erasure":{"action":"retain","reason":"Audit."}', '"erasure":{"action":"delete"}');
+  expect((await refused(copied)).join("\n")).toMatch(/SCHEMA_ERASURE_INVALID.*'ledger'.*'copy-stock' inserts rows/);
+  // A translation of a deleted entry is deleted with it.
+  const translated = [
+    schema("parents", {
+      ...owned,
+      lifecycle: "publishing",
+      indexes: [["owner", "body"]],
+      erasure: { action: "delete" },
     }),
-  ).join("\n---\n");
-  expect((await refused(many)).join("\n")).toMatch(/SCHEMA_ERASURE_INVALID 501 Schemas declare erasure/);
+    schema("children", {
+      title: "Children",
+      lifecycle: "publishing",
+      localized: true,
+      translates: { parent: "parents", on: "body" },
+      uniqueIndexes: [["body", "locale"]],
+      erasure: { action: "detach" },
+      schema: {
+        type: "object",
+        required: ["body", "locale", "text"],
+        properties: { body: { type: "string" }, locale: { type: "string" }, text: { type: "string" } },
+      },
+    }),
+  ].join("\n---\n");
+  expect((await refused(translated)).join("\n")).toMatch(/SCHEMA_ERASURE_INVALID.*'children' translates 'parents'/);
+  const { erasureWarnings } = await import("../src/domain/describe/erasure.js");
+  const { compilePlan, d1Dialect } = await import("../src/build/compiler.js");
+  const unset = await compilePlan(
+    { sources: [{ sourceId: "x.yaml", text: translated.replace(',"erasure":{"action":"detach"}', "") }] },
+    d1Dialect,
+    "operational",
+  );
+  if (!unset.ok) throw new Error(JSON.stringify(unset.diagnostics));
+  expect(erasureWarnings(unset.plan)[0]).toContain("children (delete)");
 });
 
 test("describe and generate offer erasure only once every Schema declares it", async () => {
@@ -194,11 +223,14 @@ test("describe and generate offer erasure only once every Schema declares it", a
   const compiled = await compilePlan({ sources }, d1Dialect, "operational");
   if (!compiled.ok) throw new Error("compile failed");
   const report = await describeApp(compiled.plan);
-  expect(report.erasure?.schemas).toEqual([
-    { schema: "invoices", action: "retain", columns: ["author_id"], reason: "Tax law keeps invoices for 7 years." },
-    { schema: "notes", action: "delete", columns: ["owner", "author_id"] },
-    { schema: "posts", action: "detach", columns: ["author_id"], anonymize: ["signature"] },
-  ]);
+  expect(report.erasure?.schemas).toHaveLength(7);
+  expect(report.erasure?.schemas).toEqual(
+    expect.arrayContaining([
+      { schema: "invoices", action: "retain", columns: ["author_id"], reason: "Tax law keeps invoices for 7 years." },
+      { schema: "notes", action: "delete", columns: ["owner", "author_id"] },
+      { schema: "posts", action: "detach", columns: ["author_id"], anonymize: ["signature"] },
+    ]),
+  );
   expect(full.files["erasure.ts"]).toContain(report.erasure!.planHash);
 
   const partial = sources[0]!.text.replace(/,"erasure":\{"action":"retain"[^}]*\}/, "");

@@ -898,12 +898,13 @@ function validateErasure(s: Record<string, unknown>, propertyNames: readonly str
     fail("anonymize must be a non-empty list of distinct field names", "/spec/erasure/anonymize");
   const schema = s["schema"] as { required?: unknown; properties?: Record<string, Record<string, unknown>> };
   const required = Array.isArray(schema.required) ? schema.required : [];
-  const scoped = template && typeof template === "object" ? template.terms.map(t => t.column) : [];
+  // Columns resolve case-insensitively, so compare folded names.
+  const scoped = template && typeof template === "object" ? template.terms.map(t => t.column.toLowerCase()) : [];
   (fields as unknown[]).forEach((field, i) => {
     const at = `/spec/erasure/anonymize/${i}`;
     if (typeof field !== "string" || !propertyNames.includes(field))
       fail(`'${String(field)}' is not a declared field`, at);
-    if (required.includes(field) || scoped.includes(field as string))
+    if (required.includes(field) || scoped.includes((field as string).toLowerCase()))
       fail(`'${field}' is required, so it cannot be set to NULL`, at);
   });
 }

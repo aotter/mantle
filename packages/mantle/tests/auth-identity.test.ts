@@ -913,7 +913,7 @@ async function accountErasure(pg?: SQL) {
   const first = calls.at(-1)!;
   expect(first).toMatchObject({ subject: m.id, sessions: 0, banExpires: null });
   expect(Boolean(first.banned)).toBe(true);
-  expect(first.requestId).toMatch(/^account-[0-9a-f]{32}$/);
+  expect(first.requestId).toMatch(/^account-plan-1-[0-9a-f-]{36}$/);
   expect(rows).not.toContain(m.id);
   expect(await exists(m.id)).toBe(true);
   await expect(a.signIn(m.email)).rejects.toThrow();

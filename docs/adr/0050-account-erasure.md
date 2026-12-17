@@ -36,12 +36,16 @@ platform runs it idempotently, revokes access first, and reports completion with
      Schema accepts only `delete` or `retain`. `anonymize` may name only declared fields that are not `required` and
      not scope columns.
    - `retain`: rows stay; `reason` is required and describe reports it.
-   - Nothing is implicit. Generate warns about every Schema without `erasure` and suggests `delete` (owner-scoped) or
-     `detach`. The application supports erasure only once every Schema declares it, so an upgrade never authorizes
+   - A translation (`translates`) of a Schema that declares `delete` must declare `delete` too, so the translated text
+     of an erased entry goes with it.
+   - Nothing is implicit. Generate warns about every Schema without `erasure` and suggests `delete` (owner-scoped, or a
+     translation of a Schema erased by `delete`) or `detach`. The application supports erasure only once every Schema declares it, so an upgrade never authorizes
      deletion by itself.
 2. **Database triggers.** A Schema that is the source of a database-event Trigger
    ([ADR-0048](0048-database-triggers-and-transition-checks.md)) on UPDATE or DELETE could copy `OLD` values elsewhere;
-   it accepts only `retain` in this version. Compile names the Trigger.
+   it accepts only `retain` in this version. Rows a Trigger inserts carry no `author_id`, so erasure by author cannot
+   find them: a Schema that a Trigger fills from a Schema that does not `retain` also accepts only `retain`. Compile
+   names the Trigger.
 3. **The plan is visible before anything runs.** Compile keeps `erasure` beside `plan.schemas`, so declaring it changes
    no target hash. `describe` reports `erasure: { contract: 1, planHash, schemas: [{ schema, action, columns,
    anonymize?, reason? }] }`, ordered by Schema name, only when every Schema declares it. `planHash` is the SHA-256 of
@@ -50,10 +54,10 @@ platform runs it idempotently, revokes access first, and reports completion with
    table, so one statement covers both. Detached rows get `version + 1` and a new `updated_at`.
 4. **Generated `erasure.ts`, `eraseSubject(db, subject, { requestId, onErase? })`.**
    - The first statement claims `requestId` in `_mantle_erasure` and stores the plan hash, a subject fingerprint and
-     each Schema's counts, computed in SQL; the deletes and updates follow in the same transaction (a D1 batch). The
+     the `retain` Schemas' zero counts; each other Schema's counts follow, computed in SQL by one statement per Schema
+     before its writes (D1 allows only 5 terms in a compound SELECT); the deletes and updates follow in the same transaction (a D1 batch). The
      table is in generated `schema.sql`; an existing database adds it with a migration. Every statement numbers its
-     binds from 1 without gaps. The counts are one compound SELECT, so compile refuses a plan of more than 500 Schemas
-     (SQLite's limit) with `SCHEMA_ERASURE_INVALID`.
+     binds from 1 without gaps.
    - A repeated `requestId` returns the stored receipt `{ requestId, planHash, schemas: { name: { deleted, detached } },
      completedAt }`, so a crash after commit never reads as zero counts. Neither the receipt nor the table holds the
      subject.
@@ -92,13 +96,11 @@ platform runs it idempotently, revokes access first, and reports completion with
        last-admin guard refuses the last admin (so two concurrent removals cannot both pass); read the ban back and
        record the fence in a verification row only server code writes. A fence holds while the user is banned with that
        reason and unchanged since; if an admin unbanned, re-banned or changed the user, the next attempt fences again.
-     - End the user's sessions and run `erase` under an opaque request id derived (HMAC under the auth secret) from the
-       plan hash, user id and fence nonce: a retry under the same fence resumes, a new fence runs the SQL again, so rows
+     - End the user's sessions and run `erase` under the request id `account-<first 16 of the plan hash>-<fence
+       nonce>` (the nonce is random; `eraseSubject` binds the id to its subject and plan): a retry under the same fence resumes, a new fence runs the SQL again, so rows
        written while the user was reactivated go too. `erase` must return the completed receipt for that request id and
        plan; Mantle checks it.
-     - Remove the email-keyed OTP proofs through Better Auth's own identifier lookup (hashed identifiers and secondary
-       storage included; change-email OTPs are keyed by an address that is not stored and expire with their TTL), then
-       record short-lived evidence of the completed request.
+     - Record short-lived evidence of the completed request.
    - Better Auth's user delete hook, inside its deletion transaction and through its own adapter, deletes an identity
      only when the fence still holds and the evidence names that fence's request id; otherwise `409 ERASURE_REQUIRED`.
      No field an admin can set counts as evidence. The hook then deletes the user row itself, in one statement that
@@ -106,8 +108,10 @@ platform runs it idempotently, revokes access first, and reports completion with
      has no transaction between the hook and Better Auth's own delete, so a change in between (an unban) makes that
      statement delete nothing: the identity stays and the deletion fails with `409 ERASURE_FENCE_STALE`; the next
      attempt bans and erases afresh. An admin who copies the nonce reason and re-bans within the same millisecond as the
-     fence's own write keeps it valid; this residual is accepted. The hook removes OTP proofs again (one issued since the preparation)
-     and the fence and evidence rows. A path that skips the preparation, such as the raw `/admin/remove-user` route or
+     fence's own write keeps it valid; this residual is accepted. The hook then removes the fence and evidence rows, first, so a later
+     failure leaves neither, and the email-keyed OTP proofs through Better Auth's own identifier lookup (hashed
+     identifiers and secondary storage included; change-email OTPs are keyed by an address that is not stored and expire
+     with their TTL). A path that skips the preparation, such as the raw `/admin/remove-user` route or
      an application `beforeDelete` that replaces the plugin's, deletes nothing.
    - If erasure fails, the user stays banned and signed out with the identity kept. The banned user cannot sign in, so
      recovery is an admin deleting the user again. This admin-only recovery is the accepted behaviour for this version.

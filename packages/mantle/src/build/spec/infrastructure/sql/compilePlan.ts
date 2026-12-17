@@ -1467,28 +1467,38 @@ export async function compileLinkedPlan(
           );
     }
   // ADR-0050: a database Trigger on UPDATE or DELETE could copy the erased values elsewhere; first version: retain only.
-  for (const [name, t] of Object.entries(dbTriggers)) {
-    const action = erasure[t.on.schema.toLowerCase()]?.action;
-    if (action && action !== "retain" && t.on.events.some(e => e === "update" || e === "delete"))
-      diagnostics.push(
-        validateDiagnostic({
-          code: "SCHEMA_ERASURE_INVALID",
-          severity: "error",
-          path: `schemas/${t.on.schema}/erasure`,
-          message: `Schema '${t.on.schema}' declares erasure '${action}', but database Trigger '${name}' fires on ${t.on.events.join("/")} and could copy erased values elsewhere; use retain (ADR-0050).`,
-        }),
-      );
-  }
-  // The receipt counts every Schema in one compound SELECT; SQLite allows 500 arms (SQLITE_MAX_COMPOUND_SELECT).
-  if (Object.keys(erasure).length > 500)
+  const erasureError = (schema: string, message: string) =>
     diagnostics.push(
       validateDiagnostic({
         code: "SCHEMA_ERASURE_INVALID",
         severity: "error",
-        path: "schemas",
-        message: `${Object.keys(erasure).length} Schemas declare erasure; an erasure plan covers at most 500 (ADR-0050).`,
+        path: `schemas/${schema}/erasure`,
+        message: `${message} (ADR-0050).`,
       }),
     );
+  const actionOf = (schema: string) => erasure[schema.toLowerCase()]?.action;
+  for (const [name, t] of Object.entries(dbTriggers)) {
+    const action = actionOf(t.on.schema),
+      target = actionOf(t.insert.schema);
+    if (action && action !== "retain" && t.on.events.some(e => e === "update" || e === "delete"))
+      erasureError(
+        t.on.schema,
+        `Schema '${t.on.schema}' declares erasure '${action}', but database Trigger '${name}' fires on ${t.on.events.join("/")} and could copy erased values elsewhere; use retain`,
+      );
+    // Rows a Trigger inserts carry no author_id, so erasure by author would miss the copies.
+    else if (action && action !== "retain" && target && target !== "retain")
+      erasureError(
+        t.insert.schema,
+        `Schema '${t.insert.schema}' declares erasure '${target}', but database Trigger '${name}' inserts rows copied from '${t.on.schema}' that erasure cannot find; use retain`,
+      );
+  }
+  // A translation of an erased entry goes with it.
+  for (const s of Object.values(schemas))
+    if (s.translates && actionOf(s.translates.parent) === "delete" && actionOf(s.name) && actionOf(s.name) !== "delete")
+      erasureError(
+        s.name,
+        `Schema '${s.name}' translates '${s.translates.parent}', which declares erasure 'delete'; declare delete too`,
+      );
   if (diagnostics.length) return { ok: false, diagnostics };
   return {
     ok: true,

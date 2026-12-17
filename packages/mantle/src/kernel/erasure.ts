@@ -121,8 +121,10 @@ export async function erase<DB>(
         PATH,
       );
     } catch (error) {
-      // Another call claimed this request id first: its receipt is the answer.
       if (!(error instanceof ContractError && error.code === "CONFLICT")) throw error;
+      // Another call claimed this request id first: its receipt is the answer. A serialization failure left none, so
+      // the caller gets it as it is: a retryable CONFLICT.
+      if (!(await stored())) throw error;
     }
     row = await stored();
     if (!row) throw new Error("The erasure committed no receipt.");
@@ -166,10 +168,7 @@ export function erasureProps(props: unknown, options: { readonly tenant: string;
     keys = ["v", "tenant", "subject", "requestId", "planHash"];
   // Own properties only, every one of them (symbols and non-enumerable keys included): nothing is inherited.
   const unknown = Reflect.ownKeys(p).find(key => typeof key !== "string" || !keys.includes(key));
-  if (unknown !== undefined)
-    return typeof unknown === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,31}$/.test(unknown)
-      ? refuse(`Unknown key '${unknown}'.`, "HOST_CONTRACT", unknown)
-      : refuse("Malformed host erasure contract or tenant mismatch.");
+  if (unknown !== undefined) return refuse("Malformed host erasure contract or tenant mismatch.");
   const own = (key: string) => (Object.hasOwn(p, key) ? p[key] : undefined);
   if (
     own("v") !== 1 ||

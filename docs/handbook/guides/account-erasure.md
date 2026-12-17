@@ -67,7 +67,9 @@ Nothing is implicit. Until every Schema declares `erasure`, generate prints one 
 suggested action (`delete` for an owner-scoped Schema, `detach` otherwise), and the app offers no erasure: no
 `generated/erasure.ts`, no `erasure` in [describe](../reference/describe.md). Upgrading Mantle never turns deletion on.
 A Schema that a [database Trigger](../reference/trigger.md#database-event-triggers) copies on UPDATE or DELETE accepts
-only `retain`, because the Trigger could copy the erased values elsewhere.
+only `retain`, because the Trigger could copy the erased values elsewhere. A Schema such a Trigger fills from a Schema
+that does not `retain` accepts only `retain` too: the rows it inserts have no `author_id` for erasure to find. A
+translation of a Schema erased by `delete` declares `delete` as well.
 
 Generate then writes `generated/erasure.ts` and adds the receipt table `_mantle_erasure` to `schema.sql`. An existing
 database adds that table with a [migration](migrations.md).
@@ -108,6 +110,8 @@ export async function eraseAccount(env: { DB: D1Database; FILES: R2Bucket }, use
   after the plan changed, 412 `ERASURE_PLAN_MISMATCH`. Neither runs anything.
 - A request claimed with `onErase` stays incomplete until a call with `onErase` returns: retrying without it is 412
   `ERASURE_HOOK_PENDING`. Always pass the same `onErase` for a request id.
+- On PostgreSQL a concurrent transaction can abort the erasure (`CONFLICT`, `kind: "serialization"`): nothing was
+  written, so retry with the same `requestId`.
 - Pass the database, not a transaction handle: `eraseSubject` runs its own transaction and refuses one it is inside.
 - The receipt, and the `_mantle_erasure` table, hold counts, the plan hash and times, never the subject.
 - Surviving rows (detached) get `version + 1` and a new `updated_at`, so an editor holding the old version gets a
