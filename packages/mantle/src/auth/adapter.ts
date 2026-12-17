@@ -155,10 +155,9 @@ function customAdapter(
     const mutation = async (model: string, modelKey: string, where: CleanedWhere[], values?: Row) => {
       const protect = protects(modelKey, values);
       const keepsAllowlisted = protect && !!values && values[field("banned")] !== true && values[field("banned")] !== 1;
-      if (
-        protect &&
-        (where.length !== 1 || where[0]!.field !== field("id") || (where[0]!.operator && where[0]!.operator !== "eq"))
-      )
+      // One user id; further AND equalities only narrow it (account erasure deletes only a user its fence still holds).
+      const eq = (w: CleanedWhere) => (!w.operator || w.operator === "eq") && w.connector !== "OR";
+      if (protect && (!where.length || where[0]!.field !== field("id") || !where.every(eq)))
         throw new APIError("FORBIDDEN", {
           code: "AUTH_DENIED",
           message: "Destructive admin identity writes require one user id.",

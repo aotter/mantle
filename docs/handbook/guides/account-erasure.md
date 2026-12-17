@@ -146,7 +146,9 @@ OTP proofs go. The request id Mantle passes to `erase` is opaque and stable for 
 an admin unbans the user before the deletion finishes, the next attempt bans again under a new request id, so the SQL
 runs again and rows the user wrote meanwhile go too. Better Auth deletes the identity only with Mantle's record of that
 completed request (409 `ERASURE_REQUIRED` otherwise, whatever an admin set as the ban reason), so the raw
-`/api/auth/admin/remove-user` route deletes nothing on its own: remove users through Admin or `identity.deleteUser`.
+`/api/auth/admin/remove-user` route deletes nothing on its own: remove users through Admin or `identity.deleteUser`. If
+the user is unbanned while the deletion runs, the identity stays and the deletion fails with 409
+`ERASURE_FENCE_STALE`; deleting again bans and erases afresh.
 
 If erasure fails, the user stays banned and signed out and the identity stays. The banned user cannot sign in again,
 so an admin finishes it by deleting the user; the same request id resumes where the erasure stopped.

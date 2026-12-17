@@ -168,7 +168,12 @@ function prepareWith(erase: EraseAccount, planHash: string): Preparer {
     await context.internalAdapter.deleteUserSessions(id);
     const requestId = await requestIdOf(context.secret, planHash, id, fence!.nonce);
     const receipt = await erase(id, { requestId });
-    if (receipt?.requestId !== requestId || receipt.planHash !== planHash || typeof receipt.completedAt !== "string")
+    if (
+      receipt?.requestId !== requestId ||
+      receipt.planHash !== planHash ||
+      typeof receipt.completedAt !== "string" ||
+      !receipt.completedAt
+    )
       throw new ContractError(
         "AUTH_CONFIGURATION_ERROR",
         "erase must return eraseSubject's completed receipt.",
@@ -241,6 +246,24 @@ export function accountDeletion(
                       code: "ERASURE_REQUIRED",
                       message:
                         "Erase the account before deleting it: use Mantle's identity.deleteUser or self-service deletion.",
+                    });
+                  // The user row goes here, in one statement that requires the fence: D1 has no transaction between this
+                  // hook and Better Auth's own delete, so an unban in between must leave the identity (sessions and
+                  // accounts follow by ON DELETE CASCADE; Better Auth's own deletes then find nothing).
+                  const deleted = await (
+                    await (await import("@better-auth/core/context")).getCurrentAdapter(context.adapter)
+                  ).deleteMany({
+                    model: "user",
+                    where: [
+                      { field: "id", value: id },
+                      { field: "banned", value: true },
+                      { field: "banReason", value: `account erasure ${fence!.nonce}` },
+                    ],
+                  });
+                  if (!deleted)
+                    throw new APIError("CONFLICT", {
+                      code: "ERASURE_FENCE_STALE",
+                      message: "The user changed during deletion; delete again to ban and erase afresh.",
                     });
                   // An OTP issued since the preparation goes too; then the server-only rows.
                   await removeProofs(context, user.email as string);

@@ -852,7 +852,31 @@ async function accountErasure(pg?: SQL) {
   const plugin = { ...accountDeletion(erase, { planHash: "plan-1" }) };
   expect(() => accountDeletion(undefined as never, { planHash: "plan-1" })).toThrow("accountDeletion");
   expect(() => plugin.init({ options: { plugins: [] } } as never)).toThrow("admin plugin");
-  a = await app(pg, undefined, ["admin"], { plugins: [plugin] });
+  // An admin's unban landing after Better Auth read the user and before the delete (its hook runs first).
+  let race = false;
+  const racer = {
+    id: "erasure-race",
+    init: () => ({
+      options: {
+        databaseHooks: {
+          user: {
+            delete: {
+              before: async (user: { id: string }) => {
+                if (!race) return;
+                race = false;
+                await a.ctx.adapter.update({
+                  model: "user",
+                  where: [{ field: "id", value: user.id }],
+                  update: { banned: false, banReason: null },
+                });
+              },
+            },
+          },
+        },
+      },
+    }),
+  };
+  a = await app(pg, undefined, ["admin"], { plugins: [racer, plugin] });
   const member = async (email: string) => {
     const headers = await a.signIn(email);
     const id = (await a.ctx.internalAdapter.findUserByEmail(email))!.user.id;
@@ -899,6 +923,19 @@ async function accountErasure(pg?: SQL) {
   expect(rows).not.toContain(m.id);
   expect(await exists(m.id)).toBe(false);
 
+  // The unban races the final deletion: the identity stays, and the next deletion bans and erases afresh.
+  const r = await member("r@example.test");
+  race = true;
+  await expect(a.directory.deleteUser(r.id)).rejects.toMatchObject({ code: "ERASURE_FENCE_STALE" });
+  const raced = calls.at(-1)!.requestId;
+  expect(await exists(r.id)).toBe(true);
+  await a.signIn(r.email);
+  rows.push(r.id);
+  expect(await a.directory.deleteUser(r.id)).toBe(true);
+  expect(calls.at(-1)!.requestId).not.toBe(raced);
+  expect(rows).not.toContain(r.id);
+  expect(await exists(r.id)).toBe(false);
+
   // A ban an admin sets, whatever its reason, is no evidence: raw removal refuses, identity.deleteUser erases.
   const o = await member("o@example.test");
   for (const banReason of ["account erased", "account erasure"])
@@ -939,9 +976,9 @@ async function accountErasure(pg?: SQL) {
     { method: "admin" },
   );
   await a.signIn("t@example.test");
-  const raced = await Promise.allSettled(["s", "t"].map(id => plugin.prepare(a.ctx as never, id)));
-  expect(raced.filter(r => r.status === "rejected")).toHaveLength(1);
-  const kept = raced[0]!.status === "rejected" ? "s" : "t";
+  const both = await Promise.allSettled(["s", "t"].map(id => plugin.prepare(a.ctx as never, id)));
+  expect(both.filter(r => r.status === "rejected")).toHaveLength(1);
+  const kept = both[0]!.status === "rejected" ? "s" : "t";
   expect(Boolean(((await a.ctx.internalAdapter.findUserById(kept)) as { banned?: unknown }).banned)).toBe(false);
   expect(await a.ctx.internalAdapter.listSessions(kept)).not.toHaveLength(0);
 }

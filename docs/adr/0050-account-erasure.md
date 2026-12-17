@@ -101,7 +101,12 @@ platform runs it idempotently, revokes access first, and reports completion with
        record short-lived evidence of the completed request.
    - Better Auth's user delete hook, inside its deletion transaction and through its own adapter, deletes an identity
      only when the fence still holds and the evidence names that fence's request id; otherwise `409 ERASURE_REQUIRED`.
-     No field an admin can set counts as evidence. The hook removes OTP proofs again (one issued since the preparation)
+     No field an admin can set counts as evidence. The hook then deletes the user row itself, in one statement that
+     requires the fence's ban (`banned` and the nonce reason); sessions and accounts follow by `ON DELETE CASCADE`. D1
+     has no transaction between the hook and Better Auth's own delete, so a change in between (an unban) makes that
+     statement delete nothing: the identity stays and the deletion fails with `409 ERASURE_FENCE_STALE`; the next
+     attempt bans and erases afresh. An admin who copies the nonce reason and re-bans in the same millisecond keeps the
+     old fence valid; this residual is accepted. The hook removes OTP proofs again (one issued since the preparation)
      and the fence and evidence rows. A path that skips the preparation, such as the raw `/admin/remove-user` route or
      an application `beforeDelete` that replaces the plugin's, deletes nothing.
    - If erasure fails, the user stays banned and signed out with the identity kept. The banned user cannot sign in, so
