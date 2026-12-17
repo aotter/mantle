@@ -23,6 +23,7 @@ import {
   type PlanDbTrigger,
   type PlanProcedure,
   type PlanSchedule,
+  type PlanErasure,
   type PlanSchema,
   type PlanTrigger,
   type PlanView,
@@ -357,6 +358,7 @@ export async function compileLinkedPlan(
   dialect: SqlDialect = d1,
 ): Promise<CompilePlanResult> {
   const schemas: Record<string, PlanSchema> = {};
+  const erasure: Record<string, PlanErasure> = {};
   const userFields: Record<string, UserFieldSpec> = Object.create(null);
   const diagnostics: Diagnostic[] = [];
   for (const { manifest: m } of linked.schemas) {
@@ -390,6 +392,19 @@ export async function compileLinkedPlan(
         : [];
     const props = m.spec.schema.properties ?? {};
     const lower = (xs: readonly string[]) => xs.map(x => x.toLowerCase());
+    if (m.spec.erasure) {
+      const { action, anonymize, reason } = m.spec.erasure,
+        fields = typesOf(m.spec.schema);
+      erasure[m.metadata.name.toLowerCase()] = {
+        action,
+        ...(anonymize
+          ? {
+              anonymize: lower(anonymize).flatMap(f => (fields[f] === "geo" ? [`${f}_lat`, `${f}_lng`] : [f])),
+            }
+          : {}),
+        ...(reason ? { reason } : {}),
+      };
+    }
     schemas[m.metadata.name.toLowerCase()] = {
       name: m.metadata.name,
       title: m.spec.title,
@@ -1451,6 +1466,19 @@ export async function compileLinkedPlan(
             }),
           );
     }
+  // ADR-0050: a database Trigger on UPDATE or DELETE could copy the erased values elsewhere; first version: retain only.
+  for (const [name, t] of Object.entries(dbTriggers)) {
+    const action = erasure[t.on.schema.toLowerCase()]?.action;
+    if (action && action !== "retain" && t.on.events.some(e => e === "update" || e === "delete"))
+      diagnostics.push(
+        validateDiagnostic({
+          code: "SCHEMA_ERASURE_INVALID",
+          severity: "error",
+          path: `schemas/${t.on.schema}/erasure`,
+          message: `Schema '${t.on.schema}' declares erasure '${action}', but database Trigger '${name}' fires on ${t.on.events.join("/")} and could copy erased values elsewhere; use retain (ADR-0050).`,
+        }),
+      );
+  }
   if (diagnostics.length) return { ok: false, diagnostics };
   return {
     ok: true,
@@ -1462,6 +1490,7 @@ export async function compileLinkedPlan(
       triggers,
       ...(Object.keys(dbTriggers).length ? { dbTriggers } : {}),
       ...(Object.keys(schedules).length ? { schedules } : {}),
+      ...(Object.keys(erasure).length ? { erasure } : {}),
       ...(Object.keys(userFields).length
         ? { access: { userFields, warnings, ...(Object.keys(descriptions).length ? { descriptions } : {}) } }
         : {}),

@@ -31,6 +31,7 @@ import { emitTranslations } from "./translations.js";
 import { emitAdminBindings } from "./adminBindings.js";
 import { emitRest } from "./rest.js";
 import { emitSchedules } from "./schedules.js";
+import { emitErasure } from "./erasure.js";
 
 const typeOf = (s: JsonSchema | undefined): string => {
   if (!s) return "unknown";
@@ -285,6 +286,7 @@ export function generate(input: GenerateInput): GenerateResult {
     ),
     ...emitRest(plan, lowered, target, input.description),
     ...emitSchedules(plan, target, typed),
+    ...emitErasure(input.description?.erasure, target),
     ...emitWeb(plan, lowered, target),
     ...emitMcp(plan, lowered, target, input.description, refuse, site ? mediaPolicies(site) : undefined),
     ...emitAdminDescriptors({ plan, admin }, diagnostics),

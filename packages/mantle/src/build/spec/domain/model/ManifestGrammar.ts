@@ -264,6 +264,18 @@ export interface SchemaManifestSpec {
   readonly lock?: readonly SchemaLock[];
   /** Named BEFORE UPDATE transition checks comparing OLD.* and NEW.* (ADR-0048). Enforced in the database on every UPDATE. */
   readonly transitionChecks?: readonly SchemaTransitionCheck[];
+  /** What erasing a subject (an account) does to this Schema's rows (ADR-0050). An app supports erasure only when every
+   *  Schema declares it. */
+  readonly erasure?: SchemaErasure;
+}
+
+export const ERASURE_ACTIONS = ["delete", "detach", "retain"] as const;
+/** `delete`: rows the subject owns (scope owner column), else rows it authored. `detach`: `author_id` and the `anonymize`
+ *  fields become NULL. `retain`: rows stay; `reason` says why, and describe reports it. */
+export interface SchemaErasure {
+  readonly action: (typeof ERASURE_ACTIONS)[number];
+  readonly anonymize?: readonly string[];
+  readonly reason?: string;
 }
 
 export interface SchemaTransitionCheck {

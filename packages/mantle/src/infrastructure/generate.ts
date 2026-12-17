@@ -22,6 +22,8 @@ import { cast, dialect as postgresDialect_ } from "../kernel/dialect/postgres.js
 import { adminBindingsOf } from "./adminPaging.js";
 import { adminIndexes } from "../domain/adminOrder.js";
 import { publishingSql } from "../usecase/publishing.js";
+import { erasureSql } from "../usecase/erasure.js";
+import { erasureWarnings } from "../domain/erasure.js";
 import { searchDiagnostics } from "../usecase/search.js";
 import { generate, PROCEDURE_UNLOWERED, VIEW_UNLOWERED } from "../usecase/generate.js";
 import type { GenerateDiagnostic, GenerateResult, Target } from "../domain/generation.js";
@@ -364,6 +366,7 @@ export async function generateFromSources(
   const ddl = [
     ...(postgres ? postgresSchema : sqliteSchema)(compiled.plan.schemas, compiled.plan.dbTriggers),
     ...publishingSql(compiled.plan.schemas, !postgres),
+    ...(report.erasure ? [erasureSql(!postgres)] : []),
     ...(request.admin ? adminIndexes(compiled.plan.schemas, !postgres) : []),
     ...(schema?.() ?? []),
   ];
@@ -375,6 +378,7 @@ export async function generateFromSources(
       ...outputNameWarnings(compiled.plan),
       ...(request.admin ? [...adminCreateWarnings(compiled.plan), ...adminSearchWarnings(compiled.plan)] : []),
       ...(compiled.plan.access?.warnings ?? []),
+      ...erasureWarnings(compiled.plan),
     ],
     files: { ...files, ...gatewayFiles, ...generatedFiles({ "schema.sql": ddl.join(";\n\n") + ";\n" + siteSql }) },
   };

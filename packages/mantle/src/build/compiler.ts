@@ -33,6 +33,7 @@ export type {
   PlanSchema,
   PlanDbTrigger,
   PlanSchedule,
+  PlanErasure,
   PlanLowered,
   LoweredStatement,
   LoweredView,

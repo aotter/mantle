@@ -1,5 +1,6 @@
 /** Schema.spec: its JSON Schema subset, local refs, indexes, search and Admin UI. */
 import {
+  ERASURE_ACTIONS,
   INPUT_RULE_KEYWORDS,
   JSON_SCHEMA_KEYWORDS,
   LOCK_VERBS,
@@ -49,6 +50,7 @@ export function validateSchemaSpec(
       "scope",
       "lock",
       "transitionChecks",
+      "erasure",
     ],
     idx,
     "/spec",
@@ -198,6 +200,7 @@ export function validateSchemaSpec(
       );
     }
   }
+  if (s["erasure"] !== undefined) validateErasure(s, propertyNames, idx);
   if (s["localized"] !== true && propertyNames.includes("locale")) {
     throw new ManifestParseError(
       "Non-localized Schema must not declare the reserved entry field 'locale'; use a domain name such as 'orderLocale', or set localized: true.",
@@ -865,5 +868,42 @@ function validateTransitionChecks(value: unknown, idx: number): void {
         fail(`[${i}].${key} must be a non-empty string`, `${at}/${key}`);
       }
     }
+  });
+}
+
+/** `spec.erasure` (ADR-0050): an action, `anonymize` only on detach and only nullable fields, a reason only on retain. */
+function validateErasure(s: Record<string, unknown>, propertyNames: readonly string[], idx: number): void {
+  const fail = (message: string, pointer = "/spec/erasure"): never => {
+    throw new ManifestParseError(`Schema.spec.erasure: ${message}`, idx, pointer, "SCHEMA_ERASURE_INVALID");
+  };
+  const erasure = s["erasure"];
+  if (!erasure || typeof erasure !== "object" || Array.isArray(erasure)) fail("must be a mapping with an action");
+  const e = erasure as Record<string, unknown>;
+  rejectUnknownKeys(e, ["action", "anonymize", "reason"], idx, "/spec/erasure");
+  const action = e["action"];
+  if (!ERASURE_ACTIONS.includes(action as never)) fail(`action must be one of ${ERASURE_ACTIONS.join(", ")}`);
+  if (action === "retain" ? typeof e["reason"] !== "string" || !e["reason"].trim() : e["reason"] !== undefined)
+    fail("retain needs a reason, and only retain takes one", "/spec/erasure/reason");
+  const template = s["scope"] === undefined ? undefined : parseRowTemplate(s["scope"]);
+  const owner = template && typeof template === "object" ? template.owner : undefined;
+  if (action === "detach" && owner)
+    fail(
+      `detach cannot clear the owner column '${owner}', which is NOT NULL; use delete or retain`,
+      "/spec/erasure/action",
+    );
+  if (e["anonymize"] === undefined) return;
+  if (action !== "detach") fail("only detach takes anonymize", "/spec/erasure/anonymize");
+  const fields = e["anonymize"];
+  if (!Array.isArray(fields) || !fields.length || new Set(fields).size !== fields.length)
+    fail("anonymize must be a non-empty list of distinct field names", "/spec/erasure/anonymize");
+  const schema = s["schema"] as { required?: unknown; properties?: Record<string, Record<string, unknown>> };
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  const scoped = template && typeof template === "object" ? template.terms.map(t => t.column) : [];
+  (fields as unknown[]).forEach((field, i) => {
+    const at = `/spec/erasure/anonymize/${i}`;
+    if (typeof field !== "string" || !propertyNames.includes(field))
+      fail(`'${String(field)}' is not a declared field`, at);
+    if (required.includes(field) || scoped.includes(field as string))
+      fail(`'${field}' is required, so it cannot be set to NULL`, at);
   });
 }
