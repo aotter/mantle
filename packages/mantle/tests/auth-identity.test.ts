@@ -53,7 +53,13 @@ async function app(
     prefix: string;
   },
   adminRoles: readonly string[] = ["admin"],
-  config: { db?: Database; prefix?: string; defaultRole?: string; adminUserIds?: string[] } = {},
+  config: {
+    db?: Database;
+    prefix?: string;
+    defaultRole?: string;
+    adminUserIds?: string[];
+    deleteUser?: NonNullable<BetterAuthOptions["user"]>["deleteUser"];
+  } = {},
 ) {
   const sqlite = config.db ?? new Database(":memory:");
   if (!config.db) resources.push(sqlite);
@@ -86,6 +92,7 @@ async function app(
       database: pg ? postgresAdapter(pg) : d1Adapter(d1),
       ...authHardening({ ipAddressHeaders: ["cf-connecting-ip"], baseURL: "http://localhost" }),
       user: {
+        ...(config.deleteUser ? { deleteUser: config.deleteUser } : {}),
         ...(config.prefix
           ? { modelName: `${config.prefix}_people`, fields: { createdAt: "joined_at", emailVerified: "verified" } }
           : {}),
@@ -815,3 +822,103 @@ test("no path variant reaches a Better Auth admin endpoint past the guard", asyn
       routed: true,
     });
 });
+
+/** ADR-0050: every deletion path fences (sessions ended, user banned) before erasure, and removes the identity only after it. */
+async function accountErasure(pg?: SQL) {
+  const { accountDeletion } = await import("../src/auth/identity.js");
+  const calls: { subject: string; requestId: string; sessions: number; banned: unknown }[] = [];
+  let fail = false,
+    a!: Awaited<ReturnType<typeof app>>;
+  const erase = async (subject: string, { requestId }: { requestId: string }) => {
+    const user = (await a.ctx.internalAdapter.findUserById(subject)) as { banned?: unknown } | null;
+    calls.push({
+      subject,
+      requestId,
+      sessions: (await a.ctx.internalAdapter.listSessions(subject)).length,
+      banned: user?.banned,
+    });
+    if (fail) throw new Error("erasure failed");
+  };
+  a = await app(pg, undefined, ["admin"], { deleteUser: accountDeletion(erase) });
+  const member = async (email: string) => {
+    const headers = await a.signIn(email);
+    const id = (await a.ctx.internalAdapter.findUserByEmail(email))!.user.id;
+    return { headers, id };
+  };
+  // Self-service: a failed erasure leaves the user fenced, not deleted.
+  const m = await member("m@example.test");
+  fail = true;
+  await expect(a.auth.api.deleteUser({ headers: m.headers, body: {} })).rejects.toThrow();
+  expect(calls.at(-1)).toMatchObject({ subject: m.id, requestId: `account:${m.id}`, sessions: 0 });
+  expect(Boolean(calls.at(-1)!.banned)).toBe(true);
+  expect(await a.ctx.internalAdapter.findUserById(m.id)).toMatchObject({ banned: expect.anything() });
+  // The fenced user cannot sign back in to retry; an admin deletion retries with the same request id.
+  fail = false;
+  expect(await a.directory.deleteUser(m.id)).toBe(true);
+  expect(calls.at(-1)).toMatchObject({ subject: m.id, requestId: `account:${m.id}`, sessions: 0 });
+  expect(await a.ctx.internalAdapter.findUserById(m.id)).toBeNull();
+  // Self-service success: sessions end before erasure; the identity and its OTP proofs go after it.
+  const n = await member("n@example.test");
+  expect(await a.auth.api.deleteUser({ headers: n.headers, body: {} })).toMatchObject({ success: true });
+  expect(calls.at(-1)).toMatchObject({ subject: n.id, sessions: 0 });
+  expect(await a.ctx.internalAdapter.findUserById(n.id)).toBeNull();
+  expect(
+    await a.ctx.adapter.findMany({
+      model: "verification",
+      where: [{ field: "identifier", value: "sign-in-otp-n@example.test" }],
+    }),
+  ).toHaveLength(0);
+  // The raw admin route, in any spelling Better Auth routes, erases first too.
+  const { authRoutes } = await import("../src/auth/routes.js");
+  const routes = authRoutes({ get: async () => a.auth } as never, { methods: [], resolver: () => admin });
+  const o = await member("o@example.test");
+  const response = await routes(
+    new Request("http://localhost/api/auth/admin//remove-user/", {
+      method: "POST",
+      headers: { ...Object.fromEntries(a.headers), "content-type": "application/json", origin: "http://localhost" },
+      body: JSON.stringify({ userId: o.id }),
+    }),
+  );
+  if (response!.status === 200) {
+    expect(calls.at(-1)).toMatchObject({ subject: o.id, sessions: 0 });
+    expect(await a.ctx.internalAdapter.findUserById(o.id)).toBeNull();
+  } else expect(await a.ctx.internalAdapter.findUserById(o.id)).not.toBeNull();
+  const p = await member("p@example.test");
+  const plain = await routes(
+    new Request("http://localhost/api/auth/admin/remove-user", {
+      method: "POST",
+      headers: { ...Object.fromEntries(a.headers), "content-type": "application/json", origin: "http://localhost" },
+      body: JSON.stringify({ userId: p.id }),
+    }),
+  );
+  expect(plain!.status).toBe(200);
+  expect(calls.at(-1)).toMatchObject({ subject: p.id, sessions: 0 });
+  expect(await a.ctx.internalAdapter.findUserById(p.id)).toBeNull();
+  // The last admin is refused before anything is fenced.
+  const before = calls.length;
+  await expect(a.auth.api.deleteUser({ headers: a.headers, body: {} })).rejects.toThrow();
+  expect(calls.length).toBe(before);
+  expect(Boolean(((await a.ctx.internalAdapter.findUserById("s")) as { banned?: unknown }).banned)).toBe(false);
+}
+test("account erasure: every deletion path fences before erasing and deletes after it (SQLite)", async () => {
+  await accountErasure();
+});
+test.skipIf(!pgUrl)(
+  "account erasure: every deletion path fences before erasing and deletes after it (PostgreSQL)",
+  async () => {
+    const schema = `erasure_${crypto.randomUUID().replaceAll("-", "")}`,
+      db = new SQL(pgUrl!);
+    try {
+      await db.unsafe(`CREATE SCHEMA ${schema}`);
+      const scoped = new SQL({ url: pgUrl!, max: 4, connection: { search_path: schema } });
+      try {
+        await accountErasure(scoped);
+      } finally {
+        await scoped.close();
+      }
+    } finally {
+      await db.unsafe(`DROP SCHEMA ${schema} CASCADE`);
+      await db.close();
+    }
+  },
+);

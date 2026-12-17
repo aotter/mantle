@@ -3,6 +3,7 @@ import { adminOptionsOf, isBanned, type AuthInstance } from "./caller.js";
 import { authNames } from "./adapter.js";
 import { APIError } from "@better-auth/core/error";
 import type { AuthContext } from "@better-auth/core";
+import type { BetterAuthOptions } from "better-auth/types";
 import { ContractError, type Caller, type Postgres, type Unsafe } from "../kernel/contracts.js";
 import { adminLayerOf, rolesFrom } from "../kernel/user-caller.js";
 import * as sqlite from "../kernel/dialect/sqlite.js";
@@ -85,6 +86,101 @@ async function api<T>(run: () => Promise<T>): Promise<T> {
     throw error;
   }
 }
+/** The subject erasure Better Auth's `user.deleteUser` options carry, registered by `accountDeletion`. */
+export type EraseAccount = (subject: string, options: { readonly requestId: string }) => Promise<unknown>;
+const erasers = new WeakMap<object, EraseAccount>();
+type Context = { readonly context: AuthContext };
+/** Email-keyed OTP proofs outlive the user row; they go with it. */
+async function removeProofs(context: AuthContext, email: string) {
+  await context.adapter.deleteMany({
+    model: "verification",
+    where: [
+      {
+        field: "identifier",
+        operator: "in",
+        value: ["sign-in", "email-verification", "forget-password"].map(t => `${t}-otp-${email.toLowerCase()}`),
+      },
+    ],
+  });
+}
+/**
+ * Every deletion path runs this after its authorization (ADR-0050): refuse the last admin, then, when the app configured
+ * `accountDeletion`, end the user's sessions, fence (ban) the user and erase the account's application data. Only then
+ * may the identity be removed; if erasure fails the user stays fenced, and any deletion path retries it with the same
+ * request id (`account:<id>`). Returns the user, or null when there is none.
+ */
+async function prepareRemoval(auth: Pick<AuthInstance, "options" | "$context">, id: string) {
+  const context = (await auth.$context) as AuthContext,
+    found = (await context.internalAdapter.findUserById(id)) as User | null;
+  if (!found) return null;
+  const options = adminOptionsOf(auth);
+  if (adminLayerOf(found, options) && !(await readIdentity(auth as AuthInstance).admins()).some(a => a.id !== id))
+    throw new ContractError(
+      "CONFLICT",
+      "This is the last admin; promote another admin before removing this one.",
+      "identity",
+      { status: 409 },
+    );
+  const deleteUser = auth.options.user?.deleteUser,
+    erase = deleteUser ? erasers.get(deleteUser) : undefined;
+  if (erase) {
+    await context.internalAdapter.deleteUserSessions(id);
+    await context.internalAdapter.updateUser(id, { banned: true, banReason: "account erasure" });
+    await erase(id, { requestId: `account:${id}` });
+  }
+  return found;
+}
+
+// Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
+/**
+ * Better Auth `user.deleteUser` options for self-service account deletion that erases the account's application data
+ * (ADR-0050). Confirmation stays Better Auth's: an emailed link (`sendDeleteAccountVerification`) or a fresh session.
+ * Admin removal (`deleteUser`, `revokeInvite`, `/admin/remove-user`) reads `erase` from these options too.
+ */
+export function accountDeletion(
+  erase: EraseAccount,
+  options: {
+    readonly sendDeleteAccountVerification?: DeleteUser["sendDeleteAccountVerification"];
+    readonly deleteTokenExpiresIn?: number;
+  } = {},
+): DeleteUser {
+  const endpoint = async () =>
+    ((await import("@better-auth/core/context")).getCurrentAuthEndpointContext() as Context).context;
+  const deleteUser: DeleteUser = {
+    ...options,
+    enabled: true,
+    beforeDelete: async user => {
+      const context = await endpoint();
+      await prepareRemoval({ options: context.options, $context: Promise.resolve(context) }, user.id);
+    },
+    afterDelete: async user => removeProofs(await endpoint(), user.email),
+  };
+  erasers.set(deleteUser, erase);
+  return deleteUser;
+}
+type DeleteUser = NonNullable<NonNullable<BetterAuthOptions["user"]>["deleteUser"]>;
+
+/** The raw `/admin/remove-user` route: Better Auth's own checks first, then the shared removal, then Better Auth removes. */
+export async function rawRemoveUser(auth: IdentityAuth, request: Request, actor: string): Promise<string | undefined> {
+  const body = (await request
+    .clone()
+    .json()
+    .catch(() => null)) as { userId?: unknown } | null;
+  const id = typeof body?.userId === "number" ? String(body.userId) : body?.userId;
+  if (typeof id !== "string" || !id || id === actor) return; // Better Auth answers these itself
+  if (
+    !(
+      await api(() =>
+        auth.api.userHasPermission({ headers: request.headers, body: { permissions: { user: ["delete"] } } }),
+      )
+    ).success
+  )
+    return;
+  return (await prepareRemoval(auth, id))?.email;
+}
+export const removeAccountProofs = async (auth: Pick<AuthInstance, "$context">, email: string) =>
+  removeProofs((await auth.$context) as AuthContext, email);
+
 function directory(auth: IdentityAuth, _caller: Caller, headers: Headers, d: Dialect, read: Read) {
   const options = adminOptionsOf(auth),
     roles = options.adminRoles,
@@ -119,39 +215,16 @@ function directory(auth: IdentityAuth, _caller: Caller, headers: Headers, d: Dia
   };
   const remove = async (id: string) => {
     try {
-      const found = await find(id);
-      // Better Auth deletes sessions and accounts before the adapter refuses the last admin row; refuse first.
-      if (
-        found &&
-        adminLayerOf(found, options) &&
-        !(
-          await read(
-            `SELECT 1 FROM ${table("user")} WHERE ${privileged} AND ${col("id")} <> ${d.param(1)} AND COALESCE(${col("banned")}, ${d === sqlite.dialect ? "0" : "FALSE"}) = ${d === sqlite.dialect ? "0" : "FALSE"} LIMIT 1`,
-            [id],
-          )
-        ).length
-      )
-        throw new ContractError(
-          "CONFLICT",
-          "This is the last admin; promote another admin before removing this one.",
-          "identity",
-          { status: 409 },
-        );
-      await api(() => auth.api.removeUser({ headers, body: { userId: id } }));
-      // The admin plugin removes accounts and sessions, but email-OTP proofs are keyed by email.
-      if (found)
-        await (await context()).adapter.deleteMany({
-          model: "verification",
-          where: [
-            {
-              field: "identifier",
-              operator: "in",
-              value: ["sign-in", "email-verification", "forget-password"].map(
-                t => `${t}-otp-${found.email.toLowerCase()}`,
-              ),
-            },
-          ],
+      await allowed("delete");
+      // Better Auth refuses self-removal too, but only after Mantle would have fenced and erased the account.
+      if (_caller.kind === "user" && _caller.subject === id)
+        throw new ContractError("YOU_CANNOT_REMOVE_YOURSELF", "You cannot remove yourself.", "identity", {
+          status: 400,
         });
+      const found = await prepareRemoval(auth, id);
+      if (!found) return false;
+      await api(() => auth.api.removeUser({ headers, body: { userId: id } }));
+      await removeProofs(await context(), found.email);
       return true;
     } catch (error) {
       if (error instanceof ContractError && error.code === "USER_NOT_FOUND") return false;
