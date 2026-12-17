@@ -101,7 +101,8 @@ platform runs it idempotently, revokes access first, and reports completion with
        nonce>` (the nonce is random; `eraseSubject` binds the id to its subject and plan): a retry under the same fence resumes, a new fence runs the SQL again, so rows
        written while the user was reactivated go too. `erase` must return the completed receipt for that request id and
        plan; Mantle checks it.
-     - Record short-lived evidence of the completed request.
+     - Remove the email-keyed OTP proofs (so a hook failure after its user delete, on D1, cannot leave them), then
+       record short-lived evidence of the completed request.
    - Better Auth's user delete hook, inside its deletion transaction and through its own adapter, deletes an identity
      only when the fence still holds and the evidence names that fence's request id; otherwise `409 ERASURE_REQUIRED`.
      No field an admin can set counts as evidence. The hook then deletes the user row itself, in one statement that
@@ -110,7 +111,7 @@ platform runs it idempotently, revokes access first, and reports completion with
      statement delete nothing: the identity stays and the deletion fails with `409 ERASURE_FENCE_STALE`; the next
      attempt bans and erases afresh. An admin who copies the nonce reason and re-bans within the same millisecond as the
      fence's own write keeps it valid; this residual is accepted. The hook then removes the fence and evidence rows, first, so a later
-     failure leaves neither, and the email-keyed OTP proofs through Better Auth's own identifier lookup (hashed
+     failure leaves neither, and the email-keyed OTP proofs issued since the preparation, through Better Auth's own identifier lookup (hashed
      identifiers and secondary storage included; change-email OTPs are keyed by an address that is not stored and expire
      with their TTL). A path that skips the preparation, such as the raw `/admin/remove-user` route or
      an application `beforeDelete` that replaces the plugin's, deletes nothing.

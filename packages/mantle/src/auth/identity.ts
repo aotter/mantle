@@ -171,6 +171,8 @@ function prepareWith(erase: EraseAccount, planHash: string): Preparer {
         "erase must return eraseSubject's completed receipt.",
         "identity",
       );
+    // Before the delete: if the hook fails after its user delete (D1), no retry finds the user to clean up after.
+    await removeProofs(context, user.email);
     // ponytail: the evidence lives a minute, enough for the deletion that follows; a later attempt prepares again.
     await context.internalAdapter.deleteVerificationByIdentifier(ERASED(id));
     await context.internalAdapter.createVerificationValue({
@@ -258,7 +260,7 @@ export function accountDeletion(
                       code: "ERASURE_FENCE_STALE",
                       message: "The user changed during deletion; delete again to ban and erase afresh.",
                     });
-                  // The server-only rows go first, so a later failure leaves none behind; then every email OTP.
+                  // The server-only rows go first, so a later failure leaves none behind; then OTPs issued since the preparation.
                   for (const identifier of [FENCE(id), ERASED(id)])
                     await context.internalAdapter.deleteVerificationByIdentifier(identifier);
                   await removeProofs(context, user.email as string);

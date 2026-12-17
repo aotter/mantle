@@ -976,6 +976,25 @@ async function accountErasure(pg?: SQL) {
   expect(await a.ctx.internalAdapter.findVerificationValue(`sign-in-otp-${n.email}`)).toBeNull();
   expect(await a.ctx.internalAdapter.findVerificationValue(`mantle-erasure-fence-${n.id}`)).toBeNull();
 
+  // A failure in the hook's cleanup after its user delete (no transaction on D1): the OTP went in the preparation.
+  const f = await member("f@example.test");
+  await a.auth.api.sendVerificationOTP({ body: { email: f.email, type: "sign-in" } });
+  const remove = a.ctx.internalAdapter.deleteVerificationByIdentifier;
+  let fenceDeletes = 0;
+  // the preparation replaces the fence first; the hook's removal is the second
+  a.ctx.internalAdapter.deleteVerificationByIdentifier = async (identifier: string) => {
+    if (identifier.startsWith("mantle-erasure-fence-") && ++fenceDeletes === 2) throw new Error("storage down");
+    return remove(identifier);
+  };
+  try {
+    await expect(a.directory.deleteUser(f.id)).rejects.toThrow();
+  } finally {
+    a.ctx.internalAdapter.deleteVerificationByIdentifier = remove;
+  }
+  expect(await a.ctx.internalAdapter.findVerificationValue(`sign-in-otp-${f.email}`)).toBeNull();
+  if (await exists(f.id)) expect(await a.directory.deleteUser(f.id)).toBe(true);
+  expect(await exists(f.id)).toBe(false);
+
   // Self-service success.
   const q = await member("q@example.test");
   expect(await a.auth.api.deleteUser({ headers: q.headers, body: {} })).toMatchObject({ success: true });
