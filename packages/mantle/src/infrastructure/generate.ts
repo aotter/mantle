@@ -1,4 +1,4 @@
-import { describeApp } from "../domain/describe/index.js";
+import { describeApp, erasureWarnings } from "../domain/describe/index.js";
 /** Build-time assembly only. None of these imports enter generated applications. */
 import {
   compilePlan,
@@ -23,7 +23,6 @@ import { adminBindingsOf } from "./adminPaging.js";
 import { adminIndexes } from "../domain/adminOrder.js";
 import { publishingSql } from "../usecase/publishing.js";
 import { erasureSql } from "../usecase/erasure.js";
-import { erasureWarnings } from "../domain/describe/erasure.js";
 import { searchDiagnostics } from "../usecase/search.js";
 import { generate, PROCEDURE_UNLOWERED, VIEW_UNLOWERED } from "../usecase/generate.js";
 import type { GenerateDiagnostic, GenerateResult, Target } from "../domain/generation.js";

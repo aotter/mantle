@@ -201,7 +201,7 @@ test("generate refuses detach on an owner column, anonymize of a required field 
     }),
   ].join("\n---\n");
   expect((await refused(translated)).join("\n")).toMatch(/SCHEMA_ERASURE_INVALID.*'children' translates 'parents'/);
-  const { erasureWarnings } = await import("../src/domain/describe/erasure.js");
+  const { erasureWarnings } = await import("../src/domain/describe/index.js");
   const { compilePlan, d1Dialect } = await import("../src/build/compiler.js");
   const unset = await compilePlan(
     { sources: [{ sourceId: "x.yaml", text: translated.replace(',"erasure":{"action":"detach"}', "") }] },
@@ -323,4 +323,40 @@ test("host erasure contract: answered only by the erasure route, refused with 41
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a CONFLICT that left no receipt is rethrown; a concurrent claim's receipt is the answer", async () => {
+  const { erase } = await import("../src/kernel/erasure.js");
+  const { ContractError } = await import("../src/kernel/contract-error.js");
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode("r1"),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const subject_hash = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("alice"))).toString(
+    "hex",
+  );
+  const rows: unknown[] = [];
+  const conflict = new ContractError("CONFLICT", "serialization", "erasure", { fields: { kind: "serialization" } });
+  const program = {
+    planHash: "p",
+    statements: [["INSERT", []]] as never,
+    now: (ms: number) => ms,
+    param: (n: number) => `?${n}`,
+    read: async () => rows,
+    procedure: async () => {
+      throw conflict;
+    },
+  };
+  await expect(erase({}, "alice", { requestId: "r1" }, program)).rejects.toBe(conflict);
+  let reads = 0;
+  program.read = async () => (reads++ ? [{ plan_hash: "p", subject_hash, counts: "{}", completed_at: "t" }] : []);
+  expect(await erase({}, "alice", { requestId: "r1" }, program)).toEqual({
+    requestId: "r1",
+    planHash: "p",
+    schemas: {},
+    completedAt: "t",
+  });
 });

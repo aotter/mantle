@@ -69,7 +69,7 @@ suggested action (`delete` for an owner-scoped Schema, `detach` otherwise), and 
 A Schema that a [database Trigger](../reference/trigger.md#database-event-triggers) copies on UPDATE or DELETE accepts
 only `retain`, because the Trigger could copy the erased values elsewhere. A Schema such a Trigger fills from a Schema
 that does not `retain` accepts only `retain` too: the rows it inserts have no `author_id` for erasure to find. A
-translation of a Schema erased by `delete` declares `delete` as well.
+translation of a Schema erased by `delete` declares `delete` as well; the translations the subject wrote go with it.
 
 Generate then writes `generated/erasure.ts` and adds the receipt table `_mantle_erasure` to `schema.sql`. An existing
 database adds that table with a [migration](migrations.md).

@@ -36,8 +36,9 @@ platform runs it idempotently, revokes access first, and reports completion with
      Schema accepts only `delete` or `retain`. `anonymize` may name only declared fields that are not `required` and
      not scope columns.
    - `retain`: rows stay; `reason` is required and describe reports it.
-   - A translation (`translates`) of a Schema that declares `delete` must declare `delete` too, so the translated text
-     of an erased entry goes with it.
+   - A translation (`translates`) of a Schema that declares `delete` must declare `delete` too. Its rows go by
+     `author_id`: translations the subject wrote go; a translation of the subject's entry that another account wrote, or
+     an import without an author, stays (an accepted residual).
    - Nothing is implicit. Generate warns about every Schema without `erasure` and suggests `delete` (owner-scoped, or a
      translation of a Schema erased by `delete`) or `detach`. The application supports erasure only once every Schema declares it, so an upgrade never authorizes
      deletion by itself.

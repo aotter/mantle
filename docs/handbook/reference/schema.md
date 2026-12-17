@@ -140,7 +140,8 @@ spec:
 the subject authored go), `{ action: detach, anonymize: [field, ...] }` (`author_id` and the listed fields become NULL;
 not on an owner-scoped Schema, whose owner column is NOT NULL; only fields that are not `required` and not scope columns)
 or `{ action: retain, reason: "..." }` (rows stay; describe reports the reason). A Schema that a database Trigger copies
-on UPDATE or DELETE accepts only `retain`. Generate warns about each Schema without `erasure`; the app offers erasure
+on UPDATE or DELETE accepts only `retain`, and so does a Schema such a Trigger fills from a Schema that does not
+`retain`. A translation of a Schema erased by `delete` declares `delete` too. Generate warns about each Schema without `erasure`; the app offers erasure
 only when every Schema declares it. Invalid declarations fail with `SCHEMA_ERASURE_INVALID`.
 
 ## Indexes, checks and search
