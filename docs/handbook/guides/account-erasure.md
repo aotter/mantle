@@ -81,14 +81,21 @@ every target. It returns the receipt:
 // src/erase.ts
 import { eraseSubject } from "../generated/erasure.js";
 
-export async function eraseAccount(env: { DB: D1Database; FILES: R2Bucket }, userId: string) {
+/** Every object under the user's prefix, a page (up to 1,000 keys) at a time. */
+export async function eraseFiles(files: R2Bucket, subject: string) {
+  let cursor: string | undefined;
+  do {
+    const page = await files.list({ prefix: `users/${subject}/`, cursor });
+    if (page.objects.length) await files.delete(page.objects.map(o => o.key));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+}
+
+export async function eraseAccount(env: { DB: D1Database; FILES: R2Bucket }, userId: string, requestId: string) {
   const receipt = await eraseSubject(env.DB, userId, {
-    requestId: `account:${userId}`,
-    // Data outside the database. Runs after the SQL commits; runs again on a retry until it returns. Idempotent.
-    onErase: async ({ subject }) => {
-      const listed = await env.FILES.list({ prefix: `users/${subject}/` });
-      if (listed.objects.length) await env.FILES.delete(listed.objects.map(o => o.key));
-    },
+    requestId,
+    // Data outside the database. Runs after the SQL commits, and again on a retry until it returns. Idempotent.
+    onErase: ({ subject }) => eraseFiles(env.FILES, subject),
   });
   // { requestId, planHash, schemas: { notes: { deleted, detached }, ... }, completedAt }
   return receipt;
@@ -96,23 +103,31 @@ export async function eraseAccount(env: { DB: D1Database; FILES: R2Bucket }, use
 ```
 
 - The same `requestId` returns the stored receipt. A crash after the SQL committed never reads as zero rows: the retry
-  finds the stored counts and runs only `onErase`. Use one request id per subject; never reuse it for another.
-- The receipt holds counts, the plan hash and times, never the subject.
+  finds the stored counts and runs only `onErase`.
+- A request id belongs to one subject and one plan. Reusing it for another subject is 412 `ERASURE_REQUEST_REUSED`;
+  after the plan changed, 412 `ERASURE_PLAN_MISMATCH`. Neither runs anything.
+- A request claimed with `onErase` stays incomplete until a call with `onErase` returns: retrying without it is 412
+  `ERASURE_HOOK_PENDING`. Always pass the same `onErase` for a request id.
+- Pass the database, not a transaction handle: `eraseSubject` runs its own transaction and refuses one it is inside.
+- The receipt, and the `_mantle_erasure` table, hold counts, the plan hash and times, never the subject.
 - Surviving rows (detached) get `version + 1` and a new `updated_at`, so an editor holding the old version gets a
   conflict instead of writing the old author back.
 
 ## Self-service deletion
 
-With the built-in auth, pass `accountDeletion` as Better Auth's `user.deleteUser`. Better Auth still owns the
-confirmation: an emailed link (`sendDeleteAccountVerification`) or, without it, a fresh session.
+With the built-in auth, add the `accountDeletion` plugin after Better Auth's `admin` plugin (it bans the user first,
+and refuses to start without it). It turns on Better Auth's `user.deleteUser`; Better Auth still owns the confirmation:
+an emailed link (`sendDeleteAccountVerification`) or, without it, a fresh session.
 
 ```ts
 // src/auth-delete.ts
 import { accountDeletion } from "@aotter/mantle/auth/identity";
+import { erasurePlan } from "../generated/erasure.js";
 import { eraseAccount } from "./erase.js";
 
-export const deleteUser = (env: { DB: D1Database; FILES: R2Bucket }) =>
-  accountDeletion(subject => eraseAccount(env, subject), {
+export const accountErasure = (env: { DB: D1Database; FILES: R2Bucket }) =>
+  accountDeletion((subject, { requestId }) => eraseAccount(env, subject, requestId), {
+    planHash: erasurePlan.planHash,
     sendDeleteAccountVerification: async ({ user, url }) => {
       // AGENT: send `url` to user.email with the app's email sender.
       console.log(user.email, url);
@@ -120,15 +135,19 @@ export const deleteUser = (env: { DB: D1Database; FILES: R2Bucket }) =>
   });
 ```
 
-In `src/auth.ts`, add `user: { deleteUser: deleteUser(env) }` to the Better Auth options. The account page calls Better
-Auth's `/delete-user` (the client's `deleteUser()`).
+In `src/auth.ts`, add `accountErasure(env)` to `plugins`, after `admin(...)`. The account page calls Better Auth's
+`/delete-user` (the client's `deleteUser()`). Do not also set `user.deleteUser.beforeDelete`: it would replace the
+plugin's, and Better Auth would then refuse every deletion.
 
-Every deletion path then runs the same steps, in this order: the caller's authorization, the last-admin check, the
-user's sessions end and the user is banned, `erase` runs with request id `account:<user id>`, and only then is the
-identity removed with its email-keyed OTP proofs. Admin's member removal (`identity.deleteUser`), `revokeInvite` and the
-raw `/api/auth/admin/remove-user` route take the same path. If erasure fails, the user stays banned and the identity
-stays. The banned user cannot sign in again, so an admin retries by deleting the user; the fixed request id resumes the
-erasure where it stopped.
+Self-service deletion and Admin's member removal (`identity.deleteUser`, also used by `revokeInvite`) run the same
+steps after their own checks: the user is banned with no expiry (refused, before anything else, for the last admin),
+the ban is read back, the user's sessions end, `erase` runs, the email-keyed OTP proofs go, and the user is marked
+erased; only then does Better Auth delete the identity. The request id Mantle passes to `erase` is opaque and stable
+for the user and plan. Better Auth refuses to delete an identity that is not marked erased (409 `ERASURE_REQUIRED`), so
+the raw `/api/auth/admin/remove-user` route deletes nothing: remove users through Admin or `identity.deleteUser`.
+
+If erasure fails, the user stays banned and signed out and the identity stays. The banned user cannot sign in again,
+so an admin finishes it by deleting the user; the same request id resumes where the erasure stopped.
 
 ## Host erasure contract
 
@@ -139,35 +158,40 @@ erase a subject with a POST whose execution context carries `ctx.props.mantleEra
 { "v": 1, "tenant": "example", "subject": "user-id", "requestId": "host-request-id", "planHash": "<from describe>" }
 ```
 
+`subject` is the id the app wrote into `author_id` and owner columns: a member's user id, and `host:<id>` for rows the
+same person wrote as an admin-layer host caller. Erase both for a person who used both layers, each with its own
+request id.
+
 Mount the generated route before every other boundary:
 
 ```ts
 // src/erasure-route.ts
 import { erasure } from "../generated/erasure.js";
+import { eraseFiles } from "./erase.js";
 
-export const eraseRoute = erasure<{ DB: D1Database }>({
+export const eraseRoute = erasure<{ DB: D1Database; FILES: R2Bucket }>({
   gateway: { tenant: "example" },
   db: env => env.DB,
-  onErase: async ({ subject }, env) => {
-    // the same idempotent clean-up as above, with `env`
-    void subject;
-    void env;
-  },
+  onErase: async ({ subject }, env) => eraseFiles(env.FILES, subject),
 });
 // in fetch(request, env, ctx): const erased = await eraseRoute(request, env, ctx); if (erased) return erased;
 ```
 
-- 200 carries the receipt. Any other status is retried with the same `requestId`.
-- 412 `HOST_CONTRACT`: an unknown key, a wrong `v` or tenant, a request that is not a POST, `props.mantle` sent with it,
-  or an entry without gateway mode. 412 `ERASURE_PLAN_MISMATCH`: the pinned `planHash` is not the app's. Every other
-  gateway entry refuses `mantleErasure` with 412. Stop on a 412 and read describe again.
+- 200 carries the receipt. A 5xx is retried with the same `requestId`.
+- 412 `HOST_CONTRACT`: not a plain object with exactly the five own keys, a wrong `v` or tenant, a request that is not
+  a POST, `props.mantle` sent with it, or an entry without gateway mode. 412 `ERASURE_PLAN_MISMATCH`: the pinned
+  `planHash` is not the app's, or the request id was claimed under another plan. 412 `ERASURE_REQUEST_REUSED`: the
+  request id belongs to another subject. 412 `ERASURE_HOOK_PENDING`: the request was claimed with `onErase` and this
+  entry has none. Every other gateway entry refuses `mantleErasure` with 412. Stop on a 412 and read describe again.
 - The host previews the impact, and pins the plan, from `describe`'s `erasure` without calling the application.
 
 ## What stays the application's job
 
 - **Data outside the database**: object storage, caches, search indexes. Erase it in `onErase`.
 - **Recipients** the application sent personal data to (Art. 19): email providers, analytics, partners. Tell them.
-- **Backups**: a restore brings erased rows back. Keep the receipts' request ids and replay the erasures after a restore.
+- **Backups**: a restore brings erased rows back. Keep the request ids with their subjects outside the backup and
+  replay the erasures after a restore.
+- **change-email OTPs** are keyed by the requested new address, which is not stored; they expire with their TTL.
 - **Audit records**: a Schema that must keep rows declares `retain` with its legal reason; erasure of the link to a person
   in rows that stay is `detach`.
 - **Files** uploaded through media have no owner column; erase them by their storage key in `onErase`.

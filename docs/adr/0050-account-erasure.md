@@ -29,8 +29,9 @@ platform runs it idempotently, revokes access first, and reports completion with
 1. **Explicit `Schema.spec.erasure`.** `{ action: delete | detach | retain, anonymize?, reason? }`.
    - Subject columns are `author_id` and the scope owner column (`column = auth.uid()`). User-field scope columns are
      not subject links.
-   - `delete`: on an owner-scoped Schema, rows whose owner column is the subject are deleted, and the subject's
-     `author_id` on rows other users own is cleared; otherwise rows the subject authored are deleted.
+   - `delete`: on an owner-scoped Schema, rows whose owner column is the subject are deleted. Rows another user owns
+     are never deleted, even where the subject wrote them (an import, an admin edit): their `author_id` is cleared, as
+     `detach` would. On a Schema without an owner column, rows the subject authored are deleted.
    - `detach`: `author_id` and every `anonymize` field become NULL. The owner column is `NOT NULL`, so an owner-scoped
      Schema accepts only `delete` or `retain`. `anonymize` may name only declared fields that are not `required` and
      not scope columns.
@@ -48,33 +49,61 @@ platform runs it idempotently, revokes access first, and reports completion with
    keys between them, so the order is only for determinism. A publishing Schema keeps drafts and published rows in one
    table, so one statement covers both. Detached rows get `version + 1` and a new `updated_at`.
 4. **Generated `erasure.ts`, `eraseSubject(db, subject, { requestId, onErase? })`.**
-   - The first statement claims `requestId` in `_mantle_erasure` and stores each Schema's counts, computed in SQL; the
-     deletes and updates follow in the same transaction (a D1 batch). The table is in generated `schema.sql`; an existing
-     database adds it with a migration.
+   - The first statement claims `requestId` in `_mantle_erasure` and stores the plan hash, a subject fingerprint and
+     each Schema's counts, computed in SQL; the deletes and updates follow in the same transaction (a D1 batch). The
+     table is in generated `schema.sql`; an existing database adds it with a migration. Every statement numbers its
+     binds from 1 without gaps. The counts are one compound SELECT, so compile refuses a plan of more than 500 Schemas
+     (SQLite's limit) with `SCHEMA_ERASURE_INVALID`.
    - A repeated `requestId` returns the stored receipt `{ requestId, planHash, schemas: { name: { deleted, detached } },
-     completedAt }`, so a crash after commit never reads as zero counts. The receipt holds no subject.
-   - `onErase({ subject, requestId })` handles data outside the database. It runs after the SQL commits; `completedAt`
-     is set when it returns, and a retry with the same id runs only `onErase`. It must be idempotent.
-   - A request id is not bound to a subject: a caller never reuses one for another subject.
+     completedAt }`, so a crash after commit never reads as zero counts. Neither the receipt nor the table holds the
+     subject.
+   - A request id is bound to its subject and plan. The fingerprint is HMAC-SHA-256 of the subject keyed by the request
+     id: equal subjects under different requests do not match, and no key has to be kept (a guessable subject id can
+     still be confirmed by guessing). Reusing an id for another subject is `412 ERASURE_REQUEST_REUSED`; under another
+     plan, `412 ERASURE_PLAN_MISMATCH`. Neither runs SQL or `onErase`.
+   - `onErase({ subject, requestId })` handles data outside the database. It runs after the SQL commits. A claim made
+     with `onErase` stays incomplete until a call with `onErase` returns; a retry without it is
+     `412 ERASURE_HOOK_PENDING` and changes nothing. A claim made without `onErase` is complete when it commits.
+     `onErase` must be idempotent.
+   - `eraseSubject` runs its own transaction: given a transaction handle (Mantle's, the driver's, or a SQLite database
+     inside `BEGIN`) it refuses with `INPUT_VALIDATION_FAILED`, because `onErase` would run for SQL that could still
+     roll back.
 5. **Host erasure contract v1.** In gateway mode, `ctx.props.mantleErasure = { v: 1, tenant, subject, requestId,
    planHash }`, answered by the generated `erasure({ gateway, db, onErase? })` route as a POST.
-   - Validated strictly, like `hostCaller`: an unknown key, a wrong `v` or a tenant mismatch is `412 HOST_CONTRACT`; a
-     `planHash` that is not the app's is `412 ERASURE_PLAN_MISMATCH`.
-   - Sent together with `mantle`, or to an entry without gateway mode, it is `412 HOST_CONTRACT`. `forwarded()` and
-     `gatewayCaller` learn the key, so every other gateway entry refuses it.
-   - 200 carries the receipt; any other status is retried with the same `requestId`.
-6. **Self-service and every other deletion path.** `accountDeletion(erase, options)` (from `@aotter/mantle/auth/identity`)
-   returns Better Auth `user.deleteUser` options; confirmation stays Better Auth's (an emailed link or a fresh session).
-   `identity.deleteUser`, `revokeInvite`, the raw `/admin/remove-user` route and self-service deletion share one removal:
-   authorization first, then the last-admin check, then the user's sessions end and the user is banned, then `erase` runs
-   with request id `account:<id>`, and only then does Better Auth remove the identity and Mantle its email-keyed OTP proofs.
-   If erasure fails, the user stays fenced and the identity stays.
+   - Validated strictly, like `hostCaller`: a plain object with exactly these five own properties (nothing inherited, no
+     symbols); otherwise, or with a wrong `v` or tenant, `412 HOST_CONTRACT`. A `planHash` that is not the app's is
+     `412 ERASURE_PLAN_MISMATCH`.
+   - Sent together with `mantle`, or to an entry without gateway mode, it is `412 HOST_CONTRACT`. `forwarded()` treats
+     the own properties `mantle` and `mantleErasure`, and no other key, as forwarded authority; `gatewayCaller` refuses
+     `mantleErasure`, so every other gateway entry answers 412.
+   - The subject is the id the app writes into `author_id` and owner columns: a member's user id; for rows an
+     admin-layer host caller wrote, `host:<id>`. A host erases both for a person who used both layers.
+   - 200 carries the receipt; a 412 means stop and read describe again; any other status is retried with the same
+     `requestId`.
+6. **Self-service and every other deletion path.** `accountDeletion(erase, { planHash, ... })` (from
+   `@aotter/mantle/auth/identity`) is a Better Auth plugin. It needs the admin plugin (it refuses to start without it)
+   and turns on `user.deleteUser`; confirmation stays Better Auth's (an emailed link or a fresh session). The erase
+   function is bound inside the plugin, so a copy of it keeps working.
+   - Self-service deletion (`beforeDelete`, after Better Auth has checked the confirmation) and `identity.deleteUser`
+     (after its `user:delete` and self checks; `revokeInvite` uses it) prepare the removal, outside Better Auth's
+     deletion transaction: ban the user with `banExpires` cleared, in one statement whose last-admin guard refuses the
+     last admin (so two concurrent removals cannot both pass); re-read the user and require the ban; end the user's
+     sessions; run `erase` with an opaque request id (an HMAC of the plan hash and user id under the auth secret: stable
+     across retries, new when the plan changes); remove the email-keyed OTP proofs through Better Auth's own identifier
+     lookup (hashed identifiers and secondary storage included; change-email OTPs are keyed by an address that is not
+     stored and expire with their TTL); then mark the user erased.
+   - Better Auth's user delete hook refuses to delete an identity that is not marked erased (`409 ERASURE_REQUIRED`).
+     A path that skips the preparation, such as the raw `/admin/remove-user` route or an application `beforeDelete`
+     that replaces the plugin's, deletes nothing.
+   - If erasure fails, the user stays banned and signed out with the identity kept. The banned user cannot sign in, so
+     recovery is an admin deleting the user again, which resumes with the same request id. This admin-only recovery is
+     the accepted behaviour for this version.
 
 ## Consequences
 
-- A fenced user cannot sign in, so a failed self-service deletion is retried through an admin deletion path; the fixed
-  request id makes that retry resume where the first stopped.
-- `author_id` has no index; erasure scans each Schema once. An application with large tables adds one.
+- A failed self-service deletion needs an admin to finish it (decision 6).
+- `author_id` has no index. Erasure reads each Schema in the claim's counts and again in its delete or update, so up
+  to three scans of an owner-scoped Schema. An application with large tables adds the index.
 - A Schema `check` or transition check that a detach would break fails the erasure loudly; the application fixes the
   check or chooses another action.
 - The receipt table keeps request ids and counts only. Backups are the application's: a restore must replay erasures.
