@@ -81,6 +81,22 @@ export async function verifyErasure(
 
   // The same request id returns the stored receipt, not zero counts.
   assert.deepEqual(await erasure.eraseSubject(db, "alice", { requestId: "req-1" }), receipt);
+  // A request id is bound to its subject and plan: reuse for another subject runs nothing and is refused.
+  const ran: unknown[] = [];
+  await assert.rejects(
+    erasure.eraseSubject(db, "bob", { requestId: "req-1", onErase: (e: unknown) => void ran.push(e) }),
+    { code: "ERASURE_REQUEST_REUSED", status: 412 },
+  );
+  assert.deepEqual(ran, []);
+  assert.equal((await row("notes", bobNote.id)).author_id, null);
+  assert.equal((await native(`SELECT count(*) AS n FROM posts WHERE author_id = ${p(1)}`, ["bob"]))[0].n == 1, true);
+  const stored = await native("SELECT * FROM _mantle_erasure");
+  assert.ok(!JSON.stringify(stored).includes("alice"), "the receipt table holds no subject");
+  await native(`UPDATE _mantle_erasure SET plan_hash = ${p(1)} WHERE request_id = ${p(2)}`, ["older", "req-1"]);
+  await assert.rejects(erasure.eraseSubject(db, "alice", { requestId: "req-1" }), {
+    code: "ERASURE_PLAN_MISMATCH",
+    status: 412,
+  });
 
   // A crash between the SQL and onErase: the retry resumes at onErase only.
   await as("carol").collection("notes").insert({ body: "carol" });
@@ -95,6 +111,15 @@ export async function verifyErasure(
     /storage down/,
   );
   assert.equal((await native(`SELECT count(*) AS n FROM notes WHERE owner = ${p(1)}`, ["carol"]))[0].n == 0, true);
+  // The hook phase stays pending: a retry without the hook is refused and does not complete the receipt.
+  await assert.rejects(erasure.eraseSubject(db, "carol", { requestId: "req-2" }), {
+    code: "ERASURE_HOOK_PENDING",
+    status: 412,
+  });
+  assert.equal(
+    (await native(`SELECT completed_at FROM _mantle_erasure WHERE request_id = ${p(1)}`, ["req-2"]))[0].completed_at,
+    null,
+  );
   const resumed = await erasure.eraseSubject(db, "carol", {
     requestId: "req-2",
     onErase: (e: unknown) => void seen.push(e),

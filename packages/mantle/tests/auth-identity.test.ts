@@ -897,9 +897,12 @@ async function accountErasure(pg?: SQL) {
   expect(Boolean(((await a.ctx.internalAdapter.findUserById("s")) as { banned?: unknown }).banned)).toBe(false);
   expect(await a.ctx.internalAdapter.listSessions("s")).not.toHaveLength(0);
   // Two admins removing themselves at once: one ban wins, the other is refused with its sessions intact.
-  await a.ctx.internalAdapter.createUser({ id: "t", email: "t@example.test", name: "T", emailVerified: true, role: "admin" });
+  await a.ctx.internalAdapter.createUser(
+    { id: "t", email: "t@example.test", name: "T", emailVerified: true, role: "admin" },
+    { method: "admin" },
+  );
   await a.signIn("t@example.test");
-  const raced = await Promise.allSettled(["s", "t"].map(id => plugin.prepare(a.ctx, id)));
+  const raced = await Promise.allSettled(["s", "t"].map(id => plugin.prepare(a.ctx as never, id)));
   expect(raced.filter(r => r.status === "rejected")).toHaveLength(1);
   const kept = raced[0]!.status === "rejected" ? "s" : "t";
   expect(Boolean(((await a.ctx.internalAdapter.findUserById(kept)) as { banned?: unknown }).banned)).toBe(false);
@@ -908,22 +911,19 @@ async function accountErasure(pg?: SQL) {
 test("account erasure: every deletion path bans, erases, then deletes (SQLite)", async () => {
   await accountErasure();
 });
-test.skipIf(!pgUrl)(
-  "account erasure: every deletion path bans, erases, then deletes (PostgreSQL)",
-  async () => {
-    const schema = `erasure_${crypto.randomUUID().replaceAll("-", "")}`,
-      db = new SQL(pgUrl!);
+test.skipIf(!pgUrl)("account erasure: every deletion path bans, erases, then deletes (PostgreSQL)", async () => {
+  const schema = `erasure_${crypto.randomUUID().replaceAll("-", "")}`,
+    db = new SQL(pgUrl!);
+  try {
+    await db.unsafe(`CREATE SCHEMA ${schema}`);
+    const scoped = new SQL({ url: pgUrl!, max: 4, connection: { search_path: schema } });
     try {
-      await db.unsafe(`CREATE SCHEMA ${schema}`);
-      const scoped = new SQL({ url: pgUrl!, max: 4, connection: { search_path: schema } });
-      try {
-        await accountErasure(scoped);
-      } finally {
-        await scoped.close();
-      }
+      await accountErasure(scoped);
     } finally {
-      await db.unsafe(`DROP SCHEMA ${schema} CASCADE`);
-      await db.close();
+      await scoped.close();
     }
-  },
-);
+  } finally {
+    await db.unsafe(`DROP SCHEMA ${schema} CASCADE`);
+    await db.close();
+  }
+});

@@ -114,7 +114,9 @@ const preparerOf = (options: BetterAuthOptions): Preparer | undefined =>
  */
 function prepareWith(erase: EraseAccount, planHash: string): Preparer {
   return async (context, id) => {
-    const user = (await context.internalAdapter.findUserById(id)) as (User & { banned?: unknown; banReason?: string | null }) | null;
+    const user = (await context.internalAdapter.findUserById(id)) as
+      | (User & { banned?: unknown; banReason?: string | null })
+      | null;
     if (!user || (user.banned && user.banReason === ERASED)) return;
     // The ban commits on its own (root adapter, never Better Auth's transaction) and the adapter's last-admin guard
     // decides in the same statement, so two concurrent removals cannot both pass.
@@ -138,7 +140,9 @@ function prepareWith(erase: EraseAccount, planHash: string): Preparer {
       await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`account-erasure\0${planHash}\0${id}`)),
     );
     // Opaque and stable per user and plan: a retry resumes, a changed plan starts a new request.
-    await erase(id, { requestId: "account-" + [...mac.subarray(0, 16)].map(b => b.toString(16).padStart(2, "0")).join("") });
+    await erase(id, {
+      requestId: "account-" + [...mac.subarray(0, 16)].map(b => b.toString(16).padStart(2, "0")).join(""),
+    });
     await removeProofs(context, user.email);
     await context.adapter.update({ model: "user", where: [{ field: "id", value: id }], update: { banReason: ERASED } });
   };
@@ -189,7 +193,8 @@ export function accountDeletion(
                   if (!user.banned || user.banReason !== ERASED)
                     throw new APIError("CONFLICT", {
                       code: "ERASURE_REQUIRED",
-                      message: "Erase the account before deleting it: use Mantle's identity.deleteUser or self-service deletion.",
+                      message:
+                        "Erase the account before deleting it: use Mantle's identity.deleteUser or self-service deletion.",
                     });
                 },
               },

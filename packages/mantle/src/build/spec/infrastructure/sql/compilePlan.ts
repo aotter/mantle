@@ -1479,6 +1479,16 @@ export async function compileLinkedPlan(
         }),
       );
   }
+  // The receipt counts every Schema in one compound SELECT; SQLite allows 500 arms (SQLITE_MAX_COMPOUND_SELECT).
+  if (Object.keys(erasure).length > 500)
+    diagnostics.push(
+      validateDiagnostic({
+        code: "SCHEMA_ERASURE_INVALID",
+        severity: "error",
+        path: "schemas",
+        message: `${Object.keys(erasure).length} Schemas declare erasure; an erasure plan covers at most 500 (ADR-0050).`,
+      }),
+    );
   if (diagnostics.length) return { ok: false, diagnostics };
   return {
     ok: true,

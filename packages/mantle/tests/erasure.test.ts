@@ -39,6 +39,12 @@ test("bun:sqlite: owner rows deleted, shared rows detached, retain kept, receipt
     expect(
       await verifyErasure(app, erasure, db, async (sql, values = []) => db.query(sql).all(...(values as any[])), true),
     ).toEqual({ ok: true });
+    // onErase must not run for SQL an enclosing transaction could still roll back.
+    db.exec("BEGIN");
+    await expect(erasure.eraseSubject(db, "dave", { requestId: "in-tx" })).rejects.toMatchObject({
+      code: "INPUT_VALIDATION_FAILED",
+    });
+    db.exec("ROLLBACK");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -60,6 +66,32 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
         expect(
           await verifyErasure(app, erasure, db, async (sql, values = []) => [...(await db.unsafe(sql, values))], false),
         ).toEqual({ ok: true });
+        await expect(
+          db.begin((tx: any) => erasure.eraseSubject(tx, "dave", { requestId: "in-tx" })),
+        ).rejects.toMatchObject({ code: "INPUT_VALIDATION_FAILED" });
+        // An all-retain plan binds no subject in its claim: the binds stay contiguous.
+        const retained = await generateOrThrow(target, [
+          {
+            sourceId: "retain.yaml",
+            text: schema("ledger", {
+              title: "Ledger",
+              erasure: { action: "retain", reason: "Audit." },
+              schema: { type: "object", required: ["qty"], properties: { qty: { type: "integer" } } },
+            }),
+          },
+        ]);
+        const retainDir = await mkdtemp(resolve(import.meta.dir, "apps/.erasure-retain-"));
+        try {
+          await writeGenerated(retainDir, retained);
+          await db.unsafe("DROP TABLE _mantle_erasure");
+          await db.unsafe(retained["schema.sql"]!);
+          const only = await import(join(retainDir, "erasure.ts"));
+          expect((await only.eraseSubject(db, "alice", { requestId: "retain-1" })).schemas).toEqual({
+            ledger: { deleted: 0, detached: 0 },
+          });
+        } finally {
+          await rm(retainDir, { recursive: true, force: true });
+        }
       } finally {
         await db.unsafe(`DROP SCHEMA IF EXISTS ${name} CASCADE`);
         await db.end?.();
@@ -141,6 +173,14 @@ test("generate refuses detach on an owner column, anonymize of a required field 
     }),
   ].join("\n---\n");
   expect((await refused(trigger)).join("\n")).toMatch(/SCHEMA_ERASURE_INVALID.*'copy-stock'/);
+  const many = Array.from({ length: 501 }, (_, i) =>
+    schema(`t${i}`, {
+      title: `T${i}`,
+      erasure: { action: "detach" },
+      schema: { type: "object", properties: { n: { type: "integer" } } },
+    }),
+  ).join("\n---\n");
+  expect((await refused(many)).join("\n")).toMatch(/SCHEMA_ERASURE_INVALID 501 Schemas declare erasure/);
 });
 
 test("describe and generate offer erasure only once every Schema declares it", async () => {
@@ -211,11 +251,35 @@ test("host erasure contract: answered only by the erasure route, refused with 41
       412,
       "HOST_CONTRACT",
     ]);
+    // Own properties of a plain object only: nothing inherited, no symbols, no class instances.
+    const inherited = Object.assign(Object.create({ planHash }), {
+      v: 1,
+      tenant: "t1",
+      subject: "alice",
+      requestId: "h",
+    });
+    const withSymbol = { ...props, [Symbol("x")]: 1 };
+    class Envelope {
+      v = 1;
+      tenant = "t1";
+      subject = "alice";
+      requestId = "h";
+      planHash = planHash;
+    }
+    for (const bad of [inherited, withSymbol, new Envelope()])
+      expect(await status(await route(post(), {}, { props: { mantleErasure: bad } }))).toEqual([412, "HOST_CONTRACT"]);
     const outside = erasure.erasure({ gateway: undefined, db: () => db });
     expect(await status(await outside(post(), {}, { props: { mantleErasure: props } }))).toEqual([
       412,
       "HOST_CONTRACT",
     ]);
+    // Only the two contract keys, as own properties, mark a request as forwarded.
+    const { forwarded } = await import("../src/kernel/contracts.js");
+    expect(forwarded({ props: { mantleErasure: props } })).toBe(true);
+    expect(forwarded({ props: { mantle: {} } })).toBe(true);
+    expect(forwarded({ props: { mantleMetrics: 1 } })).toBe(false);
+    expect(forwarded({ props: Object.create({ mantle: {} }) })).toBe(false);
+    expect(forwarded({})).toBe(false);
     // Every other gateway entry refuses the key.
     const { gatewayCaller } = await import("../src/kernel/host-caller.js");
     expect(() => gatewayCaller({ props: { mantleErasure: props } }, { tenant: "t1" })).toThrow(

@@ -35,6 +35,9 @@ const available = <T>(db: Handle, fn: () => T): T | Promise<T> => {
   guard(db);
   return queues.has(db) ? enqueue(db, fn) : fn();
 };
+/** A Mantle transaction handle, or a Database inside a transaction the app began. */
+export const inTransaction = (db: Handle): boolean =>
+  transactions.has(db) || (db as { inTransaction?: boolean }).inTransaction === true;
 export const read = (db: Handle, sql: string, binds: unknown[]): any[] | Promise<any[]> =>
   available(db, () => db.query(sql).all(...binds));
 /** One statement is atomic on its own; several run in a transaction, and a row statement that does not change exactly one row rolls it back. A unique-index clash is CONFLICT. */
