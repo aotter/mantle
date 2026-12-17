@@ -45,10 +45,10 @@ export interface ErasureProgram<DB> {
 }
 
 const PATH = "erasure";
-const text = (v: unknown): v is string =>
+const text = (v: unknown, max = 255): v is string =>
   typeof v === "string" &&
   v.length > 0 &&
-  v.length <= 255 &&
+  v.length <= max &&
   !v.includes("\0") &&
   (v as string & { isWellFormed(): boolean }).isWellFormed();
 const refuse = (message: string, code = "HOST_CONTRACT", field?: string): never => {
@@ -74,8 +74,13 @@ export async function erase<DB>(
   program: ErasureProgram<DB>,
 ): Promise<ErasureReceipt> {
   const { requestId, onErase } = options;
-  if (!text(subject) || !text(requestId))
-    throw new ContractError("INPUT_VALIDATION_FAILED", "subject and requestId must be 1-255 characters.", PATH);
+  // The subject takes any id a caller can carry (host-caller adds `host:` to any user id); it is bound, never stored.
+  if (!text(subject, Infinity) || !text(requestId))
+    throw new ContractError(
+      "INPUT_VALIDATION_FAILED",
+      "subject must be a non-empty string and requestId 1-255 characters.",
+      PATH,
+    );
   // onErase runs after the commit: inside the app's transaction it could run for SQL that later rolls back.
   if (program.inTransaction?.(db))
     throw new ContractError(
@@ -170,7 +175,7 @@ export function erasureProps(props: unknown, options: { readonly tenant: string;
     own("v") !== 1 ||
     !text(own("tenant")) ||
     own("tenant") !== options.tenant ||
-    !text(own("subject")) ||
+    !text(own("subject"), Infinity) ||
     !text(own("requestId"))
   )
     return refuse("Malformed host erasure contract or tenant mismatch.");

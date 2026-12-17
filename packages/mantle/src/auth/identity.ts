@@ -94,57 +94,94 @@ async function removeProofs(context: AuthContext, email: string) {
   for (const type of ["sign-in", "email-verification", "forget-password"])
     await context.internalAdapter.deleteVerificationByIdentifier(`${type}-otp-${email.toLowerCase()}`);
 }
-/** Erases one subject's application data, idempotently per `requestId` (generated `eraseSubject`). */
-export type EraseAccount = (subject: string, options: { readonly requestId: string }) => Promise<unknown>;
+/** Erases one subject's application data, idempotently per `requestId`: generated `eraseSubject`, returning its receipt. */
+export type EraseAccount = (
+  subject: string,
+  options: { readonly requestId: string },
+) => Promise<{ readonly requestId: string; readonly planHash: string; readonly completedAt: string }>;
 const ERASURE = "mantle-account-erasure";
-/** `banReason` of a user whose erasure finished; only then may Better Auth delete the identity. */
-const ERASED = "account erased";
 type Context = { readonly context: AuthContext };
 type Preparer = (context: AuthContext, id: string) => Promise<void>;
 const preparerOf = (options: BetterAuthOptions): Preparer | undefined =>
   (options.plugins?.find(p => p.id === ERASURE) as { prepare?: Preparer } | undefined)?.prepare;
+type Fenced = User & { banned?: unknown; banReason?: string | null; banExpires?: unknown; updatedAt?: unknown };
+/** Verification rows only server code writes: the fence in force, and evidence that its erasure completed. */
+const FENCE = (id: string) => `mantle-erasure-fence-${id}`,
+  ERASED = (id: string) => `mantle-erasure-done-${id}`;
+const hex = (bytes: ArrayBuffer | Uint8Array) =>
+  [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, "0")).join("");
+async function mac(secret: string, message: string) {
+  const encode = (v: string) => new TextEncoder().encode(v),
+    key = await crypto.subtle.importKey("raw", encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", key, encode(message))).slice(0, 32);
+}
+/** Opaque, stable for one fence of one user under one plan: a retry resumes; a new fence or plan starts over. */
+const requestIdOf = async (secret: string, planHash: string, id: string, nonce: string) =>
+  "account-" + (await mac(secret, `account-erasure\0${planHash}\0${id}\0${nonce}`));
+const at = (v: unknown) => new Date(v as string).getTime();
+type Fence = { nonce: string; at: number };
+async function fenceOf(context: AuthContext, id: string): Promise<Fence | null> {
+  const row = await context.internalAdapter.findVerificationValue(FENCE(id));
+  return row ? (JSON.parse(row.value) as Fence) : null;
+}
+/** The user is still exactly as the fence left it: banned by it, and not changed since (no unban, no re-ban). */
+const holds = (user: Fenced, fence: Fence | null) =>
+  !!fence &&
+  isBanned(user as never) &&
+  user.banReason === `account erasure ${fence.nonce}` &&
+  at(user.updatedAt) === fence.at;
 
 /**
  * The account-deletion plugin (ADR-0050). Every deletion path runs `prepare` after its own authorization and outside
- * Better Auth's deletion transaction: ban the user (the Mantle adapter refuses the last admin in the same statement),
- * check the ban took, end the user's sessions, erase the application data, remove the email-keyed OTP proofs, then mark
- * the user erased. Better Auth's user delete hook refuses to delete an identity that is not marked, so a path that
- * skipped `prepare` (the raw `/admin/remove-user` route, a replaced `beforeDelete`) fails closed. A failed erasure leaves
- * the user banned with the identity kept; deleting the user again retries with the same request id.
+ * Better Auth's deletion transaction:
+ * - fence: ban the user with a fresh nonce in `banReason` (the Mantle adapter refuses the last admin in the same
+ *   statement), read the ban back and record the fence. A fence that no longer holds (the user was unbanned, re-banned
+ *   or changed) is replaced by a new one, whose new request id runs the SQL again.
+ * - end the user's sessions, erase under the fence's request id and check the receipt, then record the evidence.
+ * Better Auth's user delete hook deletes an identity only with that evidence under a fence that still holds, so a path
+ * that skipped `prepare` (the raw `/admin/remove-user` route, a replaced `beforeDelete`) fails closed.
  */
 function prepareWith(erase: EraseAccount, planHash: string): Preparer {
   return async (context, id) => {
-    const user = (await context.internalAdapter.findUserById(id)) as
-      | (User & { banned?: unknown; banReason?: string | null })
-      | null;
-    if (!user || (user.banned && user.banReason === ERASED)) return;
-    // The ban commits on its own (root adapter, never Better Auth's transaction) and the adapter's last-admin guard
-    // decides in the same statement, so two concurrent removals cannot both pass.
-    await context.adapter.update({
-      model: "user",
-      where: [{ field: "id", value: id }],
-      update: { banned: true, banReason: "account erasure", banExpires: null },
-    });
-    const fenced = await context.internalAdapter.findUserById(id);
-    if (!fenced || !isBanned(fenced as never))
-      throw new ContractError("AUTH_CONFIGURATION_ERROR", "Account erasure could not ban the user.", "identity");
+    const user = (await context.internalAdapter.findUserById(id)) as Fenced | null;
+    if (!user) return;
+    let fence = await fenceOf(context, id);
+    if (!holds(user, fence)) {
+      const nonce = crypto.randomUUID();
+      await context.internalAdapter.updateUser(id, {
+        banned: true,
+        banReason: `account erasure ${nonce}`,
+        banExpires: null,
+        updatedAt: new Date(),
+      });
+      const fenced = (await context.internalAdapter.findUserById(id)) as Fenced | null;
+      fence = { nonce, at: at(fenced?.updatedAt) };
+      if (!fenced || !holds(fenced, fence))
+        throw new ContractError("AUTH_CONFIGURATION_ERROR", "Account erasure could not ban the user.", "identity");
+      await context.internalAdapter.deleteVerificationByIdentifier(FENCE(id));
+      await context.internalAdapter.createVerificationValue({
+        identifier: FENCE(id),
+        value: JSON.stringify(fence),
+        expiresAt: new Date(Date.now() + 10 * 365 * 86_400_000),
+      });
+    }
     await context.internalAdapter.deleteUserSessions(id);
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(context.secret),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    const mac = new Uint8Array(
-      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`account-erasure\0${planHash}\0${id}`)),
-    );
-    // Opaque and stable per user and plan: a retry resumes, a changed plan starts a new request.
-    await erase(id, {
-      requestId: "account-" + [...mac.subarray(0, 16)].map(b => b.toString(16).padStart(2, "0")).join(""),
-    });
+    const requestId = await requestIdOf(context.secret, planHash, id, fence!.nonce);
+    const receipt = await erase(id, { requestId });
+    if (receipt?.requestId !== requestId || receipt.planHash !== planHash || typeof receipt.completedAt !== "string")
+      throw new ContractError(
+        "AUTH_CONFIGURATION_ERROR",
+        "erase must return eraseSubject's completed receipt.",
+        "identity",
+      );
     await removeProofs(context, user.email);
-    await context.adapter.update({ model: "user", where: [{ field: "id", value: id }], update: { banReason: ERASED } });
+    // ponytail: the evidence lives a minute, enough for the deletion that follows; a later attempt prepares again.
+    await context.internalAdapter.deleteVerificationByIdentifier(ERASED(id));
+    await context.internalAdapter.createVerificationValue({
+      identifier: ERASED(id),
+      value: requestId,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
   };
 }
 
@@ -189,13 +226,26 @@ export function accountDeletion(
           databaseHooks: {
             user: {
               delete: {
+                // Inside Better Auth's deletion transaction, through its own adapter: no other connection is used.
                 before: async (user: Record<string, unknown>) => {
-                  if (!user.banned || user.banReason !== ERASED)
+                  const id = user.id as string,
+                    fence = await fenceOf(context, id),
+                    done = await context.internalAdapter.findVerificationValue(ERASED(id));
+                  if (
+                    !holds(user as Fenced, fence) ||
+                    !done ||
+                    at(done.expiresAt) <= Date.now() ||
+                    done.value !== (await requestIdOf(context.secret, planHash, id, fence!.nonce))
+                  )
                     throw new APIError("CONFLICT", {
                       code: "ERASURE_REQUIRED",
                       message:
                         "Erase the account before deleting it: use Mantle's identity.deleteUser or self-service deletion.",
                     });
+                  // An OTP issued since the preparation goes too; then the server-only rows.
+                  await removeProofs(context, user.email as string);
+                  for (const identifier of [FENCE(id), ERASED(id)])
+                    await context.internalAdapter.deleteVerificationByIdentifier(identifier);
                 },
               },
             },

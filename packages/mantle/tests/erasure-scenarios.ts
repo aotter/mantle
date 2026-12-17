@@ -128,5 +128,11 @@ export async function verifyErasure(
   assert.deepEqual(resumed.schemas.notes, { deleted: 1, detached: 0 });
   assert.equal(typeof resumed.completedAt, "string");
   await assert.rejects(erasure.eraseSubject(db, "", { requestId: "x" }), { code: "INPUT_VALIDATION_FAILED" });
+  // Any subject a caller can carry: host-caller prefixes `host:` to admin-layer user ids of any length.
+  const long = "host:" + "a".repeat(251);
+  assert.deepEqual((await erasure.eraseSubject(db, long, { requestId: "req-long" })).schemas.invoices, {
+    deleted: 0,
+    detached: 0,
+  });
   return { ok: true };
 }

@@ -141,10 +141,12 @@ plugin's, and Better Auth would then refuse every deletion.
 
 Self-service deletion and Admin's member removal (`identity.deleteUser`, also used by `revokeInvite`) run the same
 steps after their own checks: the user is banned with no expiry (refused, before anything else, for the last admin),
-the ban is read back, the user's sessions end, `erase` runs, the email-keyed OTP proofs go, and the user is marked
-erased; only then does Better Auth delete the identity. The request id Mantle passes to `erase` is opaque and stable
-for the user and plan. Better Auth refuses to delete an identity that is not marked erased (409 `ERASURE_REQUIRED`), so
-the raw `/api/auth/admin/remove-user` route deletes nothing: remove users through Admin or `identity.deleteUser`.
+the ban is read back, the user's sessions end, `erase` runs and must return the completed receipt, and the email-keyed
+OTP proofs go. The request id Mantle passes to `erase` is opaque and stable for one ban of one user under one plan. If
+an admin unbans the user before the deletion finishes, the next attempt bans again under a new request id, so the SQL
+runs again and rows the user wrote meanwhile go too. Better Auth deletes the identity only with Mantle's record of that
+completed request (409 `ERASURE_REQUIRED` otherwise, whatever an admin set as the ban reason), so the raw
+`/api/auth/admin/remove-user` route deletes nothing on its own: remove users through Admin or `identity.deleteUser`.
 
 If erasure fails, the user stays banned and signed out and the identity stays. The banned user cannot sign in again,
 so an admin finishes it by deleting the user; the same request id resumes where the erasure stopped.

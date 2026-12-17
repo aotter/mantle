@@ -76,7 +76,8 @@ platform runs it idempotently, revokes access first, and reports completion with
    - Sent together with `mantle`, or to an entry without gateway mode, it is `412 HOST_CONTRACT`. `forwarded()` treats
      the own properties `mantle` and `mantleErasure`, and no other key, as forwarded authority; `gatewayCaller` refuses
      `mantleErasure`, so every other gateway entry answers 412.
-   - The subject is the id the app writes into `author_id` and owner columns: a member's user id; for rows an
+   - The subject is any non-empty id, without the 255-character limit of request ids: the id the app writes into
+     `author_id` and owner columns: a member's user id; for rows an
      admin-layer host caller wrote, `host:<id>`. A host erases both for a person who used both layers.
    - 200 carries the receipt; a 412 means stop and read describe again; any other status is retried with the same
      `requestId`.
@@ -86,18 +87,25 @@ platform runs it idempotently, revokes access first, and reports completion with
    function is bound inside the plugin, so a copy of it keeps working.
    - Self-service deletion (`beforeDelete`, after Better Auth has checked the confirmation) and `identity.deleteUser`
      (after its `user:delete` and self checks; `revokeInvite` uses it) prepare the removal, outside Better Auth's
-     deletion transaction: ban the user with `banExpires` cleared, in one statement whose last-admin guard refuses the
-     last admin (so two concurrent removals cannot both pass); re-read the user and require the ban; end the user's
-     sessions; run `erase` with an opaque request id (an HMAC of the plan hash and user id under the auth secret: stable
-     across retries, new when the plan changes); remove the email-keyed OTP proofs through Better Auth's own identifier
-     lookup (hashed identifiers and secondary storage included; change-email OTPs are keyed by an address that is not
-     stored and expire with their TTL); then mark the user erased.
-   - Better Auth's user delete hook refuses to delete an identity that is not marked erased (`409 ERASURE_REQUIRED`).
-     A path that skips the preparation, such as the raw `/admin/remove-user` route or an application `beforeDelete`
-     that replaces the plugin's, deletes nothing.
+     deletion transaction:
+     - Fence: ban the user with `banExpires` cleared and a fresh random nonce in `banReason`, in one statement whose
+       last-admin guard refuses the last admin (so two concurrent removals cannot both pass); read the ban back and
+       record the fence in a verification row only server code writes. A fence holds while the user is banned with that
+       reason and unchanged since; if an admin unbanned, re-banned or changed the user, the next attempt fences again.
+     - End the user's sessions and run `erase` under an opaque request id derived (HMAC under the auth secret) from the
+       plan hash, user id and fence nonce: a retry under the same fence resumes, a new fence runs the SQL again, so rows
+       written while the user was reactivated go too. `erase` must return the completed receipt for that request id and
+       plan; Mantle checks it.
+     - Remove the email-keyed OTP proofs through Better Auth's own identifier lookup (hashed identifiers and secondary
+       storage included; change-email OTPs are keyed by an address that is not stored and expire with their TTL), then
+       record short-lived evidence of the completed request.
+   - Better Auth's user delete hook, inside its deletion transaction and through its own adapter, deletes an identity
+     only when the fence still holds and the evidence names that fence's request id; otherwise `409 ERASURE_REQUIRED`.
+     No field an admin can set counts as evidence. The hook removes OTP proofs again (one issued since the preparation)
+     and the fence and evidence rows. A path that skips the preparation, such as the raw `/admin/remove-user` route or
+     an application `beforeDelete` that replaces the plugin's, deletes nothing.
    - If erasure fails, the user stays banned and signed out with the identity kept. The banned user cannot sign in, so
-     recovery is an admin deleting the user again, which resumes with the same request id. This admin-only recovery is
-     the accepted behaviour for this version.
+     recovery is an admin deleting the user again. This admin-only recovery is the accepted behaviour for this version.
 
 ## Consequences
 

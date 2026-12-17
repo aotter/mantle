@@ -6,8 +6,8 @@ import { accountDeletion } from "@aotter/mantle/auth/identity";
 export const auth = betterAuth({
   plugins: [
     admin(),
-    accountDeletion(async (subject, { requestId }) => ({ subject, requestId }), {
-      planHash: "generated erasurePlan.planHash",
+    accountDeletion(async (_subject, { requestId }) => ({ requestId, planHash: "p", completedAt: "" }), {
+      planHash: "p",
       deleteTokenExpiresIn: 3600,
     }),
   ],
