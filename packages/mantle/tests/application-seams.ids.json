@@ -25,5 +25,6 @@
   "mcp-server-hook",
   "mcp-host-challenge",
   "cron-cloudflare-mapping",
-  "site-theme-css"
+  "site-theme-css",
+  "account-deletion"
 ]

@@ -65,7 +65,7 @@ test("generation warns about case-folded direct outputs, but accepts aliases and
     const result = await generateFromSources({ target, sources: { sources: [{ sourceId: "names.yaml", text }] } });
     expect(result.ok).toBe(true);
     if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
-    expect(result.warnings).toEqual([
+    expect(result.warnings!.filter(w => !w.includes("(ADR-0051)"))).toEqual([
       `View 'requests' field 'reqStatus' outputs storage name 'reqstatus'; use r.reqStatus AS "reqStatus" to preserve the declared name.`,
       `Procedure 'save' field 'reqStatus' outputs storage name 'reqstatus'; use reqStatus AS "reqStatus" to preserve the declared name.`,
     ]);
@@ -80,7 +80,7 @@ test("generation warns about case-folded direct outputs, but accepts aliases and
         sources: { sources: [{ sourceId: "names.yaml", text: clean }] },
       });
       expect(result.ok).toBe(true);
-      if (result.ok) expect(result.warnings).toEqual([]);
+      if (result.ok) expect(result.warnings!.filter(w => !w.includes("(ADR-0051)"))).toEqual([]);
     }
   }
 });

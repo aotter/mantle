@@ -11,6 +11,7 @@ import type {
   LocalizedText,
   ProcedureMcpAnnotations,
   ProcedureTarget,
+  SchemaErasure,
   TriggerSource,
 } from "./ManifestGrammar.js";
 import type { SqlLock, SqlNode, SqlPlan, SqlTransitionCheck } from "./SqlIr.js";
@@ -214,9 +215,17 @@ export interface RuntimePlan {
   readonly dbTriggers?: Readonly<Record<string, PlanDbTrigger>>;
   /** Scheduled Triggers (ADR-0049), omitted when none are declared. */
   readonly schedules?: Readonly<Record<string, PlanSchedule>>;
+  /**
+   * `Schema.spec.erasure` by Schema key (ADR-0051), omitted when no Schema declares it. Beside `schemas`, not in them, so
+   * declaring it changes no target hash.
+   */
+  readonly erasure?: Readonly<Record<string, PlanErasure>>;
   /** Optional, and ignored by a runtime it does not match (ADR-0044). */
   readonly lowered?: PlanLowered;
 }
+
+/** A Schema's erasure, as declared, except that `anonymize` holds storage columns (a geo field is its two). */
+export type PlanErasure = SchemaErasure;
 
 /** System-column type metadata for View output lineage. */
 export const NATIVE_OUTPUT_TYPES: Readonly<Record<string, string>> = {

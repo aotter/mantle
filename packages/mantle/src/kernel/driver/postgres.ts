@@ -83,6 +83,11 @@ export function postgresOutcome(error: unknown, path: string): unknown {
  * and runs in autocommit. Several, or any with `options.isolation`, run in `begin` at that level (default serializable):
  * a failure before the callback returns was rolled back; only a failed COMMIT can leave the outcome unknown.
  */
+/** A transaction handle: Mantle's, postgres.js's (no `begin`) or Bun.SQL's (`savepoint`, which the pool lacks). */
+export const inTransaction = (db: Postgres): boolean =>
+  transactions.has(db) ||
+  typeof db.begin !== "function" ||
+  typeof (db as { savepoint?: unknown }).savepoint === "function";
 export async function procedure(
   db: Postgres,
   steps: readonly Bound[],

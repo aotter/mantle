@@ -34,21 +34,21 @@ export type HostCaller = Extract<Caller, { kind: "user" | "host" }> & {
 const hostContract = (message: string, field?: string): never => {
   throw new ContractError("HOST_CONTRACT", message, "", { status: 412, fields: field ? { field } : undefined });
 };
+/** A plain object (no class instance, array or exotic prototype), as host contracts arrive. */
+export const record = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+/** A non-empty, well-formed string without NUL, at most `max` characters. */
+export const text = (v: unknown, max = Infinity): v is string =>
+  typeof v === "string" &&
+  v.length > 0 &&
+  v.length <= max &&
+  !v.includes("\0") &&
+  (v as string & { isWellFormed(): boolean }).isWellFormed();
 /** Validate the forwarding contract and reuse the ordinary user validation and brand. */
 export function hostCaller(
   props: unknown,
   options: { readonly tenant: string; readonly fields?: UserFields },
 ): HostCaller {
-  const record = (v: unknown): v is Record<string, unknown> =>
-    !!v &&
-    typeof v === "object" &&
-    !Array.isArray(v) &&
-    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
-  const text = (v: unknown) =>
-    typeof v === "string" &&
-    v.length > 0 &&
-    !v.includes("\0") &&
-    (v as string & { isWellFormed(): boolean }).isWellFormed();
   if (!record(props)) return hostContract("Expected host contract v1.");
   const keys = "v tenant layer user authenticatedAs credential requestId target targetHash".split(" ");
   if (
@@ -117,6 +117,9 @@ export function gatewayCaller(
   const present = forwarded(ctx);
   if (!gateway) throw new ContractError("HOST_CONTRACT", "Host props require gateway mode.", "", { status: 412 });
   if (!present) return { kind: "anonymous" };
+  // ADR-0051: only the generated erasure route answers the host erasure contract.
+  if (Object.hasOwn(ctx!.props as object, "mantleErasure"))
+    return hostContract("mantleErasure is answered only by the erasure route.", "mantleErasure");
   return hostCaller((ctx!.props as { mantle: unknown }).mantle, { tenant: gateway.tenant, fields });
 }
 /** Host errors are machine-readable and never challenge for application credentials. */

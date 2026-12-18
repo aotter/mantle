@@ -321,4 +321,15 @@ export const SEAMS: readonly Seam[] = [
     decided: "docs/adr/0050-site-theme-settings.md",
     check: "packages/mantle/tests/seams/site-theme.ts",
   },
+  {
+    id: "account-deletion",
+    package: "@aotter/mantle",
+    subpath: "./auth/identity",
+    exports: ["accountDeletion"],
+    entry:
+      "accountDeletion(erase, { planHash, sendDeleteAccountVerification?, deleteTokenExpiresIn? }): Better Auth user.deleteUser",
+    stacks: [],
+    decided: "docs/adr/0051-account-erasure.md",
+    check: "packages/mantle/tests/seams/account-deletion.ts",
+  },
 ];

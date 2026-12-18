@@ -12,9 +12,9 @@ export interface Gateway {
 export interface RequestContext {
   readonly props?: unknown;
 }
-/** Gateway mode or the one execution prop carrying forwarded authority. */
+/** Gateway mode or an execution prop carrying forwarded authority: `mantle`, or the host erasure contract's `mantleErasure`. */
 export const forwarded = (ctx?: RequestContext, gateway?: Gateway): boolean =>
-  !!(gateway || (ctx?.props && Object.hasOwn(ctx.props, "mantle")));
+  !!gateway || ["mantle", "mantleErasure"].some(key => Object.hasOwn(Object(ctx?.props), key));
 /** Generated gateway metadata is loaded only after a forwarded request. */
 export interface AccessTarget {
   readonly targetHash: string;

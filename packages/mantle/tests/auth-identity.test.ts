@@ -53,7 +53,13 @@ async function app(
     prefix: string;
   },
   adminRoles: readonly string[] = ["admin"],
-  config: { db?: Database; prefix?: string; defaultRole?: string; adminUserIds?: string[] } = {},
+  config: {
+    db?: Database;
+    prefix?: string;
+    defaultRole?: string;
+    adminUserIds?: string[];
+    plugins?: readonly unknown[];
+  } = {},
 ) {
   const sqlite = config.db ?? new Database(":memory:");
   if (!config.db) resources.push(sqlite);
@@ -110,6 +116,7 @@ async function app(
             sent = otp;
           },
         }),
+        ...((config.plugins ?? []) as never[]),
       ],
     };
   if (config.prefix) {
@@ -814,4 +821,225 @@ test("no path variant reaches a Better Auth admin endpoint past the guard", asyn
       guarded: false,
       routed: true,
     });
+});
+
+/** ADR-0051: every deletion path bans, then erases, and Better Auth deletes only an erased identity. */
+async function accountErasure(pg?: SQL) {
+  const { accountDeletion } = await import("../src/auth/identity.js");
+  // A stand-in for generated eraseSubject: the SQL phase runs once per request id, then the hook phase.
+  const rows: string[] = [],
+    claimed = new Set<string>(),
+    calls: { subject: string; requestId: string; sessions: number; banned: unknown; banExpires: unknown }[] = [];
+  let fail = false,
+    a!: Awaited<ReturnType<typeof app>>;
+  const erase = async (subject: string, { requestId }: { requestId: string }) => {
+    const user = (await a.ctx.internalAdapter.findUserById(subject)) as { banned?: unknown; banExpires?: unknown };
+    calls.push({
+      subject,
+      requestId,
+      sessions: (await a.ctx.internalAdapter.listSessions(subject)).length,
+      banned: user.banned,
+      banExpires: user.banExpires,
+    });
+    if (!claimed.has(requestId)) {
+      claimed.add(requestId);
+      for (let i = rows.length - 1; i >= 0; i--) if (rows[i] === subject) rows.splice(i, 1);
+    }
+    if (fail) throw new Error("storage down");
+    return { requestId, planHash: "plan-1", completedAt: new Date().toISOString() };
+  };
+  // A spread copy keeps the erase function: it is bound, not looked up by object identity.
+  const plugin = { ...accountDeletion(erase, { planHash: "plan-1" }) };
+  expect(() => accountDeletion(undefined as never, { planHash: "plan-1" })).toThrow("accountDeletion");
+  expect(() => plugin.init({ options: { plugins: [] } } as never)).toThrow("admin plugin");
+  // An admin's unban landing after Better Auth read the user and before the delete (its hook runs first); the user then
+  // writes, and an admin bans again with the fence's copied reason. Only the fence's timestamp tells them apart.
+  let race = false;
+  const racer = {
+    id: "erasure-race",
+    init: () => ({
+      options: {
+        databaseHooks: {
+          user: {
+            delete: {
+              before: async (user: { id: string; banReason?: string | null }) => {
+                if (!race) return;
+                race = false;
+                const set = (update: Record<string, unknown>) =>
+                  a.ctx.adapter.update({
+                    model: "user",
+                    where: [{ field: "id", value: user.id }],
+                    update: { ...update, updatedAt: new Date() },
+                  });
+                await set({ banned: false, banReason: null });
+                rows.push(user.id);
+                await Bun.sleep(20);
+                await set({ banned: true, banReason: user.banReason });
+              },
+            },
+          },
+        },
+      },
+    }),
+  };
+  a = await app(pg, undefined, ["admin"], { plugins: [racer, plugin] });
+  const member = async (email: string) => {
+    const headers = await a.signIn(email);
+    const id = (await a.ctx.internalAdapter.findUserByEmail(email))!.user.id;
+    return { email, headers, id };
+  };
+  const exists = async (id: string) => !!(await a.ctx.internalAdapter.findUserById(id));
+  const removeRaw = (userId: string) =>
+    a.auth.handler(
+      new Request("http://localhost/api/auth/admin/remove-user", {
+        method: "POST",
+        headers: { ...Object.fromEntries(a.headers), "content-type": "application/json", origin: "http://localhost" },
+        body: JSON.stringify({ userId }),
+      }),
+    );
+
+  // Self-service: the SQL phase commits, the hook phase fails; the user stays banned without expiry, signed out.
+  const m = await member("m@example.test");
+  rows.push(m.id);
+  await a.ctx.adapter.update({
+    model: "user",
+    where: [{ field: "id", value: m.id }],
+    update: { banned: true, banExpires: new Date(Date.now() - 60_000) },
+  });
+  fail = true;
+  await expect(a.auth.api.deleteUser({ headers: m.headers, body: {} })).rejects.toThrow();
+  const first = calls.at(-1)!;
+  expect(first).toMatchObject({ subject: m.id, sessions: 0, banExpires: null });
+  expect(Boolean(first.banned)).toBe(true);
+  expect(first.requestId).toMatch(/^account-plan-1-[0-9a-f-]{36}$/);
+  expect(rows).not.toContain(m.id);
+  expect(await exists(m.id)).toBe(true);
+  await expect(a.signIn(m.email)).rejects.toThrow();
+  // A retry under the same fence resumes the same request.
+  await expect(a.directory.deleteUser(m.id)).rejects.toThrow();
+  expect(calls.at(-1)!.requestId).toBe(first.requestId);
+  // An admin unbans; the user signs in and writes a row. The fence no longer holds, so the next deletion fences
+  // again under a new request id, and the SQL phase runs again before the identity goes.
+  await a.auth.api.unbanUser({ headers: a.headers, body: { userId: m.id } });
+  await a.signIn(m.email);
+  rows.push(m.id);
+  fail = false;
+  expect(await a.directory.deleteUser(m.id)).toBe(true);
+  expect(calls.at(-1)!.requestId).not.toBe(first.requestId);
+  expect(rows).not.toContain(m.id);
+  expect(await exists(m.id)).toBe(false);
+
+  // The race: the identity stays, and the next deletion bans and erases afresh under a new request id.
+  const u = await member("u@example.test");
+  race = true;
+  await expect(a.directory.deleteUser(u.id)).rejects.toMatchObject({ code: "ERASURE_FENCE_STALE" });
+  const raced = calls.at(-1)!.requestId;
+  expect(await exists(u.id)).toBe(true);
+  expect(rows).toContain(u.id);
+  expect(await a.directory.deleteUser(u.id)).toBe(true);
+  expect(calls.at(-1)!.requestId).not.toBe(raced);
+  expect(rows).not.toContain(u.id);
+  expect(await exists(u.id)).toBe(false);
+
+  // A ban an admin sets, whatever its reason, is no evidence: raw removal refuses, identity.deleteUser erases.
+  const o = await member("o@example.test");
+  for (const banReason of ["account erased", "account erasure"])
+    await a.auth.api.banUser({ headers: a.headers, body: { userId: o.id, banReason } });
+  const before = calls.length;
+  expect((await removeRaw(o.id)).status).toBe(409);
+  expect(calls.length).toBe(before);
+  expect(await exists(o.id)).toBe(true);
+  expect(await a.directory.deleteUser(o.id)).toBe(true);
+  expect(calls.at(-1)).toMatchObject({ subject: o.id });
+  expect(await exists(o.id)).toBe(false);
+
+  // An OTP issued after the preparation goes with the identity, even on the raw route that the preparation enabled.
+  const n = await member("n@example.test");
+  await plugin.prepare(a.ctx as never, n.id);
+  await a.auth.api.sendVerificationOTP({ body: { email: n.email, type: "sign-in" } });
+  expect(await a.ctx.internalAdapter.findVerificationValue(`sign-in-otp-${n.email}`)).not.toBeNull();
+  expect((await removeRaw(n.id)).status).toBe(200);
+  expect(await exists(n.id)).toBe(false);
+  expect(await a.ctx.internalAdapter.findVerificationValue(`sign-in-otp-${n.email}`)).toBeNull();
+  expect(await a.ctx.internalAdapter.findVerificationValue(`mantle-erasure-fence-${n.id}`)).toBeNull();
+
+  // A failure in the hook's cleanup after its user delete (no transaction on D1): the OTP went in the preparation.
+  const f = await member("f@example.test");
+  await a.auth.api.sendVerificationOTP({ body: { email: f.email, type: "sign-in" } });
+  const remove = a.ctx.internalAdapter.deleteVerificationByIdentifier;
+  let fenceDeletes = 0;
+  // the preparation replaces the fence first; the hook's removal is the second
+  a.ctx.internalAdapter.deleteVerificationByIdentifier = async (identifier: string) => {
+    if (identifier.startsWith("mantle-erasure-fence-") && ++fenceDeletes === 2) throw new Error("storage down");
+    return remove(identifier);
+  };
+  try {
+    await expect(a.directory.deleteUser(f.id)).rejects.toThrow();
+  } finally {
+    a.ctx.internalAdapter.deleteVerificationByIdentifier = remove;
+  }
+  expect(await a.ctx.internalAdapter.findVerificationValue(`sign-in-otp-${f.email}`)).toBeNull();
+  if (await exists(f.id)) expect(await a.directory.deleteUser(f.id)).toBe(true);
+  expect(await exists(f.id)).toBe(false);
+
+  // Self-service success.
+  const q = await member("q@example.test");
+  expect(await a.auth.api.deleteUser({ headers: q.headers, body: {} })).toMatchObject({ success: true });
+  expect(calls.at(-1)).toMatchObject({ subject: q.id, sessions: 0 });
+  expect(await exists(q.id)).toBe(false);
+
+  // The last admin is refused by the ban itself, before sessions end or anything is erased.
+  const count = calls.length;
+  await expect(a.auth.api.deleteUser({ headers: a.headers, body: {} })).rejects.toThrow();
+  expect(calls.length).toBe(count);
+  expect(Boolean(((await a.ctx.internalAdapter.findUserById("s")) as { banned?: unknown }).banned)).toBe(false);
+  expect(await a.ctx.internalAdapter.listSessions("s")).not.toHaveLength(0);
+  // Two admins removing themselves at once: one ban wins, the other is refused with its sessions intact.
+  await a.ctx.internalAdapter.createUser(
+    { id: "t", email: "t@example.test", name: "T", emailVerified: true, role: "admin" },
+    { method: "admin" },
+  );
+  await a.signIn("t@example.test");
+  const both = await Promise.allSettled(["s", "t"].map(id => plugin.prepare(a.ctx as never, id)));
+  expect(both.filter(r => r.status === "rejected")).toHaveLength(1);
+  const kept = both[0]!.status === "rejected" ? "s" : "t";
+  expect(Boolean(((await a.ctx.internalAdapter.findUserById(kept)) as { banned?: unknown }).banned)).toBe(false);
+  expect(await a.ctx.internalAdapter.listSessions(kept)).not.toHaveLength(0);
+  // A protected write narrows one case-sensitive id: a case-insensitive id match is refused, never widened.
+  for (const id of ["Case", "case"])
+    await a.ctx.internalAdapter.createUser(
+      { id, email: `${id}-${id === "Case" ? 1 : 2}@example.test`, name: id, emailVerified: true, role: "user" },
+      { method: "admin" },
+    );
+  const loose = [
+    { field: "id", value: "case", mode: "insensitive" as const },
+    { field: "role", value: "user" },
+  ];
+  await expect(
+    a.ctx.adapter.updateMany({ model: "user", where: loose, update: { banned: true } }),
+  ).rejects.toMatchObject({ body: { code: "AUTH_DENIED" } });
+  await expect(a.ctx.adapter.deleteMany({ model: "user", where: loose })).rejects.toMatchObject({
+    body: { code: "AUTH_DENIED" },
+  });
+  for (const id of ["Case", "case"])
+    expect(Boolean(((await a.ctx.internalAdapter.findUserById(id)) as { banned?: unknown }).banned)).toBe(false);
+}
+test("account erasure: every deletion path bans, erases, then deletes (SQLite)", async () => {
+  await accountErasure();
+});
+test.skipIf(!pgUrl)("account erasure: every deletion path bans, erases, then deletes (PostgreSQL)", async () => {
+  const schema = `erasure_${crypto.randomUUID().replaceAll("-", "")}`,
+    db = new SQL(pgUrl!);
+  try {
+    await db.unsafe(`CREATE SCHEMA ${schema}`);
+    const scoped = new SQL({ url: pgUrl!, max: 4, connection: { search_path: schema } });
+    try {
+      await accountErasure(scoped);
+    } finally {
+      await scoped.close();
+    }
+  } finally {
+    await db.unsafe(`DROP SCHEMA ${schema} CASCADE`);
+    await db.close();
+  }
 });
