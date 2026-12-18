@@ -77,6 +77,34 @@ mutation; bearer credentials cannot grant or disconnect apps. Consent completion
 uses only the provider-validated signed query and redirect. All responses are
 private/no-store. Connected-app redirects must be same-origin paths.
 
+## Test connection with only the MCP URL
+
+Start with a fresh connector and give it only the protected MCP URL. Follow the
+401 challenge to resource metadata, or discover it at the well-known URI when
+the endpoint supports anonymous discovery. Follow its issuer to authorization
+server metadata. Record what the host actually selects. When the host has no
+preregistered client, test CIMD with the host's HTTPS client metadata URL when
+both sides support it. Test DCR separately with a host that uses the advertised
+registration endpoint. When testing a manually configured client, record which
+issuer owns that client. A required Client ID field or an advertised capability
+does not identify the registration mechanism used.
+
+Record the first failing step. An invalid client ID calls for checking the issuer
+and the client ID's source. An invalid redirect calls for comparing the submitted
+`redirect_uri` to the registered URI or CIMD document. Compare the full values
+including path and trailing slash, applying the provider's loopback rules for
+native clients. Keep exact redirect validation. Verify the callback and state,
+exchange the code with PKCE S256, then require a successful authenticated
+`tools/list`. Measure discovery, registration or metadata fetch, authorization,
+callback, token exchange, and the first MCP call separately. Keep user sign-in
+and consent wait distinct from server latency. Strip secrets, codes and tokens
+from captured evidence.
+
+The reference-service smoke test runs the URL-only DCR fallback against a real
+local provider. Use a fresh connector in the target host to verify its choice of
+registration mechanism and callback. See the
+[MCP authorization specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization).
+
 ## Brand
 
 Core's consent and connected-apps pages show the application's name, logo and
