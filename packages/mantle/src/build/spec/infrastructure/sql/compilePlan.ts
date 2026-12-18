@@ -23,6 +23,7 @@ import {
   type PlanDbTrigger,
   type PlanProcedure,
   type PlanSchedule,
+  type PlanErasure,
   type PlanSchema,
   type PlanTrigger,
   type PlanView,
@@ -357,6 +358,7 @@ export async function compileLinkedPlan(
   dialect: SqlDialect = d1,
 ): Promise<CompilePlanResult> {
   const schemas: Record<string, PlanSchema> = {};
+  const erasure: Record<string, PlanErasure> = {};
   const userFields: Record<string, UserFieldSpec> = Object.create(null);
   const diagnostics: Diagnostic[] = [];
   for (const { manifest: m } of linked.schemas) {
@@ -390,6 +392,19 @@ export async function compileLinkedPlan(
         : [];
     const props = m.spec.schema.properties ?? {};
     const lower = (xs: readonly string[]) => xs.map(x => x.toLowerCase());
+    if (m.spec.erasure) {
+      const { action, anonymize, reason } = m.spec.erasure,
+        fields = typesOf(m.spec.schema);
+      erasure[m.metadata.name.toLowerCase()] = {
+        action,
+        ...(anonymize
+          ? {
+              anonymize: lower(anonymize).flatMap(f => (fields[f] === "geo" ? [`${f}_lat`, `${f}_lng`] : [f])),
+            }
+          : {}),
+        ...(reason ? { reason } : {}),
+      };
+    }
     schemas[m.metadata.name.toLowerCase()] = {
       name: m.metadata.name,
       title: m.spec.title,
@@ -1451,6 +1466,39 @@ export async function compileLinkedPlan(
             }),
           );
     }
+  // ADR-0051: a database Trigger on UPDATE or DELETE could copy the erased values elsewhere; first version: retain only.
+  const erasureError = (schema: string, message: string) =>
+    diagnostics.push(
+      validateDiagnostic({
+        code: "SCHEMA_ERASURE_INVALID",
+        severity: "error",
+        path: `schemas/${schema}/erasure`,
+        message: `${message} (ADR-0051).`,
+      }),
+    );
+  const actionOf = (schema: string) => erasure[schema.toLowerCase()]?.action;
+  for (const [name, t] of Object.entries(dbTriggers)) {
+    const action = actionOf(t.on.schema),
+      target = actionOf(t.insert.schema);
+    if (action && action !== "retain" && t.on.events.some(e => e === "update" || e === "delete"))
+      erasureError(
+        t.on.schema,
+        `Schema '${t.on.schema}' declares erasure '${action}', but database Trigger '${name}' fires on ${t.on.events.join("/")} and could copy erased values elsewhere; use retain`,
+      );
+    // Rows a Trigger inserts carry no author_id, so erasure by author would miss the copies.
+    else if (action && action !== "retain" && target && target !== "retain")
+      erasureError(
+        t.insert.schema,
+        `Schema '${t.insert.schema}' declares erasure '${target}', but database Trigger '${name}' inserts rows copied from '${t.on.schema}' that erasure cannot find; use retain`,
+      );
+  }
+  // A translation of an erased entry goes with it.
+  for (const s of Object.values(schemas))
+    if (s.translates && actionOf(s.translates.parent) === "delete" && actionOf(s.name) && actionOf(s.name) !== "delete")
+      erasureError(
+        s.name,
+        `Schema '${s.name}' translates '${s.translates.parent}', which declares erasure 'delete'; declare delete too`,
+      );
   if (diagnostics.length) return { ok: false, diagnostics };
   return {
     ok: true,
@@ -1462,6 +1510,7 @@ export async function compileLinkedPlan(
       triggers,
       ...(Object.keys(dbTriggers).length ? { dbTriggers } : {}),
       ...(Object.keys(schedules).length ? { schedules } : {}),
+      ...(Object.keys(erasure).length ? { erasure } : {}),
       ...(Object.keys(userFields).length
         ? { access: { userFields, warnings, ...(Object.keys(descriptions).length ? { descriptions } : {}) } }
         : {}),

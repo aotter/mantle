@@ -50,6 +50,10 @@
           "link": "/guides/revisions"
         },
         {
+          "text": "Account erasure",
+          "link": "/guides/account-erasure"
+        },
+        {
           "text": "Native Admin",
           "link": "/guides/native-admin"
         },

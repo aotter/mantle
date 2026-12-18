@@ -7,6 +7,8 @@ spec:
   title: Saved recipes
   lifecycle: operational
   scope: "owner = auth.uid()"
+  # Erasing a member deletes their saves.
+  erasure: {action: delete}
   # A scoped Schema's unique index starts with the scope field: one save per member and recipe.
   uniqueIndexes: [[owner, slug]]
   indexes: [[owner, createdAt, id]]

@@ -214,8 +214,20 @@ export interface RuntimePlan {
   readonly dbTriggers?: Readonly<Record<string, PlanDbTrigger>>;
   /** Scheduled Triggers (ADR-0049), omitted when none are declared. */
   readonly schedules?: Readonly<Record<string, PlanSchedule>>;
+  /**
+   * `Schema.spec.erasure` by Schema key (ADR-0051), omitted when no Schema declares it. Beside `schemas`, not in them, so
+   * declaring it changes no target hash.
+   */
+  readonly erasure?: Readonly<Record<string, PlanErasure>>;
   /** Optional, and ignored by a runtime it does not match (ADR-0044). */
   readonly lowered?: PlanLowered;
+}
+
+/** A Schema's erasure action. `anonymize` holds storage columns (a geo field is its two). */
+export interface PlanErasure {
+  readonly action: "delete" | "detach" | "retain";
+  readonly anonymize?: readonly string[];
+  readonly reason?: string;
 }
 
 /** System-column type metadata for View output lineage. */

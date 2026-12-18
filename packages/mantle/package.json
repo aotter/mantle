@@ -35,6 +35,7 @@
     "./host-caller": "./dist/kernel/host-caller.js",
     "./internal/user-fields": "./dist/kernel/user-fields.js",
     "./internal/sweep": "./dist/kernel/sweep.js",
+    "./internal/erasure": "./dist/kernel/erasure.js",
     "./cron": "./dist/kernel/cron.js",
     "./internal/store": "./dist/kernel/store.js",
     "./internal/dialect/sqlite": "./dist/kernel/dialect/sqlite.js",

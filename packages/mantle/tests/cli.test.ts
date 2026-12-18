@@ -119,7 +119,11 @@ test.concurrent("generate --migrations fails --check until the newest migration 
           apiVersion: "cms.mantle.aotter.net/v2",
           kind: "Schema",
           metadata: { name: "notes" },
-          spec: { title: "Notes", schema: { type: "object", required: ["label"], properties } },
+          spec: {
+            title: "Notes",
+            erasure: { action: "detach" },
+            schema: { type: "object", required: ["label"], properties },
+          },
         }),
       );
     const run = (...args: string[]) =>

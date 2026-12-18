@@ -5,6 +5,8 @@ import type { LocalizedText } from "../../build/spec/domain/model/ManifestGramma
 import { canonical, hash, hashDefinition } from "./target-hash.js";
 import { targetDefinitions, type TargetDefinition } from "./targets.js";
 import { localizedSchema } from "../../kernel/localized-schema.js";
+import { erasurePlan, type ErasurePlan } from "./erasure.js";
+export { erasureWarnings, type ErasurePlan, type ErasurePlanSchema } from "./erasure.js";
 export { matchTarget, matchVariant, type TargetRequest } from "./match.js";
 
 export interface DescribeTarget {
@@ -82,6 +84,8 @@ export interface AppDescription {
   dbTriggers?: Readonly<Record<string, DescribedDbTrigger>>;
   /** Scheduled Triggers (ADR-0049: cron, target procedure, and whether static input is supplied). Omitted when none declared. */
   schedules?: Readonly<Record<string, DescribedSchedule>>;
+  /** The account-erasure plan (ADR-0051). Omitted until every Schema declares `erasure`. */
+  erasure?: ErasurePlan;
 }
 
 const listed = (schema: DescribeTarget["inputSchema"]) =>
@@ -185,6 +189,7 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
         ),
       )
     : undefined;
+  const erasure = await erasurePlan(plan);
   return JSON.parse(
     canonical({
       schemaVersion: 1,
@@ -202,6 +207,7 @@ export async function describeApp(plan: RuntimePlan): Promise<AppDescription> {
       ...(Object.keys(transitionChecks).length ? { transitionChecks } : {}),
       ...(dbTriggers && Object.keys(dbTriggers).length ? { dbTriggers } : {}),
       ...(schedules && Object.keys(schedules).length ? { schedules } : {}),
+      ...(erasure ? { erasure } : {}),
     }),
   ) as AppDescription;
 }
@@ -357,5 +363,14 @@ export function diffApp(a: AppDescription, b: AppDescription): AppChange[] {
       }
     }
   }
+  // A host pins the erasure plan: any change to it is one change, widened when the app starts supporting erasure.
+  if (a.erasure?.planHash !== b.erasure?.planHash)
+    changes.push({
+      id: "erasure",
+      field: "planHash",
+      direction: !a.erasure ? "widened" : !b.erasure ? "narrowed" : "changed",
+      ...(a.erasure ? { before: a.erasure.planHash } : {}),
+      ...(b.erasure ? { after: b.erasure.planHash } : {}),
+    });
   return changes;
 }

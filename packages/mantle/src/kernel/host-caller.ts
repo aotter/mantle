@@ -117,6 +117,9 @@ export function gatewayCaller(
   const present = forwarded(ctx);
   if (!gateway) throw new ContractError("HOST_CONTRACT", "Host props require gateway mode.", "", { status: 412 });
   if (!present) return { kind: "anonymous" };
+  // ADR-0051: only the generated erasure route answers the host erasure contract.
+  if (Object.hasOwn(ctx!.props as object, "mantleErasure"))
+    return hostContract("mantleErasure is answered only by the erasure route.", "mantleErasure");
   return hostCaller((ctx!.props as { mantle: unknown }).mantle, { tenant: gateway.tenant, fields });
 }
 /** Host errors are machine-readable and never challenge for application credentials. */
