@@ -34,6 +34,34 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.11
+
+Pin the Mantle packages you use to `0.2.3-alpha.11` together, and upgrade every Better Auth package you use to
+`1.7.29` with them (#2304). Keep `@better-auth/utils` at `0.5.1`.
+
+**Breaking:**
+
+- `SiteConfig` (`@aotter/mantle/site`) gains `theme`, `logo` and `shareImage` (#2288,
+  [ADR-0050](https://github.com/aotter/mantle/blob/v0.2.3-alpha.11/docs/adr/0050-site-theme-settings.md)). A
+  `SiteConfig` built by hand adds `theme` (`{}` for none), `logo` and `shareImage` (`null` for none), as
+  `site(db, caller).read()` returns them.
+- The Better Auth family moves from `1.7.28` to `1.7.29` (#2304). Mixing versions leaves two `@better-auth/core`
+  copies, and the build rejects their `BetterAuthOptions` types.
+
+Site settings now store a theme, a logo and a share image, and Admin serves them publicly before sign-in
+([Site configuration](../reference/site-config.md)). The site name and logo become public: `GET /admin/api/site-brand`
+returns them before sign-in, and an application `Brand` slot now receives that name and icon. A site with no brand name
+is named `AotterMantle` there. Applications may use the share image as their Open Graph fallback; Mantle writes no
+Open Graph tags. Light-mode borders, rings and tints now derive from `--primary`, so an application that overrides only
+`--primary` sees them follow it in browsers with relative colour syntax (the fixed blues otherwise; dark-mode borders
+stay fixed). Rebuild Admin to pick these up. No migration is required.
+
+Account erasure (#2301, #2305,
+[ADR-0051](https://github.com/aotter/mantle/blob/v0.2.3-alpha.11/docs/adr/0051-account-erasure.md)) is opt-in. To use
+it, declare `erasure` on every Schema, add the `_mantle_erasure` table from the regenerated `schema.sql` with your own
+migration, then follow [Account erasure](../guides/account-erasure.md). Until then, `generate` warns once and
+names each Schema without `erasure`. MCP host fallback and OAuth discovery guidance is new (#2303).
+
 ### Upgrading to 0.2.3-alpha.10
 
 Pin the Mantle packages you use to `0.2.3-alpha.10` together. Rebuild Admin and regenerate its descriptors
