@@ -49,9 +49,12 @@ Pin the Mantle packages you use to `0.2.3-alpha.11` together, and upgrade every 
   copies, and the build rejects their `BetterAuthOptions` types.
 
 Site settings now store a theme, a logo and a share image, and Admin serves them publicly before sign-in
-([Site configuration](../reference/site-config.md)). The default tokens follow `--primary`, so an application that
-overrides only `--primary` sees borders, rings and the sidebar follow it. A site with no brand name is named
-`AotterMantle` on the sign-in page. Rebuild Admin to pick these up. No migration is required.
+([Site configuration](../reference/site-config.md)). The site name and logo become public: `GET /admin/api/site-brand`
+returns them before sign-in, and an application `Brand` slot now receives that name and icon. A site with no brand name
+is named `AotterMantle` there. Applications may use the share image as their Open Graph fallback; Mantle writes no
+Open Graph tags. Light-mode borders, rings and tints now derive from `--primary`, so an application that overrides only
+`--primary` sees them follow it in browsers with relative colour syntax (the fixed blues otherwise; dark-mode borders
+stay fixed). Rebuild Admin to pick these up. No migration is required.
 
 Account erasure (#2301, #2305,
 [ADR-0051](https://github.com/aotter/mantle/blob/v0.2.3-alpha.11/docs/adr/0051-account-erasure.md)) is opt-in. To use

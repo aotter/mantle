@@ -344,7 +344,7 @@ export const serveMcp = mcp({
   caller's access event records `INTERNAL_ERROR`.
 - Without `server` nothing changes: no `prompts` capability is advertised and `tools/list` is byte-identical.
 
-Decision: [ADR-lite #2189](../../adr/adr-lite-2189-mcp-server-hook.md).
+Decision: [ADR-lite #2189](https://github.com/aotter/mantle/blob/v0.2.3-alpha.11/docs/adr/adr-lite-2189-mcp-server-hook.md).
 
 ### Open an App from a host's entry point
 
