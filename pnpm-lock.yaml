@@ -63,8 +63,8 @@ importers:
         specifier: 18.2.2
         version: 18.2.2
       pgsql-deparser:
-        specifier: 18.4.3
-        version: 18.4.3
+        specifier: 18.5.9
+        version: 18.5.9
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -1241,8 +1241,8 @@ packages:
   '@oxc-project/types@0.156.0':
     resolution: {integrity: sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw==}
 
-  '@pgsql/quotes@18.2.4':
-    resolution: {integrity: sha512-muCDdPu/bM/f9d7IquBNfkMgiRPehv6vvjdhSMxXeVKwJKPX9xIscDu11ju15s7UeEXoWntE8zrSaR9wQ9wgCg==}
+  '@pgsql/quotes@18.2.6':
+    resolution: {integrity: sha512-sSgfoskjN0aJ3Jk4q9y8j0UEICXrk74GCPJJAbbhI5+VLkWR24+494y9KQPg1h+O8Juf2FMAmEIc1MUAPxD+UQ==}
 
   '@pgsql/types@18.0.0':
     resolution: {integrity: sha512-jtAY4JU7jdVYZ/Vv3zlZqVP+FRWZokyCLKPPCnAApiaJAElpyyiMC3HRiquBu29kSrVs+rkqZD50SUIb/zyEGw==}
@@ -3647,8 +3647,8 @@ packages:
   pgpass@1.0.5:
     resolution: {integrity: sha512-FdW9r/jQZhSeohs1Z3sI1yxFQNFvMcnmfuj4WBMUTxOrAyLMaTcE1aAMBiTlbMNaXvBCQuVi0R7hd8udDSP7ug==}
 
-  pgsql-deparser@18.4.3:
-    resolution: {integrity: sha512-84ijKETOYAvUaefqwoNTy/RCPdW8Zu0fZ0WeH28+2JGP6D4ZFdg7KXMkFBGk15JiTViIj3Tn174jeYiUywFWcQ==}
+  pgsql-deparser@18.5.9:
+    resolution: {integrity: sha512-EbBq5ONVgvc+3y9DDCJXajblsg5CcqfeDJYL24GSftxpjwJS3g3xqGMRyeBkhDXnz4af+Iqd8Dw4xwt/LHFhPQ==}
 
   picocolors@1.1.1:
     resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}
@@ -5151,7 +5151,7 @@ snapshots:
 
   '@oxc-project/types@0.156.0': {}
 
-  '@pgsql/quotes@18.2.4': {}
+  '@pgsql/quotes@18.2.6': {}
 
   '@pgsql/types@18.0.0': {}
 
@@ -7709,9 +7709,9 @@ snapshots:
       split2: 4.2.0
     optional: true
 
-  pgsql-deparser@18.4.3:
+  pgsql-deparser@18.5.9:
     dependencies:
-      '@pgsql/quotes': 18.2.4
+      '@pgsql/quotes': 18.2.6
       '@pgsql/types': 18.0.0
 
   picocolors@1.1.1: {}
