@@ -647,6 +647,17 @@ host that forwards an App's own calls need not declare the extension for them; t
 result then carries no UI metadata. Every tool retains its validation,
 authorization, caller, origin and database behavior.
 
+### When the host cannot open the App
+
+Keep the useful result in text and structured data. If the task needs a browser,
+include a labelled link to the same record in the text. Use a stable URL that
+checks access on open. Keep tokens and private upload grants out of that link.
+If the application supplies a reusable client, point to its setup instructions
+when the user asks for a custom workspace. A host can support Apps and still
+fail to display one, so keep the fallback available in either case.
+
+Run the [same task with and without a renderer](agent-workflow-acceptance.md#exercise-an-mcp-task-without-a-renderer-or-a-write-reply).
+
 ## The Admin App in a host
 
 > **Verification status:** automated AppBridge coverage exists, but the compatibility claims in this section have not yet been verified manually in real ChatGPT or Claude hosts.

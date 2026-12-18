@@ -21,7 +21,9 @@ its docs one topic at a time.
 3. **Plan once, then run to the end.** For a new app, first reply with the entry page's plan, in plain business terms
    and with the questions the brief leaves open, and wait for one go-ahead. Then build, show the Developer UI, accept
    and measure without stopping. Read `mantle help agent-workflow-acceptance` for independent acceptance, including
-   actual Admin browser workflows, and `mantle help performance` for measurement. Never report done without them;
+   actual Admin browser workflows and MCP writes with a lost reply. For an MCP App, read `mantle help mcp-apps`
+   and test the same task without a renderer. For protected remote MCP, read `mantle help oauth` and connect from
+   a clean host with only the MCP URL. Use `mantle help performance` for measurement. Never report done without them;
    end with what each found and changed, and each layer as CONVERGED, BLOCKED or UNVERIFIED.
 4. **Deploy, delete remote data or publish nothing unless the user asks for that exact action.** Before a first
    deploy, `mantle help deploy-and-operate` takes the user through choosing how their users sign in, a Cloudflare

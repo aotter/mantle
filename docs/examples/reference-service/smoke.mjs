@@ -39,9 +39,8 @@ const call = async (method, path, { cookie, body } = {}) => {
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null, headers: response.headers };
 };
-const mcp = async (path, cookie, name, args) => {
-  // Declares MCP Apps support, as the hosts that render the reference App do.
-  const response = await fetch(`${origin}${path}`, mcpRequest(name ? "tools/call" : "tools/list", name ? { name, arguments: args } : {}, { capabilities: appsCapabilities, headers: { origin, ...(cookie ? { cookie } : {}) } }));
+const mcp = async (path, cookie, name, args, capabilities = appsCapabilities) => {
+  const response = await fetch(`${origin}${path}`, mcpRequest(name ? "tools/call" : "tools/list", name ? { name, arguments: args } : {}, { capabilities, headers: { origin, ...(cookie ? { cookie } : {}) } }));
   const text = await response.text();
   const data = text.split("\n").find((line) => line.startsWith("data:"));
   return { status: response.status, body: data ? JSON.parse(data.slice(5)) : text ? JSON.parse(text) : null };
@@ -230,7 +229,7 @@ try {
 
   // End-user workflow through MCP only: discover, locate, create, read, transition, reconcile.
   const publicDefinitions = (await mcp("/mcp", buyer)).body.result.tools;
-  for (const name of ["search_items", "get_order", "place_order", "cancel_order"]) {
+  for (const name of ["search_items", "my_orders", "get_order", "place_order", "cancel_order"]) {
     assert.ok(publicDefinitions.some(tool => tool.name === name), name);
   }
   const found = (await mcp("/mcp", buyer, "search_items", { q: "TEA-1", limit: 5 })).body.result;
@@ -238,33 +237,42 @@ try {
   assert.ok(selectedItem);
   const selectedStock = async () => (await call("GET", "/api/views/catalog")).body.rows.find(row => row.id === selectedItem.id).stock;
   const startingStock = await selectedStock();
-  const ownedBefore = (await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows.length;
+  const myOrders = async () => (await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows;
+  const ownedBefore = (await myOrders()).length;
   const invalidRelation = (await mcp("/mcp", buyer, "place_order", { itemId: "missing-item", qty: 1 })).body.result;
   assert.equal(invalidRelation.isError, true);
   assert.match(JSON.stringify(invalidRelation.content), /CONFLICT/);
-  assert.equal((await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows.length, ownedBefore);
+  assert.equal((await myOrders()).length, ownedBefore);
   assert.equal(await selectedStock(), startingStock);
-  const createdIds = [];
-  // This API deliberately has no idempotency key: identical successful requests create distinct orders.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const result = (await mcp("/mcp", buyer, "place_order", { itemId: selectedItem.id, qty: 1 })).body.result;
-    assert.equal(result.isError, undefined, JSON.stringify(result));
-    const createdOrder = result.structuredContent.results[0][0];
-    assert.equal(typeof createdOrder.id, "string");
-    assert.ok(createdOrder.id.length > 0);
-    assert.equal(createdOrder.itemId, selectedItem.id);
-    assert.equal(createdOrder.qty, 1);
-    assert.equal(createdOrder.orderStatus, "placed");
-    assert.ok(Number.isSafeInteger(createdOrder.version));
-    createdIds.push(createdOrder.id);
-  }
+  const purchase = { itemId: selectedItem.id, qty: 1 };
+  const result = (await mcp("/mcp", buyer, "place_order", purchase)).body.result;
+  assert.equal(result.isError, undefined, JSON.stringify(result));
+  const createdOrder = result.structuredContent.results[0][0];
+  assert.equal(typeof createdOrder.id, "string");
+  assert.ok(createdOrder.id.length > 0);
+  assert.equal(createdOrder.itemId, selectedItem.id);
+  assert.equal(createdOrder.qty, 1);
+  assert.equal(createdOrder.orderStatus, "placed");
+  assert.ok(Number.isSafeInteger(createdOrder.version));
+  assert.equal(await selectedStock(), startingStock - 1);
+
+  // Discard the second intentional purchase's reply. The fixture has one writer and one page per buyer.
+  const known = new Set((await myOrders()).map(row => row.id));
+  assert.ok(known.has(createdOrder.id));
+  const write = mcpRequest("tools/call", { name: "place_order", arguments: purchase }, { headers: { origin, cookie: buyer } });
+  const reply = await fetch(`${origin}/mcp`, write);
+  await reply.arrayBuffer();
+  const added = (await myOrders()).filter(row => !known.has(row.id));
+  assert.equal(added.length, 1);
+  const createdIds = [createdOrder.id, added[0].id];
   assert.equal(new Set(createdIds).size, 2);
   assert.equal(await selectedStock(), startingStock - 2);
+  step(`MCP lost reply simulation recovered one order after a single ${Buffer.byteLength(write.body)}-byte write`);
   const oversell = (await mcp("/mcp", buyer, "place_order", { itemId: selectedItem.id, qty: startingStock + 1 })).body.result;
   assert.equal(oversell.isError, true);
   assert.match(JSON.stringify(oversell.content), /CONFLICT/);
   assert.equal(await selectedStock(), startingStock - 2);
-  assert.equal((await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows.length, ownedBefore + 2);
+  assert.equal((await myOrders()).length, ownedBefore + 2);
   // The failed third call does not roll back either earlier successful call; deliberate cancellation below compensates them.
   for (const orderId of createdIds) {
     const detail = (await mcp("/mcp", buyer, "get_order", { orderId })).body.result.structuredContent.rows;
@@ -300,7 +308,16 @@ try {
   assert.deepEqual(renderedReport.structuredContent, dataReport.structuredContent);
   assert.equal(renderedReport.structuredContent.rows.length, 1);
   assert.ok(renderedReport.structuredContent.nextCursor);
-  assert.ok(renderedReport.content.length > 0); // fallback remains readable when the host cannot display the App
+  const plainTools = (await mcp("/mcp/admin", admin, null, {}, {})).body.result.tools;
+  const plainReport = plainTools.find(tool => tool.name === renderDefinition.name);
+  assert.ok(plainReport);
+  assert.equal(plainReport._meta?.ui, undefined);
+  const fallback = (await mcp("/mcp/admin", admin, plainReport.name, { limit: 1 }, {})).body.result;
+  assert.equal((await mcp("/mcp/admin", buyer, plainReport.name, {}, {})).status, 403);
+  assert.deepEqual(fallback.structuredContent, dataReport.structuredContent);
+  for (const report of [renderedReport, fallback]) {
+    assert.ok(report.content.some(part => part.type === "text" && part.text.includes(report.structuredContent.rows[0].name)));
+  }
   assert.equal((await mcp("/mcp/admin", buyer, "render_sales_report", {})).status, 403);
   assert.ok(!publicDefinitions.some(tool => tool.name === "render_sales_report"));
   const resourceResponse = await fetch(`${origin}/mcp/admin`, mcpRequest("resources/read", { uri: renderDefinition._meta.ui.resourceUri }, { id: 2, capabilities: appsCapabilities, headers: { origin, cookie: admin } }));
@@ -367,15 +384,25 @@ try {
   }
   step("Store-backed ref MCP: create safe committed snapshot; partial rename preserves price/stock/SKU, actual versions chain, stale/concurrent refusal, null/extra-field validation and admin authority");
 
-  // A working initial MCP call does not prove this connection can renew. Exercise
-  // the example's real provider, signed consent, PKCE and rotation on this local D1.
-  const issuer = `${origin}/api/auth`;
-  const discovery = (await call("GET", "/.well-known/oauth-authorization-server/api/auth")).body;
-  assert.equal(discovery.issuer, issuer);
+  // URL-only client: start without a configured issuer, client ID or client metadata URL.
+  const mcpUrl = new URL("/mcp", origin);
+  // The mixed public/protected surface permits anonymous tools/list, so use RFC 9728's well-known URI.
+  const metadataResponse = await fetch(new URL("/.well-known/oauth-protected-resource" + mcpUrl.pathname, mcpUrl));
+  assert.equal(metadataResponse.status, 200);
+  const metadata = await metadataResponse.json();
+  assert.equal(metadata.resource, mcpUrl.href);
+  assert.deepEqual(metadata.scopes_supported, ["mcp"]);
+  const issuer = new URL(metadata.authorization_servers[0]);
+  const discoveryResponse = await fetch(new URL("/.well-known/oauth-authorization-server" + issuer.pathname, issuer));
+  assert.equal(discoveryResponse.status, 200);
+  const discovery = await discoveryResponse.json();
+  assert.equal(discovery.issuer, issuer.href);
   assert.ok(discovery.scopes_supported.includes("mcp") && discovery.scopes_supported.includes("offline_access"));
-  assert.deepEqual(resourceMetadata.body.scopes_supported, ["mcp"]);
-  const oauth = async (path, body, form = false, authenticated = true) => {
-    const response = await fetch(`${issuer}${path}`, {
+  assert.ok(discovery.code_challenge_methods_supported.includes("S256"));
+  assert.equal(discovery.client_id_metadata_document_supported, true);
+  assert.ok(discovery.registration_endpoint);
+  const oauth = async (endpoint, body, form = false, authenticated = true) => {
+    const response = await fetch(new URL(endpoint, issuer.href + "/"), {
       method: "POST", headers: { origin, ...(authenticated ? { cookie: admin } : {}), "content-type": form ? "application/x-www-form-urlencoded" : "application/json" },
       body: form ? new URLSearchParams(body) : JSON.stringify(body),
     });
@@ -383,7 +410,8 @@ try {
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
   const authorize = async registrationScope => {
-    const client = await oauth("/oauth2/register", {
+    // This host has no metadata document, so it uses the advertised DCR fallback.
+    const client = await oauth(discovery.registration_endpoint, {
       client_name: "Reference local renewal check", application_type: "native", token_endpoint_auth_method: "none",
       redirect_uris: ["http://127.0.0.1:19876/callback"], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"],
       ...(registrationScope ? { scope: registrationScope } : {}),
@@ -395,7 +423,7 @@ try {
       client_id: client.body.client_id, redirect_uri: "http://127.0.0.1:19876/callback", response_type: "code", scope, state,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: `${origin}/mcp`,
     });
-    const response = await fetch(`${issuer}/oauth2/authorize?${query}`, { headers: { origin, cookie: admin }, redirect: "manual" });
+    const response = await fetch(`${discovery.authorization_endpoint}?${query}`, { headers: { origin, cookie: admin }, redirect: "manual" });
     assert.ok(response.status === 200 || response.status === 302);
     const location = response.headers.get("location");
     const envelope = location ? null : await response.json();
@@ -404,13 +432,13 @@ try {
     let target = new URL(redirect, origin);
     assert.equal(target.searchParams.has("code"), false, "A new dynamic client must obtain explicit user consent");
     assert.equal(target.origin, origin, target.searchParams.get("error_description") ?? target.href);
-    const consent = await oauth("/oauth2/consent", { accept: true, oauth_query: target.search.slice(1) });
+    const consent = await oauth("oauth2/consent", { accept: true, oauth_query: target.search.slice(1) });
     assert.equal(consent.status, 200);
     target = new URL(consent.body.url ?? consent.body.redirect_uri, origin);
-    assert.equal(target.origin, "http://127.0.0.1:19876");
+    assert.equal(target.origin + target.pathname, "http://127.0.0.1:19876/callback");
     assert.equal(target.searchParams.get("state"), state);
     assert.ok(target.searchParams.has("code"));
-    const issued = await oauth("/oauth2/token", {
+    const issued = await oauth(discovery.token_endpoint, {
       grant_type: "authorization_code", client_id: client.body.client_id, redirect_uri: "http://127.0.0.1:19876/callback",
       code: target.searchParams.get("code"), code_verifier: verifier, resource: `${origin}/mcp`,
     }, true);
@@ -419,6 +447,12 @@ try {
     return { clientId: client.body.client_id, clientScopes: client.body.scope, token: issued.body };
   };
   const sessionOnly = await authorize("mcp");
+  const toolList = await fetch(mcpUrl, mcpRequest("tools/list", {}, { headers: { authorization: `Bearer ${sessionOnly.token.access_token}` } }));
+  assert.equal(toolList.status, 200);
+  const toolText = await toolList.text();
+  const event = toolText.split("\n").find(line => line.startsWith("data:"));
+  assert.ok(JSON.parse(event ? event.slice(5) : toolText).result.tools.some(tool => tool.name === "search_items"));
+  step("MCP URL only: discover resource and issuer, register, authorize with PKCE, verify callback, exchange code and list tools");
   assert.equal(sessionOnly.token.scope, "mcp");
   assert.equal(sessionOnly.token.refresh_token, undefined); // allowing offline access must not grant it implicitly
   const offline = await authorize();
@@ -429,10 +463,10 @@ try {
   assert.equal((await call("POST", "/api/auth/sign-out", { cookie: admin, body: {} })).status, 200);
   assert.equal((await call("GET", "/admin/api/me", { cookie: admin })).status, 401);
   const refresh = { grant_type: "refresh_token", client_id: offline.clientId, refresh_token: offline.token.refresh_token, resource: `${origin}/mcp` };
-  const renewed = await oauth("/oauth2/token", refresh, true);
+  const renewed = await oauth(discovery.token_endpoint, refresh, true);
   assert.equal(renewed.status, 200);
   assert.ok(renewed.body.refresh_token && renewed.body.refresh_token !== offline.token.refresh_token);
-  const retried = await oauth("/oauth2/token", refresh, true);
+  const retried = await oauth(discovery.token_endpoint, refresh, true);
   assert.equal(retried.status, 200);
   // Never print tokens, including in an assertion diff.
   assert.ok(retried.body.refresh_token === renewed.body.refresh_token && retried.body.access_token === renewed.body.access_token);
@@ -445,8 +479,8 @@ try {
   assert.equal(renewedTools.status, 200);
   assert.ok(renewedTools.body.result.tools.some(tool => tool.name === "restock"));
   assert.equal((await bearerTools(sessionOnly.token.access_token)).status, 401);
-  assert.equal((await oauth("/oauth2/revoke", { client_id: offline.clientId, token: renewed.body.refresh_token, token_type_hint: "refresh_token" }, true)).status, 200);
-  const revoked = await oauth("/oauth2/token", { ...refresh, refresh_token: renewed.body.refresh_token }, true);
+  assert.equal((await oauth("oauth2/revoke", { client_id: offline.clientId, token: renewed.body.refresh_token, token_type_hint: "refresh_token" }, true)).status, 200);
+  const revoked = await oauth(discovery.token_endpoint, { ...refresh, refresh_token: renewed.body.refresh_token }, true);
   assert.equal(revoked.status, 400);
   assert.equal(revoked.body.error, "invalid_grant");
   assert.equal((await bearerTools(renewed.body.access_token)).status, 401);
