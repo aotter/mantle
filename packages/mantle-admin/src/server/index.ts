@@ -23,7 +23,7 @@ import {
 import { userOf } from "@aotter/mantle/auth";
 import { callToolLazy as callTool, resultData } from "@aotter/mantle/mcp";
 import { localizedSchema, localizedText, type LocalizedText } from "@aotter/mantle/mcp/labels";
-import { siteInfo, type MantleSite, type MediaStorageOption } from "@aotter/mantle/site";
+import { siteInfo, siteThemeCss, type MantleSite, type MediaStorageOption } from "@aotter/mantle/site";
 import { csv } from "./csv.js";
 export type Admin =
   | (Extract<Caller, { kind: "user" }> & { readonly admin: true; readonly credential: "session" })
@@ -245,6 +245,9 @@ export function admin<Env, Database, Handlers = never>(
               { src: "/admin/favicon.svg", mimeType: "image/svg+xml", sizes: ["any"] },
             ],
             media: { purposes: [] },
+            theme: {},
+            logo: null,
+            shareImage: null,
           },
       {
         origin: c.url.origin,
@@ -589,7 +592,91 @@ export function admin<Env, Database, Handlers = never>(
   // The router loads on an Admin request only, never for the application's other paths.
   return async (request, env, ctx) => {
     const path = new URL(request.url).pathname;
+    if (path === SITE_THEME_PATH) return siteTheme(request, env, options);
+    if (path === SITE_ICON_PATH) return siteIcon(request, env, options);
+    if (path === SITE_BRAND_PATH) return siteBrand(request, env, options);
     return path === ADMIN_API_BASE || path.startsWith(ADMIN_API_BASE + "/") ? api(request, env, ctx) : undefined;
   };
+}
+/** The site's stored theme as CSS, which Admin's shell links: public presentation data, answered before admission. */
+const SITE_THEME_PATH = `${ADMIN_API_BASE}/site-theme.css`;
+async function siteTheme<Env, Database>(
+  request: Request,
+  env: Env,
+  options: Pick<Options<Env, Database>, "db" | "site">,
+): Promise<Response> {
+  const headers = { "content-type": "text/css; charset=utf-8", "x-content-type-options": "nosniff" };
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+  let css = "";
+  try {
+    if (options.site) css = siteThemeCss((await options.site(options.db(env), { kind: "anonymous" }).read()).theme);
+  } catch {
+    // Admin keeps its default look rather than failing the page; a later load reads again
+    return new Response("", { status: 503, headers: { ...headers, "cache-control": "no-store" } });
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(css)));
+  const etag = `"${[...digest.slice(0, 8)].map(byte => byte.toString(16).padStart(2, "0")).join("")}"`;
+  const cached = { ...headers, "cache-control": "no-cache", etag };
+  if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: cached });
+  return new Response(request.method === "HEAD" ? null : css, { headers: cached });
+}
+/**
+ * The site's icon, public and answered before admission, so the sign-in page and other services show it: the logo from
+ * the site settings, else the deployment's own icon (`SiteDefaults.icons`), else Admin's.
+ */
+const SITE_ICON_PATH = `${ADMIN_API_BASE}/site-icon`;
+async function siteIcon<Env, Database>(
+  request: Request,
+  env: Env,
+  options: Pick<Options<Env, Database>, "db" | "site">,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
+  let location = "/admin/favicon.svg";
+  try {
+    if (options.site) location = iconOf(await options.site(options.db(env), { kind: "anonymous" }).read()) ?? location;
+  } catch {
+    // Admin's own icon rather than a broken one; a later load reads again
+  }
+  return new Response(null, { status: 302, headers: { location, "cache-control": "no-cache" } });
+}
+/** The site's icon: its logo, else the deployment's 64×64 icon without a colour scheme, else its first without one. */
+function iconOf({ logo, icons }: Pick<Awaited<ReturnType<MantleSite["read"]>>, "logo" | "icons">): string | undefined {
+  return (
+    logo?.url ??
+    icons.find(icon => icon.sizes?.includes("64x64") && !icon.theme)?.src ??
+    icons.find(icon => !icon.theme)?.src
+  );
+}
+/**
+ * The site's name and icon, public and answered before admission, so the pages shown before sign-in say which site they
+ * belong to (ADR-0050): `{ name, icon }`. The name is the one the console shows, so with a site it is never `null`: the
+ * settings' brand, else the deployment's, else `AotterMantle`. Both are `null` without a site; a failed read answers 503.
+ */
+const SITE_BRAND_PATH = `${ADMIN_API_BASE}/site-brand`;
+async function siteBrand<Env, Database>(
+  request: Request,
+  env: Env,
+  options: Pick<Options<Env, Database>, "db" | "site">,
+): Promise<Response> {
+  const headers = { "content-type": "application/json; charset=utf-8", "x-content-type-options": "nosniff" };
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+  let body: { name: string | null; icon: string | null } = { name: null, icon: null },
+    status = 200;
+  try {
+    if (options.site) {
+      const config = await options.site(options.db(env), { kind: "anonymous" }).read();
+      body = { name: config.brand || null, icon: iconOf(config) ?? null };
+    }
+  } catch {
+    // the pages before sign-in show no brand rather than failing; a later load reads again
+    status = 503;
+  }
+  return new Response(request.method === "HEAD" ? null : JSON.stringify(body), {
+    status,
+    headers: { ...headers, "cache-control": status === 200 ? "no-cache" : "no-store" },
+  });
 }
 export { adminShell } from "./shell.js";

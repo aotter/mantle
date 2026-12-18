@@ -5,6 +5,7 @@ import { draining } from "../kernel/drain.js";
 import { guardAuthAdminRequest } from "./admin.js";
 import { CONSENT, MAX_BODY, PRIVATE, json, readBody, text } from "./route-http.js";
 import { resolveCaller, type AuthInstance, type AuthLoader } from "./caller.js";
+import { CSS_COLOR, CSS_COLOR_FORMS } from "../kernel/css-color.js";
 
 export interface AuthRoutesOptions {
   /** Same basePath as app-owned betterAuth options. */
@@ -36,15 +37,6 @@ export interface ConsentPageBrand {
   readonly primaryForeground?: string;
 }
 
-// The value is written into a <style> block, so only these tokens pass: a number with an optional percent or angle
-// unit, or `none`; three separated by spaces with an optional `/ alpha`, or three or four separated by commas.
-const PART = String.raw`(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?(?:%|deg|g?rad|turn)?|none)`;
-const COLOR = new RegExp(
-  String.raw`^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgba?|hsla?|oklch|oklab|lab|lch)\(\s*(?:${PART}(?:\s*,\s*${PART}){2,3}|${PART}(?:\s+${PART}){2}(?:\s*/\s*${PART})?)\s*\))$`,
-  "i",
-);
-const COLOR_FORMS =
-  "a hex colour (3, 4, 6 or 8 digits) or rgb(), rgba(), hsl(), hsla(), lab(), lch(), oklab() or oklch() of three numbers, percentages, angles (deg, rad, grad, turn) or none, separated by spaces with an optional / alpha, or by commas with an optional fourth";
 const sameOriginPath = (path: string) => path.startsWith("/") && !path.startsWith("//") && !/[\\\s]/.test(path);
 
 const basePathOf = (options: { basePath?: string }) => (options.basePath ?? "/api/auth").replace(/\/+$/, "");
@@ -67,7 +59,7 @@ export function authRoutes(
   if (logo !== undefined && !sameOriginPath(logo) && !(URL.canParse(logo) && new URL(logo).protocol === "https:"))
     throw new Error("brand.logo must be an https URL or a same-origin path.");
   for (const [key, color] of Object.entries({ primary, primaryForeground }))
-    if (color !== undefined && !COLOR.test(color)) throw new Error(`brand.${key} must be ${COLOR_FORMS}.`);
+    if (color !== undefined && !CSS_COLOR.test(color)) throw new Error(`brand.${key} must be ${CSS_COLOR_FORMS}.`);
   const resolve = options.resolver ?? ((request: Request) => resolveCaller(request, loader));
   return draining(async request => {
     const { pathname } = new URL(request.url);

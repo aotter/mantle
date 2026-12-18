@@ -347,18 +347,32 @@ export async function adminVitePlugin({
   ];
 }
 
-/** A separate opt-in document for the same-origin preview; the canonical index.html keeps its frame refusal. */
+/** A `<link>` of the shell to a public Admin route, with the comment before it. */
+const shellLink = (href: string) =>
+  new RegExp(String.raw`(?:<!--(?:(?!-->)[\s\S])*-->\s*)?<link\b[^>]*\bhref="${href.replace(/\./g, "\\.")}"[^>]*>`);
+
+/**
+ * A separate opt-in document for the same-origin preview; the canonical index.html keeps its frame refusal. Its data
+ * comes only through the host's bridge, which a `<link>` bypasses: the preview shows Admin's own icon (the console
+ * still sets the site's from the bridged `/admin/api/site`) and no stored site theme.
+ */
 function previewDocument(outDir: string): Plugin {
   return {
     name: "admin-preview-document",
     writeBundle() {
-      writeFileSync(
-        resolve(outDir, "preview.html"),
-        readFileSync(resolve(outDir, "index.html"), "utf8").replace(
+      const html = readFileSync(resolve(outDir, "index.html"), "utf8")
+        .replace(
           "<head>",
           `<head><meta name="mantle-admin-preview" content="1"><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`,
-        ),
-      );
+        )
+        .replace(
+          shellLink("/admin/api/site-icon"),
+          '<link rel="icon" type="image/svg+xml" sizes="any" href="/admin/favicon.svg" />',
+        )
+        .replace(shellLink("/admin/api/site-theme.css"), "");
+      if (html.includes("/admin/api/"))
+        throw new Error("preview.html must not load an Admin route outside the host's bridge.");
+      writeFileSync(resolve(outDir, "preview.html"), html);
     },
   };
 }

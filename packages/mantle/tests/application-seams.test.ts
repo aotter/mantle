@@ -195,8 +195,8 @@ const exercising = async (ids: readonly string[], body: () => Promise<void>) => 
     );
   }
 };
-test("the required application seams without a database run (describe-match-variant, cron-cloudflare-mapping)", async () => {
-  await exercising(["describe-match-variant", "cron-cloudflare-mapping"], async () => {
+test("the required application seams without a database run (describe-match-variant, cron-cloudflare-mapping, site-theme-css)", async () => {
+  await exercising(["describe-match-variant", "cron-cloudflare-mapping", "site-theme-css"], async () => {
     const { variantOf } = await import(pathToFileURL(resolve(dir, STACKS[0], "describe-match.ts")).href);
     const route = { id: "admin:GET /views/:name", variants: [{ id: "view:notes" }] };
     const describe = {
@@ -214,6 +214,9 @@ test("the required application seams without a database run (describe-match-vari
       posix: "0 3 * * 1",
       normalized: "0 3 * * 1",
     });
+
+    const { themeCss } = await import(pathToFileURL(resolve(dir, STACKS[0], "site-theme.ts")).href);
+    expect(themeCss()).toEqual({ css: true, tokens: true, fonts: true });
   });
 });
 

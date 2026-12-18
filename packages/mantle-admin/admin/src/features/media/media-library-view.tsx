@@ -1,6 +1,17 @@
 import * as React from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, ExternalLink, FileText, Images, Search, Trash2, Upload, type LucideIcon } from "lucide-react";
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  FileText,
+  Images,
+  Lock,
+  Search,
+  Trash2,
+  Upload,
+  type LucideIcon,
+} from "lucide-react";
 import { useAdminLocation, useAdminRouter } from "../../app/router";
 import { t } from "../../app/i18n";
 import { usePreferences, type AdminLanguage } from "../../app/preferences";
@@ -45,8 +56,9 @@ export function MediaLibraryView(): React.ReactElement {
 }
 
 /** Shared browser: grid + upload + pagination. Reused by the full-page
- *  view and the entry-editor picker dialog. When `onPick` is set, each
- *  tile becomes selectable and delete/edit is suppressed (picker mode). */
+ *  view and the picker dialogs. When `onPick` is set (picker mode), the
+ *  grid shows thumbnails only, each a button that picks it, with no
+ *  editing, deleting or details; a private asset shows a lock. */
 export function MediaBrowser({
   language,
   purposes,
@@ -176,7 +188,7 @@ export function MediaBrowser({
         {page1.isError && !page1.data ? <ErrorBox error={page1.error} /> : null}
 
         {page1.isLoading ? (
-          <MediaSkeleton />
+          <MediaSkeleton pick={Boolean(onPick)} />
         ) : items.length === 0 ? (
           <EmptyState
             icon={emptyIcon}
@@ -186,10 +198,14 @@ export function MediaBrowser({
             }
           />
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-            {items.map(item => (
-              <MediaTile key={item.id} item={item} language={language} onChanged={refresh} onPick={onPick} />
-            ))}
+          <div className={onPick ? PICK_GRID : "grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4"}>
+            {items.map(item =>
+              onPick ? (
+                <MediaPickTile key={item.id} item={item} language={language} onPick={onPick} />
+              ) : (
+                <MediaTile key={item.id} item={item} language={language} onChanged={refresh} />
+              ),
+            )}
           </div>
         )}
 
@@ -245,16 +261,67 @@ export function isMediaNotConfigured(error: unknown): boolean {
   return refusalOf(error.body)?.code === "MEDIA_NOT_CONFIGURED";
 }
 
-function MediaTile({
+/** The picker's grid: thumbnails only, as many columns as the dialog fits. */
+const PICK_GRID = "grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-2";
+
+/**
+ * One asset in the picker: its whole thumbnail (contained, so its shape shows), the whole tile the button. An asset without a public URL (private) has
+ * no thumbnail and shows a lock; a file that is not an image shows its name, its only distinguishing mark. Alt text or
+ * the file name is the tooltip.
+ */
+function MediaPickTile({
   item,
   language,
-  onChanged,
   onPick,
 }: {
   item: MediaLibraryItem;
   language: AdminLanguage;
+  onPick: (item: MediaLibraryItem) => void;
+}): React.ReactElement {
+  // an item without a type predates files that are not images
+  const image = !item.mime || item.mime.startsWith("image/");
+  const locked = !item.primaryUrl;
+  return (
+    <button
+      type="button"
+      className="group relative aspect-square overflow-hidden rounded-md border bg-muted/40 outline-none transition hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-ring"
+      title={item.alt || item.filename || item.id}
+      aria-label={`${t(language, "media.use")}: ${item.alt || item.filename || item.id}`}
+      onClick={() => onPick(item)}
+    >
+      {item.primaryUrl && image ? (
+        <img src={item.primaryUrl} alt={item.alt ?? ""} loading="lazy" className="size-full object-contain p-1" />
+      ) : (
+        <span
+          className="flex size-full flex-col items-center justify-center gap-1.5 p-2 text-center text-muted-foreground"
+          data-media-file={image ? undefined : ""}
+        >
+          {image ? <Images className="size-5" aria-hidden /> : <FileText className="size-5" aria-hidden />}
+          {image ? null : (
+            <span className="line-clamp-2 break-all text-[11px]">{item.filename ?? item.mime ?? item.id}</span>
+          )}
+        </span>
+      )}
+      {locked ? (
+        <span
+          className="absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded-full bg-background/90 text-muted-foreground shadow-sm"
+          title={t(language, "media.private")}
+        >
+          <Lock className="size-3" aria-label={t(language, "media.private")} />
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
+function MediaTile({
+  item,
+  language,
+  onChanged,
+}: {
+  item: MediaLibraryItem;
+  language: AdminLanguage;
   onChanged: () => void;
-  onPick?: (item: MediaLibraryItem) => void;
 }): React.ReactElement {
   const [alt, setAlt] = React.useState(item.alt ?? "");
   const [caption, setCaption] = React.useState(item.caption ?? "");
@@ -293,7 +360,7 @@ function MediaTile({
     <div className="flex flex-col overflow-hidden rounded-lg border bg-card">
       <div className="relative aspect-square bg-muted/40">
         {item.primaryUrl && image ? (
-          <img src={item.primaryUrl} alt={item.alt ?? ""} loading="lazy" className="size-full object-cover" />
+          <img src={item.primaryUrl} alt={item.alt ?? ""} loading="lazy" className="size-full object-contain p-1.5" />
         ) : (
           <div
             className="flex size-full flex-col items-center justify-center gap-2 p-3 text-center text-muted-foreground"
@@ -305,17 +372,6 @@ function MediaTile({
             )}
           </div>
         )}
-        {onPick ? (
-          <button
-            type="button"
-            className="absolute inset-0 flex items-end justify-center bg-black/0 p-2 opacity-0 transition hover:bg-black/40 hover:opacity-100 focus-visible:bg-black/40 focus-visible:opacity-100"
-            onClick={() => onPick(item)}
-          >
-            <span className="rounded-md bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground">
-              {t(language, "media.use")}
-            </span>
-          </button>
-        ) : null}
       </div>
 
       <div className="flex flex-1 flex-col gap-2 p-3">
@@ -336,67 +392,65 @@ function MediaTile({
           <span>{formatByteSize(item.byteSize)}</span>
         </div>
 
-        {onPick ? null : (
-          <>
-            {image || item.alt ? (
-              <Input
-                value={alt}
-                placeholder={t(language, "media.altPlaceholder")}
-                aria-label={t(language, "media.alt")}
-                onChange={e => setAlt(e.target.value)}
-              />
-            ) : null}
+        <>
+          {image || item.alt ? (
             <Input
-              value={caption}
-              placeholder={t(language, "media.captionPlaceholder")}
-              aria-label={t(language, "media.caption")}
-              onChange={e => setCaption(e.target.value)}
+              value={alt}
+              placeholder={t(language, "media.altPlaceholder")}
+              aria-label={t(language, "media.alt")}
+              onChange={e => setAlt(e.target.value)}
             />
-            <div className="mt-1 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                {item.primaryUrl ? (
-                  <Button asChild variant="ghost" size="icon-sm">
-                    <a
-                      href={item.primaryUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={t(language, "media.open")}
-                      aria-label={t(language, "media.open")}
-                    >
-                      <ExternalLink className="size-3.5" aria-hidden />
-                    </a>
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  title={t(language, "media.delete")}
-                  aria-label={t(language, "media.delete")}
-                  disabled={remove.isPending}
-                  onClick={() => void confirmDelete()}
-                >
-                  <Trash2 className="size-3.5" aria-hidden />
+          ) : null}
+          <Input
+            value={caption}
+            placeholder={t(language, "media.captionPlaceholder")}
+            aria-label={t(language, "media.caption")}
+            onChange={e => setCaption(e.target.value)}
+          />
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              {item.primaryUrl ? (
+                <Button asChild variant="ghost" size="icon-sm">
+                  <a
+                    href={item.primaryUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={t(language, "media.open")}
+                    aria-label={t(language, "media.open")}
+                  >
+                    <ExternalLink className="size-3.5" aria-hidden />
+                  </a>
                 </Button>
-              </div>
+              ) : null}
               <Button
                 type="button"
-                size="sm"
-                variant="secondary"
-                disabled={!dirty || save.isPending}
-                onClick={() => save.mutate()}
+                variant="ghost"
+                size="icon-sm"
+                title={t(language, "media.delete")}
+                aria-label={t(language, "media.delete")}
+                disabled={remove.isPending}
+                onClick={() => void confirmDelete()}
               >
-                {save.isPending
-                  ? t(language, "media.saving")
-                  : save.isSuccess && !dirty
-                    ? t(language, "media.saved")
-                    : t(language, "media.save")}
+                <Trash2 className="size-3.5" aria-hidden />
               </Button>
             </div>
-            {save.isError ? <ErrorBox error={save.error} /> : null}
-            {remove.isError ? <ErrorBox error={remove.error} /> : null}
-          </>
-        )}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!dirty || save.isPending}
+              onClick={() => save.mutate()}
+            >
+              {save.isPending
+                ? t(language, "media.saving")
+                : save.isSuccess && !dirty
+                  ? t(language, "media.saved")
+                  : t(language, "media.save")}
+            </Button>
+          </div>
+          {save.isError ? <ErrorBox error={save.error} /> : null}
+          {remove.isError ? <ErrorBox error={remove.error} /> : null}
+        </>
         <p className="text-[11px] text-muted-foreground">
           {t(language, "media.uploaded", { date: formatTimestampMs(item.createdAt) ?? "-" })}
         </p>
@@ -453,7 +507,15 @@ function MediaSearch({
   );
 }
 
-function MediaSkeleton(): React.ReactElement {
+function MediaSkeleton({ pick }: { pick: boolean }): React.ReactElement {
+  if (pick)
+    return (
+      <div className={PICK_GRID}>
+        {[0, 1, 2, 3, 4, 5, 6, 7].map(i => (
+          <Skeleton key={i} className="aspect-square rounded-md" />
+        ))}
+      </div>
+    );
   return (
     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
       {[0, 1, 2, 3, 4, 5, 6, 7].map(i => (

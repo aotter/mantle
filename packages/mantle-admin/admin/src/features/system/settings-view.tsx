@@ -9,12 +9,39 @@ import { Input } from "@aotter/mantle-ui/kit";
 import { Textarea } from "@aotter/mantle-ui/kit";
 import { Skeleton } from "@aotter/mantle-ui/kit";
 import { ErrorBox, FormActionBar, OperationErrorBox, PageHeader, SectionCard } from "../../ui/page";
+import type { SiteLogo, SiteShareImage, SiteTheme } from "@aotter/mantle/site";
+import { ThemeSettings, cleanTheme, reloadSiteTheme } from "./theme-settings";
+import { ImageSetting, type ImageSize, type PickedImage } from "./identity-settings";
 
 interface SiteSettings {
   brand: string;
   title: string;
   description: string;
+  theme: SiteTheme;
+  logo: SiteLogo | null;
+  shareImage: SiteShareImage | null;
 }
+
+/** The form: each image a picked asset, or `null`. */
+interface SettingsForm {
+  brand: string;
+  title: string;
+  description: string;
+  theme: SiteTheme;
+  logo: PickedImage | null;
+  shareImage: PickedImage | null;
+  shareImageAlt: string;
+}
+
+const toForm = (settings: SiteSettings): SettingsForm => ({
+  brand: settings.brand,
+  title: settings.title,
+  description: settings.description,
+  theme: settings.theme ?? {},
+  logo: settings.logo ? { asset: settings.logo.asset, url: settings.logo.url } : null,
+  shareImage: settings.shareImage ? { asset: settings.shareImage.asset, url: settings.shareImage.url } : null,
+  shareImageAlt: settings.shareImage?.alt ?? "",
+});
 
 export function SettingsView(): React.ReactElement {
   const { language } = usePreferences();
@@ -23,20 +50,42 @@ export function SettingsView(): React.ReactElement {
     queryKey: ["site-settings"],
     queryFn: () => api.get<SiteSettings>("/site-settings"),
   });
-  const [form, setForm] = React.useState<SiteSettings | null>(null);
+  const [form, setForm] = React.useState<SettingsForm | null>(null);
   React.useEffect(() => {
-    if (query.data) setForm(query.data);
+    if (query.data) setForm(toForm(query.data));
   }, [query.data]);
+  // the share image's size, measured by its preview: stored for og:image:width and og:image:height
+  const [measured, setMeasured] = React.useState<{ url: string; size: ImageSize | null } | null>(null);
 
   const save = useMutation({
-    mutationFn: (next: SiteSettings) => api.patch<SiteSettings | { ok: true }>("/site-settings", next),
+    mutationFn: (next: SettingsForm) => {
+      const share = next.shareImage,
+        alt = next.shareImageAlt.trim(),
+        stored = query.data?.shareImage;
+      // a size measured for this image, else the stored one while the asset is unchanged
+      const size =
+        share && measured?.url === share.url
+          ? measured.size
+          : share && stored?.asset === share.asset && stored.width && stored.height
+            ? { width: stored.width, height: stored.height }
+            : null;
+      return api.patch<SiteSettings | { ok: true }>("/site-settings", {
+        brand: next.brand,
+        title: next.title,
+        description: next.description,
+        theme: cleanTheme(next.theme),
+        logo: next.logo ? { asset: next.logo.asset } : null,
+        shareImage: share ? { asset: share.asset, ...(size ?? {}), ...(alt ? { alt } : {}) } : null,
+      });
+    },
     onSuccess: data => {
+      reloadSiteTheme();
       void queryClient.invalidateQueries({ queryKey: ["site"] });
       if ("ok" in data) {
         void queryClient.invalidateQueries({ queryKey: ["site-settings"] });
       } else {
         queryClient.setQueryData(["site-settings"], data);
-        setForm(data);
+        setForm(toForm(data));
       }
     },
   });
@@ -47,7 +96,7 @@ export function SettingsView(): React.ReactElement {
   const dirty = !sameSettings(form, query.data);
   const saved = save.isSuccess && !dirty;
 
-  function change(key: keyof SiteSettings, value: string): void {
+  function change<K extends keyof SettingsForm>(key: K, value: SettingsForm[K]): void {
     save.reset();
     setForm(current => (current ? { ...current, [key]: value } : current));
   }
@@ -75,6 +124,35 @@ export function SettingsView(): React.ReactElement {
             onChange={event => change("description", event.target.value)}
           />
         </Field>
+        <ImageSetting
+          kind="logo"
+          label={t(language, "settings.logo")}
+          description={t(language, "settings.logoHelp")}
+          value={form.logo}
+          onChange={image => change("logo", image)}
+        />
+        <ImageSetting
+          kind="share"
+          label={t(language, "settings.shareImage")}
+          description={t(language, "settings.shareImageHelp")}
+          value={form.shareImage}
+          onChange={image => change("shareImage", image)}
+          onMeasure={(url, size) => setMeasured({ url, size })}
+        />
+        {form.shareImage ? (
+          <Field label={t(language, "settings.shareImageAlt")} description={t(language, "settings.shareImageAltHelp")}>
+            <Input
+              value={form.shareImageAlt}
+              maxLength={300}
+              onChange={event => change("shareImageAlt", event.target.value)}
+            />
+          </Field>
+        ) : null}
+      </SectionCard>
+
+      <SectionCard className="grid max-w-5xl gap-4">
+        <SectionIntro title={t(language, "settings.themeSection")} body={t(language, "settings.themeSectionBody")} />
+        <ThemeSettings theme={form.theme} onChange={theme => change("theme", theme)} />
       </SectionCard>
 
       <FormActionBar
@@ -124,6 +202,16 @@ function Field({
   );
 }
 
-function sameSettings(a: SiteSettings, b: SiteSettings | undefined): boolean {
-  return Boolean(b) && Object.keys(a).every(key => a[key as keyof SiteSettings] === b![key as keyof SiteSettings]);
+function sameSettings(a: SettingsForm, b: SiteSettings | undefined): boolean {
+  const comparable = (form: SettingsForm) =>
+    JSON.stringify([
+      form.brand,
+      form.title,
+      form.description,
+      cleanTheme(form.theme ?? {}),
+      form.logo?.asset ?? null,
+      form.shareImage?.asset ?? null,
+      form.shareImage ? form.shareImageAlt.trim() : "",
+    ]);
+  return Boolean(b) && comparable(a) === comparable(toForm(b!));
 }

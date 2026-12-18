@@ -120,7 +120,10 @@ their declared paths. Give visitor pages their own prefix (`/{locale}/…`, `/re
 - `<link rel="canonical">` built from the configured origin (`PUBLIC_ORIGIN`), never from the request `Host`, which a
   client controls.
 - Open Graph: `og:type`, `og:url` (the canonical), `og:title`, `og:description`, `og:site_name`, `og:locale`
-  (underscore form, `zh_TW`), and `og:image` when the content has an image; link previews read these.
+  (underscore form, `zh_TW`), and `og:image` when the content has an image; link previews read these. A page without
+  an image of its own uses the site's default share image when the operator set one: `shareImage` from
+  `site(db, caller).read()` ([site settings](../reference/site-config.md)): its `url` (an absolute media URL), with
+  `og:image:width`, `og:image:height` and `og:image:alt` when they are set.
 - Read as the anonymous caller, even when the request carries a session: drafts and anything a visitor may not read
   are absent, and every visitor gets the same bytes, so a shared cache may keep them.
 - Unknown URLs answer 404.
@@ -169,7 +172,8 @@ listing them:
 - Who runs the site: an About/contact page and a footer with the business's name, location and contact, and on the
   home page `Organization` (or `LocalBusiness`) JSON-LD with the same facts and the logo, so a reader or an answer
   engine can tell whether the site is legitimate. Ask for the facts the brief lacks; never invent an address.
-- A favicon, and `og:image` on the home and list pages too.
+- A favicon, and `og:image` on the home and list pages too: the site's `logo` and `shareImage` settings when the
+  application has the site module, so an operator can change them in Admin.
 - A detail page leads to the action the brief sells (order, register, book), saying when it needs an account.
 - Every response states its `Cache-Control` ([caching](caching.md)).
 - Structured data and answer blocks state only what the page shows. Never promise ranking or AI citation.

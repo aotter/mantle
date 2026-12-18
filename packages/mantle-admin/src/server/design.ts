@@ -28,6 +28,12 @@ export function createAdminDesignSurface(
           publicUrl: null,
           capabilities: {},
         });
+      case "/admin/api/site-theme.css":
+        return new Response("", { headers: { "content-type": "text/css; charset=utf-8" } });
+      case "/admin/api/site-icon":
+        return new Response(null, { status: 302, headers: { location: "/admin/favicon.svg" } });
+      case "/admin/api/site-brand":
+        return reply({ name: null, icon: null });
       case "/admin/api/developer-console":
         return reply(snapshot);
       case "/admin/api/webmcp":

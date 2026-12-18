@@ -1428,3 +1428,135 @@ test("GET /admin and GET /members resolve options.identity.directory once per re
   expect((await deniedFetch(new Request("https://app.test/admin/api/members"), {}))!.status).toBe(403);
   expect(directoryCalls).toBe(2);
 });
+
+test("the site theme stylesheet is public, read as an anonymous caller, and revalidated by ETag (ADR-0050)", async () => {
+  const callers: Caller[] = [];
+  let fail = false;
+  const fetch = adminFunction(metadata, [], [], {
+    db: () => ({}),
+    caller: () => {
+      throw Error("the stylesheet resolves no caller");
+    },
+    site: (_db, caller) => {
+      callers.push(caller);
+      return {
+        read: async () => {
+          if (fail) throw Error("down");
+          return { theme: { light: { primary: "#0f766e" }, radius: "0.5rem" } };
+        },
+      } as never;
+    },
+  });
+  const get = (headers: Record<string, string> = {}, method = "GET") =>
+    fetch(new Request("https://app.test/admin/api/site-theme.css", { method, headers }), {});
+  const res = (await get())!;
+  expect(res.status).toBe(200);
+  expect(res.headers.get("content-type")).toBe("text/css; charset=utf-8");
+  expect(res.headers.get("cache-control")).toBe("no-cache");
+  expect(await res.text()).toBe(
+    ':root:not(.dark):not([data-theme="dark"]){--primary:#0f766e;}\n:root:root{--radius:0.5rem;}',
+  );
+  expect(callers).toEqual([{ kind: "anonymous" }]);
+  expect((await get({ "if-none-match": res.headers.get("etag")! }))!.status).toBe(304);
+  expect((await get({}, "POST"))!.status).toBe(405);
+  fail = true;
+  const down = (await get())!;
+  expect(down.status).toBe(503);
+  expect(await down.text()).toBe("");
+  // a service without the site capability answers an empty sheet
+  const bare = adminFunction(metadata, [], [], { db: () => ({}), caller: () => admin });
+  const empty = (await bare(new Request("https://app.test/admin/api/site-theme.css"), {}))!;
+  expect(empty.status).toBe(200);
+  expect(await empty.text()).toBe("");
+});
+
+test("the site brand is public: the stored name and the site's icon, for the pages before sign-in (ADR-0050)", async () => {
+  const callers: Caller[] = [];
+  let read: () => Promise<unknown> = async () => ({
+    brand: "Recipes",
+    logo: { asset: "a", url: "https://media.app.test/logo.png" },
+    icons: [{ src: "/brand/icon.svg" }],
+  });
+  const fetch = adminFunction(metadata, [], [], {
+    db: () => ({}),
+    caller: () => {
+      throw Error("the brand resolves no caller");
+    },
+    site: (_db, caller) => {
+      callers.push(caller);
+      return { read: () => read() } as never;
+    },
+  });
+  const get = (method = "GET") => fetch(new Request("https://app.test/admin/api/site-brand", { method }), {});
+  const res = (await get())!;
+  expect([res.status, res.headers.get("cache-control"), await res.json()]).toEqual([
+    200,
+    "no-cache",
+    { name: "Recipes", icon: "https://media.app.test/logo.png" },
+  ]);
+  expect(callers).toEqual([{ kind: "anonymous" }]);
+  expect(await (await get("HEAD"))!.text()).toBe("");
+  expect((await get("POST"))!.status).toBe(405);
+  read = async () => ({ brand: "Recipes", logo: null, icons: [{ src: "/brand/dark.png", theme: "dark" }] });
+  expect(await (await get())!.json()).toEqual({ name: "Recipes", icon: null });
+  read = async () => {
+    throw Error("down");
+  };
+  const failed = (await get())!;
+  expect([failed.status, failed.headers.get("cache-control"), await failed.json()]).toEqual([
+    503,
+    "no-store",
+    { name: null, icon: null },
+  ]);
+  const bare = adminFunction(metadata, [], [], { db: () => ({}), caller: () => admin });
+  expect(await (await bare(new Request("https://app.test/admin/api/site-brand"), {}))!.json()).toEqual({
+    name: null,
+    icon: null,
+  });
+});
+test("the site icon is public: the stored logo, else the deployment's icon, else Admin's (ADR-0050)", async () => {
+  const callers: Caller[] = [];
+  let logo: { asset: string; url: string } | null = { asset: "a", url: "https://media.app.test/logo.png" },
+    icons: { src: string; sizes?: string[]; theme?: string }[] = [
+      { src: "/brand/dark.png", sizes: ["64x64"], theme: "dark" },
+      { src: "/brand/icon.svg", sizes: ["any"] },
+      { src: "/brand/icon-64.png", sizes: ["64x64"] },
+    ],
+    fail = false;
+  const fetch = adminFunction(metadata, [], [], {
+    db: () => ({}),
+    caller: () => {
+      throw Error("the icon resolves no caller");
+    },
+    site: (_db, caller) => {
+      callers.push(caller);
+      return {
+        read: async () => {
+          if (fail) throw Error("down");
+          return { logo, icons };
+        },
+      } as never;
+    },
+  });
+  const get = (method = "GET") => fetch(new Request("https://app.test/admin/api/site-icon", { method }), {});
+  const res = (await get())!;
+  expect([res.status, res.headers.get("location"), res.headers.get("cache-control")]).toEqual([
+    302,
+    "https://media.app.test/logo.png",
+    "no-cache",
+  ]);
+  expect(callers).toEqual([{ kind: "anonymous" }]);
+  expect((await get("HEAD"))!.status).toBe(302);
+  expect((await get("POST"))!.status).toBe(405);
+  // without a logo: the deployment's 64×64 icon without a colour scheme, else its first without one
+  logo = null;
+  expect((await get())!.headers.get("location")).toBe("/brand/icon-64.png");
+  icons = icons.slice(0, 2);
+  expect((await get())!.headers.get("location")).toBe("/brand/icon.svg");
+  fail = true;
+  expect((await get())!.headers.get("location")).toBe("/admin/favicon.svg");
+  const bare = adminFunction(metadata, [], [], { db: () => ({}), caller: () => admin });
+  expect((await bare(new Request("https://app.test/admin/api/site-icon"), {}))!.headers.get("location")).toBe(
+    "/admin/favicon.svg",
+  );
+});

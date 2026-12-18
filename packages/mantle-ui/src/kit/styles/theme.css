@@ -1,7 +1,11 @@
 /* Tailwind v4 utility names for the Mantle tokens. Shipped as `@aotter/mantle-ui/theme.css`. */
-@theme inline {
+/* Fonts are plain theme variables, so `font-sans` reads `var(--font-sans)` and a site theme can change it at runtime. */
+@theme {
   --font-sans: ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -19,6 +23,7 @@
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-background: var(--input-background);
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-warning: var(--warning);

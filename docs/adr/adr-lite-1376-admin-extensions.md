@@ -86,7 +86,10 @@ authorizes.
      inside the console keep their placeholder: the sidebar shows the brand.
      Site settings are read only after sign-in, so there `title` is the
      generic console title, `image` is absent and `renderDefault` renders
-     nothing; with no `Brand` those pages are unchanged. Props passed to
+     nothing; with no `Brand` those pages are unchanged. (Amended by
+     ADR-0050, decision 15: the site's public name and icon are read before
+     sign-in, become `title` and `image` there, and are what `renderDefault`
+     and a page without a `Brand` show.) Props passed to
      `renderDefault` may leave `placement` out to keep the one received. The
      loading frame stays neutral: brand, never the sign-in card. Core's script-free consent
      and connected-apps pages, which run no slot, take

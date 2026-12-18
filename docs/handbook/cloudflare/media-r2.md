@@ -5,7 +5,8 @@ pass it to generation, or use `mantle generate ... --site ./site-config.ts`.
 Apply the emitted `schema.sql` to a new database; apply idempotent `site-seed.sql`
 on subsequent deployments to seed only absent operator fields. Import `site` from the generated
 `site` module; call `site(db, verifiedCaller).read()`, `.updateSettings({brand,title,
-description})`, or `.media(storage)` to access the library. Construction runs no
+description,theme,logo,shareImage})` ([site theme](../guides/admin-ui.md#site-theme); the logo and share image are
+assets of this library, picked in Admin's settings page), or `.media(storage)` to access the library. Construction runs no
 queries, migrations, seeds, or storage work. The library accepts verified admin
 Callers of any credential kind; the Admin handler must additionally keep its
 cookie-session-only gate and the shared session-mutation origin check. The optional module is absent from

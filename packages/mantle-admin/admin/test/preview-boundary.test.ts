@@ -49,7 +49,8 @@ it("keeps the built preview on its bridge, including search and downloads, while
         res.end(document.replace("</head>", `${bridge}</head>`));
         return;
       }
-      if (/^\/admin\/.+\.[a-z0-9]+$/i.test(url.pathname)) { // a static file of the SPA; any other /admin path is a route
+      // a static file of the SPA; any other /admin path is a route, and /admin/api/site-theme.css is a live request
+      if (/^\/admin\/.+\.[a-z0-9]+$/i.test(url.pathname) && !url.pathname.startsWith("/admin/api/")) {
         const file = resolve(built.dist, url.pathname.slice("/admin/".length));
         res.setHeader("content-type", file.endsWith(".js") ? "application/javascript" : file.endsWith(".css") ? "text/css" : "image/svg+xml");
         res.end(await readFile(file));

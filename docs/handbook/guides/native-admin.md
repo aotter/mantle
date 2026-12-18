@@ -110,6 +110,15 @@ wrote through the app's own Views with HTTP Triggers (`mantle help trigger`).
 | `POST /admin/invitations` | Body `{ email, role }`; invites an administrator by email. Returns `{ ok, userId, emailSent }`. |
 | `DELETE /admin/invitations/{id}` | Revokes an invitation nobody has signed in to yet (otherwise 409). |
 
+With the `site` option, three `GET` routes answer any caller, before the session check, because the shell needs them on
+the sign-in page ([site theme and images](admin-ui.md#site-theme)): `/site-theme.css`, the stored theme as a stylesheet
+(`Cache-Control: no-cache` with an ETag; an empty sheet without a site); `/site-icon`, a `302` to the stored logo, else
+to the deployment's icon (`siteDefaults.icons`), else to Admin's own `/admin/favicon.svg`; and `/site-brand`,
+`{ name, icon }`, the brand name the console shows (the settings', else `siteDefaults.brand`, else `AotterMantle`) and
+that icon (an icon is `null` when there is none, both are `null` without the `site` option, `503` when the read fails),
+which the pages before sign-in show. Another service can show a site's name and icon from its origin alone through them. The
+brand name is therefore public; the page title and description are not.
+
 Entry create/read/patch/transitions return
 `{ collection, entry, parentEntryId, parentEntryTitle, related }`; the entry has
 `{ id, collection, locale, status, version, data, created_at, updated_at }`. On a Schema with
@@ -457,12 +466,15 @@ states inside the console keep their placeholder: the sidebar already shows the 
 `renderDefault` may leave `placement` out to keep the one received. Outside the sidebar:
 
 - the box is at most 40px high and as wide as the card, and clips what overflows, so size a logo for it;
-- the site settings are read only after sign-in, so `title` is the generic console title ("Admin console", localized),
-  `image` is absent, and `renderDefault` renders nothing: render your own logo and name;
-- a component that returns `null` for a placement leaves that page as it is without a `Brand`, and so does one that
-  throws there, such as one that needs the sidebar's context; the page still works.
+- `title` is the site's public brand name and `image` its icon (`/admin/api/site-brand`), and `renderDefault` renders
+  them; while the name is unknown (loading, or the read failed) `title` is the generic console title ("Admin console",
+  localized), `image` is absent and `renderDefault` renders nothing;
+- a component that returns `null` for a placement leaves that page without a brand, and so does one that throws there,
+  such as one that needs the sidebar's context; the page still works.
 
-Without a `Brand` component these pages are unchanged. The loading frame never shows the sign-in card.
+Without a `Brand` component these pages show the site's name and icon from `/admin/api/site-brand`: a card leads with
+the icon, 64px and centred, and the name below it; the loading frame's bar shows them in one row. The loading frame
+never shows the sign-in card.
 
 ```tsx
 const Logo = ({ size }: { size: number }) => <img src="/brand/logo.svg" alt="" width={size} height={size} />;
@@ -480,8 +492,9 @@ export default defineAdmin(admin, {
 ```
 
 Your colours reach these pages the same way as the console's: they use the [public tokens](admin-ui.md) your stylesheet
-overrides. Core's own consent and connected-apps pages, for a service without Admin, run no React; give them the same
-name, logo and primary colour through [`authRoutes`' `brand`](oauth.md#brand).
+overrides, and the [site theme](admin-ui.md#site-theme), which is read before sign-in. Core's own consent and
+connected-apps pages, for a service without Admin, run no React; give them the same name, logo and primary colour
+through [`authRoutes`' `brand`](oauth.md#brand).
 
 ### Components that also render in an MCP host
 

@@ -31,10 +31,92 @@ export interface SiteDefaults {
   readonly icons?: readonly SiteIcon[];
   readonly media?: { readonly purposes?: readonly MediaPurposePolicy[] };
 }
+/**
+ * The colour tokens a site theme may set: the public shadcn tokens of `@aotter/mantle-ui/tokens.css`, by name without the
+ * leading `--`. A stored value is written as that variable, with no translation.
+ */
+export const SITE_THEME_TOKENS = [
+  "background",
+  "foreground",
+  "card",
+  "card-foreground",
+  "popover",
+  "popover-foreground",
+  "primary",
+  "primary-foreground",
+  "secondary",
+  "secondary-foreground",
+  "muted",
+  "muted-foreground",
+  "accent",
+  "accent-foreground",
+  "destructive",
+  "border",
+  "input",
+  "input-background",
+  "ring",
+  "success",
+  "warning",
+  "info",
+  "chart-1",
+  "chart-2",
+  "chart-3",
+  "chart-4",
+  "chart-5",
+  "sidebar",
+  "sidebar-foreground",
+  "sidebar-primary",
+  "sidebar-primary-foreground",
+  "sidebar-accent",
+  "sidebar-accent-foreground",
+  "sidebar-border",
+  "sidebar-ring",
+  "app-base",
+] as const;
+export type SiteThemeToken = (typeof SITE_THEME_TOKENS)[number];
+/** A system font stack, so no font is downloaded: `system` is the default sans-serif. */
+export const SITE_THEME_FONTS = ["system", "serif", "rounded", "mono"] as const;
+export type SiteThemeFont = (typeof SITE_THEME_FONTS)[number];
+/**
+ * A site's stored look, laid over the application's CSS. Colours are hex or `rgb()`, `hsl()`, `lab()`, `lch()`,
+ * `oklab()`, `oklch()` of numbers; `radius` is a length from 0 to 2rem in `rem`, `em` or `px`. A token left out keeps
+ * the application's value, and a dark value is never taken from the light one.
+ */
+export interface SiteTheme {
+  readonly light?: Readonly<Partial<Record<SiteThemeToken, string>>>;
+  readonly dark?: Readonly<Partial<Record<SiteThemeToken, string>>>;
+  readonly radius?: string;
+  readonly font?: SiteThemeFont;
+}
+/**
+ * The site's logo: a media library asset, a square PNG or WebP from 192×192 to 1024×1024 (512×512 is the size to
+ * suggest), and its public URL, stored when the setting was saved.
+ */
+export interface SiteLogo {
+  readonly asset: string;
+  readonly url: string;
+}
+/**
+ * The picture a link preview shows: a media library asset, 1200×630 advised, and its public URL. `width` and `height`
+ * are the image's own, in pixels, for `og:image:width` and `og:image:height`; `alt` is `og:image:alt`.
+ */
+export interface SiteShareImage {
+  readonly asset: string;
+  readonly url: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly alt?: string;
+}
 export interface SiteConfig {
   readonly brand: string;
   readonly title: string;
   readonly description: string;
+  /** The stored theme, `{}` when none. */
+  readonly theme: SiteTheme;
+  /** The site's logo, used as its icon; `null` when none. */
+  readonly logo: SiteLogo | null;
+  /** The fallback `og:image` of public pages; `null` when none. */
+  readonly shareImage: SiteShareImage | null;
   readonly origin: string;
   readonly locales: readonly string[];
   readonly canonicalLocale: string | null;
@@ -45,6 +127,16 @@ export interface SiteSettings {
   readonly brand?: string;
   readonly title?: string;
   readonly description?: string;
+  /** Replaces the stored theme as a whole; `null` removes it. */
+  readonly theme?: SiteTheme | null;
+  /**
+   * The logo: the id of a public image in the media library, whose URL is stored with it. A square PNG or WebP from
+   * 192×192 to 1024×1024 is advised, and 512×512 is the size to suggest or produce: it serves a browser tab, a phone's
+   * home screen and a list of sites alike. Only Admin warns about the size. `null` removes it.
+   */
+  readonly logo?: { readonly asset: string } | null;
+  /** Replaces the stored share image as a whole; `null` removes it. `asset` is the logo's kind of id. */
+  readonly shareImage?: Omit<SiteShareImage, "url"> | null;
 }
 
 export interface MantleSite {

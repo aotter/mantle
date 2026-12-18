@@ -47,6 +47,7 @@ Admin marks the active theme as both the `.dark` class and `data-theme="dark"` (
 | `--destructive` | Destructive actions and errors |
 | `--border` | Borders and dividers |
 | `--input` | Form control borders |
+| `--input-background` | Form control fill: inputs, text areas, selects, checkboxes; transparent in light, `--input` at 30% in dark |
 | `--ring` | Focus ring |
 | `--radius` | Base corner radius; the other radii derive from it |
 | `--success` | Success status color |
@@ -69,6 +70,53 @@ Admin marks the active theme as both the `.dark` class and `data-theme="dark"` (
 | `--app-background` | Page backdrop (any CSS background, such as a gradient) |
 
 Every other variable, including `--mantle-blue-*` and `--chrome-glass`, is internal and may change without notice.
+
+The default tokens follow `--primary`: borders, inputs, the `-foreground` text of tinted surfaces, the secondary, muted
+and hover surfaces, the focus ring, the sidebar and the background glow are mixed from it (in the dark scheme, whose
+surfaces are neutral greys, the focus ring and the sidebar's active item), so overriding `--primary` alone gives a
+consistent palette. The tinted ones use lighter shades of `--primary` that need CSS relative colour syntax; older
+browsers keep Mantle's blue for those. Override any token to take it out of that mix. `--font-sans` and `--font-mono`
+are runtime variables too.
+
+Badges have `success`, `warning` and `info` variants beside `destructive`, written the same way: a tinted surface and
+coloured text, so the status tokens need no foreground.
+
+### Site theme
+
+An operator changes the look without a deployment in the site settings ([ADR-0050](../../adr/0050-site-theme-settings.md)):
+Admin's settings page, `PATCH /admin/api/site-settings`, or `site(db, caller).updateSettings({ theme })`. The theme sets
+the tokens above by name, without the leading `--`, for each scheme, and a radius and a font:
+
+```ts
+await site(db, caller).updateSettings({
+  theme: {
+    light: { primary: "#0f766e", "primary-foreground": "#ffffff" },
+    dark: { primary: "#2dd4bf", "primary-foreground": "#042f2e" },
+    radius: "0.5rem", // 0 to 2rem, in rem, em or px
+    font: "rounded", // system, serif, rounded or mono: system font stacks, nothing is downloaded
+  },
+});
+```
+
+- Every colour token in the table can be set except `--app-background`, which takes any CSS background and stays in
+  your stylesheet; so do spacing and shadows. Colours take hex or `rgb()`, `hsl()`, `lab()`, `lch()`, `oklab()` and
+  `oklch()` of numbers, percentages, angles and `none`; anything else, or an unknown token, is
+  `INPUT_VALIDATION_FAILED`. The theme is replaced as a whole; `theme: null` removes it.
+- Order: Admin's defaults, then your stylesheet, then the site theme, whatever order they load in. A token the theme
+  leaves out keeps your value, and a dark value is never taken from the light one.
+- Admin's shell links `/admin/api/site-theme.css`, which the Admin handler answers for any caller, before its sign-in
+  check, so the sign-in page and the loading frame have the stored look on first paint. The theme is public: anyone who
+  can reach the Admin origin can read it. Writing it is `authorize`'s `{ kind: "site", name: "settings", action:
+  "update" }`.
+- The settings page warns when a text token and its surface (`primary-foreground` on `primary`, `foreground` on
+  `background`, …) fall below a 4.5:1 contrast. The server checks only the form of each value.
+- `siteThemeCss(theme)` from `@aotter/mantle/site` writes the same stylesheet, for an application's own pages.
+- The same settings hold the site's `logo` and default `shareImage` ([site settings](../reference/site-config.md)).
+  Admin's shell links `/admin/api/site-icon`, a public redirect to the logo, as its favicon, and the console uses the
+  logo as its favicon and sidebar image ahead of the deployment's `icons`.
+
+The theme does not reach the MCP App (a host supplies its neutral colours and your stylesheet the rest) or Core's
+consent pages, which take [`authRoutes`' `brand`](oauth.md#brand).
 
 ## Eject a component
 

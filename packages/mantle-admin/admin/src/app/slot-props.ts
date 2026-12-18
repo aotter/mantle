@@ -88,10 +88,12 @@ export type BrandPlacement =
   | "loading";
 
 /**
- * `Brand`: the console's name and image. Surface: browser. Outside the sidebar it renders only when an application
- * supplies it, in a box at most 40px high; there the site settings are not read yet, so `title` is the generic console
- * title, `image` is absent and `renderDefault` renders nothing. A component that renders nothing for a placement leaves
- * that page as it is without a Brand. Props passed to `renderDefault` may leave `placement` out to keep this one.
+ * `Brand`: the console's name and image. Surface: browser. Outside the sidebar, on the pages before sign-in, it renders
+ * in a box at most 40px high with the site's public name as `title` and its icon as `image` (ADR-0050); `renderDefault`
+ * renders the site's name and icon, which is also what shows without an application `Brand`. While the name is unknown
+ * (loading, or the read failed) `title` is the generic console title and `renderDefault` renders nothing. A component
+ * that renders nothing for a placement leaves that page without a brand. Props passed to `renderDefault` may leave
+ * `placement` out to keep this one.
  */
 export interface BrandProps extends AdminBrand {
   // Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").
