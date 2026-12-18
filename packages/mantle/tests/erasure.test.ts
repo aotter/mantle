@@ -267,22 +267,6 @@ test("host erasure contract: answered only by the erasure route, refused with 41
     const ok = await route(post(), {}, { props: { mantleErasure: props } });
     expect(ok!.status).toBe(200);
     expect(((await ok!.json()) as any).requestId).toBe("host-1");
-    expect(await status(await route(post(), {}, { props: { mantleErasure: { ...props, tenant: "t2" } } }))).toEqual([
-      412,
-      "HOST_CONTRACT",
-    ]);
-    expect(await status(await route(post(), {}, { props: { mantleErasure: { ...props, planHash: "0" } } }))).toEqual([
-      412,
-      "ERASURE_PLAN_MISMATCH",
-    ]);
-    expect(await status(await route(post(), {}, { props: { mantleErasure: { ...props, extra: 1 } } }))).toEqual([
-      412,
-      "HOST_CONTRACT",
-    ]);
-    expect(await status(await route(post(), {}, { props: { mantleErasure: props, mantle: {} } }))).toEqual([
-      412,
-      "HOST_CONTRACT",
-    ]);
     // Own properties of a plain object only: nothing inherited, no symbols, no class instances.
     const inherited = Object.assign(Object.create({ planHash }), {
       v: 1,
@@ -290,7 +274,6 @@ test("host erasure contract: answered only by the erasure route, refused with 41
       subject: "alice",
       requestId: "h",
     });
-    const withSymbol = { ...props, [Symbol("x")]: 1 };
     class Envelope {
       v = 1;
       tenant = "t1";
@@ -298,13 +281,18 @@ test("host erasure contract: answered only by the erasure route, refused with 41
       requestId = "h";
       planHash = planHash;
     }
-    for (const bad of [inherited, withSymbol, new Envelope()])
-      expect(await status(await route(post(), {}, { props: { mantleErasure: bad } }))).toEqual([412, "HOST_CONTRACT"]);
-    const outside = erasure.erasure({ gateway: undefined, db: () => db });
-    expect(await status(await outside(post(), {}, { props: { mantleErasure: props } }))).toEqual([
-      412,
-      "HOST_CONTRACT",
-    ]);
+    const refused: [Record<string, unknown>, string, typeof route?][] = [
+      [{ mantleErasure: { ...props, tenant: "t2" } }, "HOST_CONTRACT"],
+      [{ mantleErasure: { ...props, planHash: "0" } }, "ERASURE_PLAN_MISMATCH"],
+      [{ mantleErasure: { ...props, extra: 1 } }, "HOST_CONTRACT"],
+      [{ mantleErasure: props, mantle: {} }, "HOST_CONTRACT"],
+      [{ mantleErasure: inherited }, "HOST_CONTRACT"],
+      [{ mantleErasure: { ...props, [Symbol("x")]: 1 } }, "HOST_CONTRACT"],
+      [{ mantleErasure: new Envelope() }, "HOST_CONTRACT"],
+      [{ mantleErasure: props }, "HOST_CONTRACT", erasure.erasure({ gateway: undefined, db: () => db })],
+    ];
+    for (const [ctxProps, code, entry = route] of refused)
+      expect(await status(await entry(post(), {}, { props: ctxProps }))).toEqual([412, code]);
     // Only the two contract keys, as own properties, mark a request as forwarded.
     const { forwarded } = await import("../src/kernel/contracts.js");
     expect(forwarded({ props: { mantleErasure: props } })).toBe(true);
@@ -326,18 +314,9 @@ test("host erasure contract: answered only by the erasure route, refused with 41
 });
 
 test("a CONFLICT that left no receipt is rethrown; a concurrent claim's receipt is the answer", async () => {
-  const { erase } = await import("../src/kernel/erasure.js");
+  const { erase, fingerprint } = await import("../src/kernel/erasure.js");
   const { ContractError } = await import("../src/kernel/contract-error.js");
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode("r1"),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const subject_hash = Buffer.from(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode("alice"))).toString(
-    "hex",
-  );
+  const subject_hash = await fingerprint("r1", "alice");
   const rows: unknown[] = [];
   const conflict = new ContractError("CONFLICT", "serialization", "erasure", { fields: { kind: "serialization" } });
   const program = {

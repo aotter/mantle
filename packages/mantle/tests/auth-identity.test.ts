@@ -852,8 +852,9 @@ async function accountErasure(pg?: SQL) {
   const plugin = { ...accountDeletion(erase, { planHash: "plan-1" }) };
   expect(() => accountDeletion(undefined as never, { planHash: "plan-1" })).toThrow("accountDeletion");
   expect(() => plugin.init({ options: { plugins: [] } } as never)).toThrow("admin plugin");
-  // An admin's unban landing after Better Auth read the user and before the delete (its hook runs first).
-  let race: boolean | "reban" = false;
+  // An admin's unban landing after Better Auth read the user and before the delete (its hook runs first); the user then
+  // writes, and an admin bans again with the fence's copied reason. Only the fence's timestamp tells them apart.
+  let race = false;
   const racer = {
     id: "erasure-race",
     init: () => ({
@@ -863,7 +864,6 @@ async function accountErasure(pg?: SQL) {
             delete: {
               before: async (user: { id: string; banReason?: string | null }) => {
                 if (!race) return;
-                const reban = race === "reban";
                 race = false;
                 const set = (update: Record<string, unknown>) =>
                   a.ctx.adapter.update({
@@ -872,8 +872,6 @@ async function accountErasure(pg?: SQL) {
                     update: { ...update, updatedAt: new Date() },
                   });
                 await set({ banned: false, banReason: null });
-                if (!reban) return;
-                // the user signs in and writes; an admin then bans again with the copied reason
                 rows.push(user.id);
                 await Bun.sleep(20);
                 await set({ banned: true, banReason: user.banReason });
@@ -931,26 +929,15 @@ async function accountErasure(pg?: SQL) {
   expect(rows).not.toContain(m.id);
   expect(await exists(m.id)).toBe(false);
 
-  // The unban races the final deletion: the identity stays, and the next deletion bans and erases afresh.
-  const r = await member("r@example.test");
-  race = true;
-  await expect(a.directory.deleteUser(r.id)).rejects.toMatchObject({ code: "ERASURE_FENCE_STALE" });
-  const raced = calls.at(-1)!.requestId;
-  expect(await exists(r.id)).toBe(true);
-  await a.signIn(r.email);
-  rows.push(r.id);
-  expect(await a.directory.deleteUser(r.id)).toBe(true);
-  expect(calls.at(-1)!.requestId).not.toBe(raced);
-  expect(rows).not.toContain(r.id);
-  expect(await exists(r.id)).toBe(false);
-
-  // The same race with a re-ban that copies the fence's reason: the fence's timestamp still tells them apart.
+  // The race: the identity stays, and the next deletion bans and erases afresh under a new request id.
   const u = await member("u@example.test");
-  race = "reban";
+  race = true;
   await expect(a.directory.deleteUser(u.id)).rejects.toMatchObject({ code: "ERASURE_FENCE_STALE" });
+  const raced = calls.at(-1)!.requestId;
   expect(await exists(u.id)).toBe(true);
   expect(rows).toContain(u.id);
   expect(await a.directory.deleteUser(u.id)).toBe(true);
+  expect(calls.at(-1)!.requestId).not.toBe(raced);
   expect(rows).not.toContain(u.id);
   expect(await exists(u.id)).toBe(false);
 

@@ -62,9 +62,9 @@ platform runs it idempotently, revokes access first, and reports completion with
    - A repeated `requestId` returns the stored receipt `{ requestId, planHash, schemas: { name: { deleted, detached } },
      completedAt }`, so a crash after commit never reads as zero counts. Neither the receipt nor the table holds the
      subject.
-   - A request id is bound to its subject and plan. The fingerprint is HMAC-SHA-256 of the subject keyed by the request
-     id: equal subjects under different requests do not match, and no key has to be kept (a guessable subject id can
-     still be confirmed by guessing). Reusing an id for another subject is `412 ERASURE_REQUEST_REUSED`; under another
+   - A request id is bound to its subject and plan. The fingerprint is the SHA-256 of the request id and the subject:
+     equal subjects under different requests do not match, and no key has to be kept (a guessable subject id can still
+     be confirmed by guessing). Reusing an id for another subject is `412 ERASURE_REQUEST_REUSED`; under another
      plan, `412 ERASURE_PLAN_MISMATCH`. Neither runs SQL or `onErase`.
    - `onErase({ subject, requestId })` handles data outside the database. It runs after the SQL commits. A claim made
      with `onErase` stays incomplete until a call with `onErase` returns; a retry without it is
@@ -90,31 +90,22 @@ platform runs it idempotently, revokes access first, and reports completion with
    `@aotter/mantle/auth/identity`) is a Better Auth plugin. It needs the admin plugin (it refuses to start without it)
    and turns on `user.deleteUser`; confirmation stays Better Auth's (an emailed link or a fresh session). The erase
    function is bound inside the plugin, so a copy of it keeps working.
-   - Self-service deletion (`beforeDelete`, after Better Auth has checked the confirmation) and `identity.deleteUser`
-     (after its `user:delete` and self checks; `revokeInvite` uses it) prepare the removal, outside Better Auth's
-     deletion transaction:
-     - Fence: ban the user with `banExpires` cleared and a fresh random nonce in `banReason`, in one statement whose
-       last-admin guard refuses the last admin (so two concurrent removals cannot both pass); read the ban back and
-       record the fence in a verification row only server code writes. A fence holds while the user is banned with that
-       reason and unchanged since; if an admin unbanned, re-banned or changed the user, the next attempt fences again.
-     - End the user's sessions and run `erase` under the request id `account-<first 16 of the plan hash>-<fence
-       nonce>` (the nonce is random; `eraseSubject` binds the id to its subject and plan): a retry under the same fence resumes, a new fence runs the SQL again, so rows
-       written while the user was reactivated go too. `erase` must return the completed receipt for that request id and
-       plan; Mantle checks it.
-     - Remove the email-keyed OTP proofs (so a hook failure after its user delete, on D1, cannot leave them), then
-       record short-lived evidence of the completed request.
-   - Better Auth's user delete hook, inside its deletion transaction and through its own adapter, deletes an identity
-     only when the fence still holds and the evidence names that fence's request id; otherwise `409 ERASURE_REQUIRED`.
-     No field an admin can set counts as evidence. The hook then deletes the user row itself, in one statement that
-     requires the fence's ban (`banned`, the nonce reason and the fence's `updatedAt`); sessions and accounts follow by `ON DELETE CASCADE`. D1
-     has no transaction between the hook and Better Auth's own delete, so a change in between (an unban) makes that
-     statement delete nothing: the identity stays and the deletion fails with `409 ERASURE_FENCE_STALE`; the next
-     attempt bans and erases afresh. An admin who copies the nonce reason and re-bans within the same millisecond as the
-     fence's own write keeps it valid; this residual is accepted. The hook then removes the fence and evidence rows, first, so a later
-     failure leaves neither, and the email-keyed OTP proofs issued since the preparation, through Better Auth's own identifier lookup (hashed
-     identifiers and secondary storage included; change-email OTPs are keyed by an address that is not stored and expire
-     with their TTL). A path that skips the preparation, such as the raw `/admin/remove-user` route or
-     an application `beforeDelete` that replaces the plugin's, deletes nothing.
+   - Self-service deletion (after Better Auth has checked the confirmation) and `identity.deleteUser` (after its
+     `user:delete` and self checks; `revokeInvite` uses it) prepare the removal outside Better Auth's deletion
+     transaction: **fence** (ban the user with a fresh nonce; the last-admin guard decides in the same statement),
+     **end sessions**, **erase** under a request id derived from the plan hash and the fence's nonce, check the
+     receipt, remove the email-keyed OTP proofs, and **mark the fence done** for that plan. The fence is the one
+     verification row only server code writes.
+   - A fence holds while the user is banned by it and unchanged since. A user an admin unbanned, re-banned or changed
+     gets a new fence on the next attempt, so its request id runs the SQL again and rows written meanwhile go too.
+   - Better Auth's user delete hook deletes an identity only under a fence marked done for this plan
+     (`409 ERASURE_REQUIRED` otherwise; no field an admin can set counts), in one statement that requires the fence's
+     ban, nonce and timestamp. D1 has no transaction between the hook and Better Auth's own delete, so a fence that
+     stopped holding in between leaves the identity (`409 ERASURE_FENCE_STALE`) and the next attempt starts afresh.
+     A path that skips the preparation (the raw `/admin/remove-user` route, an application `beforeDelete` that
+     replaces the plugin's) deletes nothing.
+   - Accepted residuals: an admin who copies the nonce reason and re-bans within the same millisecond as the fence's
+     own write keeps it valid; change-email OTPs are keyed by an address that is not stored and expire with their TTL.
    - If erasure fails, the user stays banned and signed out with the identity kept. The banned user cannot sign in, so
      recovery is an admin deleting the user again. This admin-only recovery is the accepted behaviour for this version.
 

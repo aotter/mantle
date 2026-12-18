@@ -11,6 +11,7 @@ import type {
   LocalizedText,
   ProcedureMcpAnnotations,
   ProcedureTarget,
+  SchemaErasure,
   TriggerSource,
 } from "./ManifestGrammar.js";
 import type { SqlLock, SqlNode, SqlPlan, SqlTransitionCheck } from "./SqlIr.js";
@@ -223,12 +224,8 @@ export interface RuntimePlan {
   readonly lowered?: PlanLowered;
 }
 
-/** A Schema's erasure action. `anonymize` holds storage columns (a geo field is its two). */
-export interface PlanErasure {
-  readonly action: "delete" | "detach" | "retain";
-  readonly anonymize?: readonly string[];
-  readonly reason?: string;
-}
+/** A Schema's erasure, as declared, except that `anonymize` holds storage columns (a geo field is its two). */
+export type PlanErasure = SchemaErasure;
 
 /** System-column type metadata for View output lineage. */
 export const NATIVE_OUTPUT_TYPES: Readonly<Record<string, string>> = {

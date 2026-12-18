@@ -64,12 +64,9 @@ spec:
 - `retain`: invoices stay; the reason is part of the plan a host or auditor reads.
 
 Nothing is implicit. Until every Schema declares `erasure`, generate prints one warning naming each missing Schema with a
-suggested action (`delete` for an owner-scoped Schema, `detach` otherwise), and the app offers no erasure: no
-`generated/erasure.ts`, no `erasure` in [describe](../reference/describe.md). Upgrading Mantle never turns deletion on.
-A Schema that a [database Trigger](../reference/trigger.md#database-event-triggers) copies on UPDATE or DELETE accepts
-only `retain`, because the Trigger could copy the erased values elsewhere. A Schema such a Trigger fills from a Schema
-that does not `retain` accepts only `retain` too: the rows it inserts have no `author_id` for erasure to find. A
-translation of a Schema erased by `delete` declares `delete` as well; the translations the subject wrote go with it.
+suggested action, and the app offers no erasure: no `generated/erasure.ts`, no `erasure` in
+[describe](../reference/describe.md). Upgrading Mantle never turns deletion on. The [reference](../reference/schema.md#erasure)
+lists the rules for database Triggers and translations.
 
 Generate then writes `generated/erasure.ts` and adds the receipt table `_mantle_erasure` to `schema.sql`. An existing
 database adds that table with a [migration](migrations.md).
@@ -143,16 +140,12 @@ In `src/auth.ts`, add `accountErasure(env)` to `plugins`, after `admin(...)`. Th
 `/delete-user` (the client's `deleteUser()`). Do not also set `user.deleteUser.beforeDelete`: it would replace the
 plugin's, and Better Auth would then refuse every deletion.
 
-Self-service deletion and Admin's member removal (`identity.deleteUser`, also used by `revokeInvite`) run the same
-steps after their own checks: the user is banned with no expiry (refused, before anything else, for the last admin),
-the ban is read back, the user's sessions end, `erase` runs and must return the completed receipt, and the email-keyed
-OTP proofs go. The request id Mantle passes to `erase` is opaque and stable for one ban of one user under one plan. If
-an admin unbans the user before the deletion finishes, the next attempt bans again under a new request id, so the SQL
-runs again and rows the user wrote meanwhile go too. Better Auth deletes the identity only with Mantle's record of that
-completed request (409 `ERASURE_REQUIRED` otherwise, whatever an admin set as the ban reason), so the raw
-`/api/auth/admin/remove-user` route deletes nothing on its own: remove users through Admin or `identity.deleteUser`. If
-the user is unbanned while the deletion runs, the identity stays and the deletion fails with 409
-`ERASURE_FENCE_STALE`; deleting again bans and erases afresh.
+Self-service deletion and Admin's member removal (`identity.deleteUser`, also used by `revokeInvite`) ban the user
+(refused for the last admin), end their sessions and call `erase` before the identity goes; `erase` must return the
+completed receipt. The request id Mantle passes is opaque and stable for one ban of one user under one plan. Remove users
+through Admin or `identity.deleteUser`: the raw `/api/auth/admin/remove-user` route deletes nothing on its own (409
+`ERASURE_REQUIRED`). A user unbanned while the deletion runs keeps the identity (409 `ERASURE_FENCE_STALE`); deleting
+again bans and erases afresh. [ADR-0051](../../adr/0051-account-erasure.md) gives the mechanism.
 
 If erasure fails, the user stays banned and signed out and the identity stays. The banned user cannot sign in again,
 so an admin finishes it by deleting the user; the same request id resumes where the erasure stopped.

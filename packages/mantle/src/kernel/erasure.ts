@@ -5,6 +5,7 @@
 import { ContractError, type Gateway, type RequestContext, type Row } from "./contracts.js";
 import type { Bound } from "./binds.js";
 import { surfaceFailure } from "./surface-failure.js";
+import { record, text } from "./host-caller.js";
 
 /** No personal data: the subject is never part of it. */
 export interface ErasureReceipt {
@@ -45,25 +46,17 @@ export interface ErasureProgram<DB> {
 }
 
 const PATH = "erasure";
-const text = (v: unknown, max = 255): v is string =>
-  typeof v === "string" &&
-  v.length > 0 &&
-  v.length <= max &&
-  !v.includes("\0") &&
-  (v as string & { isWellFormed(): boolean }).isWellFormed();
+const ID = 255;
 const refuse = (message: string, code = "HOST_CONTRACT", field?: string): never => {
   throw new ContractError(code, message, PATH, { status: 412, fields: field ? { field } : undefined });
 };
 /**
- * The subject as stored with a claim: HMAC-SHA-256 keyed by the request id, so the table holds no subject and equal
+ * The subject as stored with a claim: SHA-256 of the request id and the subject, so the table holds no subject and equal
  * subjects under different requests do not match. ponytail: a guessable subject id can be confirmed by guessing.
  */
-async function fingerprint(requestId: string, subject: string): Promise<string> {
-  const encode = (v: string) => new TextEncoder().encode(v),
-    key = await crypto.subtle.importKey("raw", encode(requestId), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return [...new Uint8Array(await crypto.subtle.sign("HMAC", key, encode(subject)))]
-    .map(b => b.toString(16).padStart(2, "0"))
-    .join("");
+export async function fingerprint(requestId: string, subject: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${requestId}\0${subject}`));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** Run the plan as the system: one transaction per database, idempotent per `requestId`, then `onErase`. */
@@ -75,7 +68,7 @@ export async function erase<DB>(
 ): Promise<ErasureReceipt> {
   const { requestId, onErase } = options;
   // The subject takes any id a caller can carry (host-caller adds `host:` to any user id); it is bound, never stored.
-  if (!text(subject, Infinity) || !text(requestId))
+  if (!text(subject) || !text(requestId, ID))
     throw new ContractError(
       "INPUT_VALIDATION_FAILED",
       "subject must be a non-empty string and requestId 1-255 characters.",
@@ -161,10 +154,8 @@ export interface ErasureRouteOptions<Env, DB> {
 
 /** Host erasure contract v1: exactly these keys, the configured tenant and the plan the app was generated with. */
 export function erasureProps(props: unknown, options: { readonly tenant: string; readonly planHash: string }): Erasure {
-  const proto = props && typeof props === "object" ? Object.getPrototypeOf(props) : undefined;
-  if (Array.isArray(props) || (proto !== Object.prototype && proto !== null))
-    return refuse("Expected host erasure contract v1.");
-  const p = props as Record<string, unknown>,
+  if (!record(props)) return refuse("Expected host erasure contract v1.");
+  const p = props,
     keys = ["v", "tenant", "subject", "requestId", "planHash"];
   // Own properties only, every one of them (symbols and non-enumerable keys included): nothing is inherited.
   const unknown = Reflect.ownKeys(p).find(key => typeof key !== "string" || !keys.includes(key));
@@ -174,8 +165,8 @@ export function erasureProps(props: unknown, options: { readonly tenant: string;
     own("v") !== 1 ||
     !text(own("tenant")) ||
     own("tenant") !== options.tenant ||
-    !text(own("subject"), Infinity) ||
-    !text(own("requestId"))
+    !text(own("subject")) ||
+    !text(own("requestId"), ID)
   )
     return refuse("Malformed host erasure contract or tenant mismatch.");
   if (own("planHash") !== options.planHash)
