@@ -39,9 +39,8 @@ const call = async (method, path, { cookie, body } = {}) => {
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null, headers: response.headers };
 };
-const mcp = async (path, cookie, name, args) => {
-  // Declares MCP Apps support, as the hosts that render the reference App do.
-  const response = await fetch(`${origin}${path}`, mcpRequest(name ? "tools/call" : "tools/list", name ? { name, arguments: args } : {}, { capabilities: appsCapabilities, headers: { origin, ...(cookie ? { cookie } : {}) } }));
+const mcp = async (path, cookie, name, args, capabilities = appsCapabilities) => {
+  const response = await fetch(`${origin}${path}`, mcpRequest(name ? "tools/call" : "tools/list", name ? { name, arguments: args } : {}, { capabilities, headers: { origin, ...(cookie ? { cookie } : {}) } }));
   const text = await response.text();
   const data = text.split("\n").find((line) => line.startsWith("data:"));
   return { status: response.status, body: data ? JSON.parse(data.slice(5)) : text ? JSON.parse(text) : null };
@@ -230,7 +229,7 @@ try {
 
   // End-user workflow through MCP only: discover, locate, create, read, transition, reconcile.
   const publicDefinitions = (await mcp("/mcp", buyer)).body.result.tools;
-  for (const name of ["search_items", "get_order", "place_order", "cancel_order"]) {
+  for (const name of ["search_items", "my_orders", "get_order", "place_order", "cancel_order"]) {
     assert.ok(publicDefinitions.some(tool => tool.name === name), name);
   }
   const found = (await mcp("/mcp", buyer, "search_items", { q: "TEA-1", limit: 5 })).body.result;
@@ -238,33 +237,42 @@ try {
   assert.ok(selectedItem);
   const selectedStock = async () => (await call("GET", "/api/views/catalog")).body.rows.find(row => row.id === selectedItem.id).stock;
   const startingStock = await selectedStock();
-  const ownedBefore = (await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows.length;
+  const myOrders = async () => (await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows;
+  const ownedBefore = (await myOrders()).length;
   const invalidRelation = (await mcp("/mcp", buyer, "place_order", { itemId: "missing-item", qty: 1 })).body.result;
   assert.equal(invalidRelation.isError, true);
   assert.match(JSON.stringify(invalidRelation.content), /CONFLICT/);
-  assert.equal((await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows.length, ownedBefore);
+  assert.equal((await myOrders()).length, ownedBefore);
   assert.equal(await selectedStock(), startingStock);
-  const createdIds = [];
-  // This API deliberately has no idempotency key: identical successful requests create distinct orders.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const result = (await mcp("/mcp", buyer, "place_order", { itemId: selectedItem.id, qty: 1 })).body.result;
-    assert.equal(result.isError, undefined, JSON.stringify(result));
-    const createdOrder = result.structuredContent.results[0][0];
-    assert.equal(typeof createdOrder.id, "string");
-    assert.ok(createdOrder.id.length > 0);
-    assert.equal(createdOrder.itemId, selectedItem.id);
-    assert.equal(createdOrder.qty, 1);
-    assert.equal(createdOrder.orderStatus, "placed");
-    assert.ok(Number.isSafeInteger(createdOrder.version));
-    createdIds.push(createdOrder.id);
-  }
+  const purchase = { itemId: selectedItem.id, qty: 1 };
+  const result = (await mcp("/mcp", buyer, "place_order", purchase)).body.result;
+  assert.equal(result.isError, undefined, JSON.stringify(result));
+  const createdOrder = result.structuredContent.results[0][0];
+  assert.equal(typeof createdOrder.id, "string");
+  assert.ok(createdOrder.id.length > 0);
+  assert.equal(createdOrder.itemId, selectedItem.id);
+  assert.equal(createdOrder.qty, 1);
+  assert.equal(createdOrder.orderStatus, "placed");
+  assert.ok(Number.isSafeInteger(createdOrder.version));
+  assert.equal(await selectedStock(), startingStock - 1);
+
+  // Discard the second intentional purchase's reply. The fixture has one writer and one page per buyer.
+  const known = new Set((await myOrders()).map(row => row.id));
+  assert.ok(known.has(createdOrder.id));
+  const write = mcpRequest("tools/call", { name: "place_order", arguments: purchase }, { headers: { origin, cookie: buyer } });
+  const reply = await fetch(`${origin}/mcp`, write);
+  await reply.arrayBuffer();
+  const added = (await myOrders()).filter(row => !known.has(row.id));
+  assert.equal(added.length, 1);
+  const createdIds = [createdOrder.id, added[0].id];
   assert.equal(new Set(createdIds).size, 2);
   assert.equal(await selectedStock(), startingStock - 2);
+  step(`MCP lost reply simulation recovered one order after a single ${Buffer.byteLength(write.body)}-byte write`);
   const oversell = (await mcp("/mcp", buyer, "place_order", { itemId: selectedItem.id, qty: startingStock + 1 })).body.result;
   assert.equal(oversell.isError, true);
   assert.match(JSON.stringify(oversell.content), /CONFLICT/);
   assert.equal(await selectedStock(), startingStock - 2);
-  assert.equal((await mcp("/mcp", buyer, "my_orders", {})).body.result.structuredContent.rows.length, ownedBefore + 2);
+  assert.equal((await myOrders()).length, ownedBefore + 2);
   // The failed third call does not roll back either earlier successful call; deliberate cancellation below compensates them.
   for (const orderId of createdIds) {
     const detail = (await mcp("/mcp", buyer, "get_order", { orderId })).body.result.structuredContent.rows;
@@ -300,7 +308,16 @@ try {
   assert.deepEqual(renderedReport.structuredContent, dataReport.structuredContent);
   assert.equal(renderedReport.structuredContent.rows.length, 1);
   assert.ok(renderedReport.structuredContent.nextCursor);
-  assert.ok(renderedReport.content.length > 0); // fallback remains readable when the host cannot display the App
+  const plainTools = (await mcp("/mcp/admin", admin, null, {}, {})).body.result.tools;
+  const plainReport = plainTools.find(tool => tool.name === renderDefinition.name);
+  assert.ok(plainReport);
+  assert.equal(plainReport._meta?.ui, undefined);
+  const fallback = (await mcp("/mcp/admin", admin, plainReport.name, { limit: 1 }, {})).body.result;
+  assert.equal((await mcp("/mcp/admin", buyer, plainReport.name, {}, {})).status, 403);
+  assert.deepEqual(fallback.structuredContent, dataReport.structuredContent);
+  for (const report of [renderedReport, fallback]) {
+    assert.ok(report.content.some(part => part.type === "text" && part.text.includes(report.structuredContent.rows[0].name)));
+  }
   assert.equal((await mcp("/mcp/admin", buyer, "render_sales_report", {})).status, 403);
   assert.ok(!publicDefinitions.some(tool => tool.name === "render_sales_report"));
   const resourceResponse = await fetch(`${origin}/mcp/admin`, mcpRequest("resources/read", { uri: renderDefinition._meta.ui.resourceUri }, { id: 2, capabilities: appsCapabilities, headers: { origin, cookie: admin } }));

@@ -90,6 +90,25 @@ rounds below before claiming the user-facing work is done. Keep the author's
 capability map and worked call sequence out of the fresh agent's prompt: an MCP
 evaluator must discover the workflow from public tool descriptions and results.
 
+### Exercise an MCP task without a renderer or a write reply
+
+Use disposable data. Keep these checks in the evaluator's rubric, outside the role prompt.
+
+1. Start with the caller's tool list. Can the agent discover the first step and
+   get specialized instructions only when needed? Repeat the read without
+   [App support](mcp-apps.md#mcp-apps-support-per-protocol-era). Check that the
+   text and structured result let the user continue with the same permissions.
+2. Count calls and encoded request bytes for one business outcome. When local
+   preparation is available, try sending only the final artifacts and required
+   metadata in one authorized write if they fit. Keep server validation in place.
+3. Withhold a successful reply. Use the caller's authorized read or receipt to
+   verify exactly one effect without resending. If another writer could explain
+   the result, report the outcome as unknown. Never guess from elapsed time.
+
+Report handler times separately from the full workflow, including waits and
+reconciliation. The reference service smoke test discards a reply locally.
+An actual interruption in an external host requires separate evidence.
+
 ## Check data rules where they hold
 
 For each data rule a goal depends on always holding (a required field, a minimum, an allowed set of values, a unique
