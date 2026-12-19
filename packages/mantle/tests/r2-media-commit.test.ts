@@ -3,7 +3,7 @@ import { r2MediaStorage, type R2Bucket } from "../src/kernel/r2-media.js";
 
 const MiB = 2 ** 20;
 const tick = () => new Promise(r => setTimeout(r, 1));
-type Stored = Record<string, { type?: string; size: number }>;
+type Stored = Record<string, { type?: string; size: number; version?: string }>;
 
 /**
  * A bucket that records call order, the most calls of each kind in flight, the most bodies open at once (and while a
@@ -16,12 +16,14 @@ function recordingBucket(
     failGet,
     throwGet,
     failPut,
+    throwDelete,
     maxOpen = Infinity,
     afterGet,
   }: {
     failGet?: string;
     throwGet?: string;
     failPut?: string;
+    throwDelete?: string;
     maxOpen?: number;
     afterGet?: (key: string, count: number) => void;
   } = {},
@@ -81,6 +83,7 @@ function recordingBucket(
         size: o.size,
         httpMetadata: o.type ? { contentType: o.type } : {},
         customMetadata: { origin: "upload" },
+        ...(o.version ? { version: o.version } : {}),
         body,
       };
     },
@@ -104,6 +107,13 @@ function recordingBucket(
       }
     },
   };
+  if (throwDelete) {
+    const remove = bucket.delete;
+    bucket.delete = keys => {
+      if (typeof keys === "string" && keys.endsWith(throwDelete)) throw Error("delete threw");
+      return remove(keys);
+    };
+  }
   if (throwGet) {
     const get = bucket.get;
     bucket.get = key => {
@@ -247,6 +257,31 @@ test("an object replaced between the check and its copy is refused and nothing s
   });
   await expect(r.storage.commitUpload(args)).rejects.toMatchObject({ code: "MEDIA_OBJECT_NOT_FOUND" });
   expect(r.published.size).toBe(0);
+  expect(r.released()).toBe(true);
+});
+
+test("a same-size, same-type replacement between the check and its copy is refused by its R2 version", async () => {
+  const { stored, args } = group(2, 13 * MiB, 20 * MiB);
+  for (const o of Object.values(stored)) o.version = "v1";
+  const r = recordingBucket(stored, {
+    afterGet: (key, count) => {
+      if (key.endsWith("alternate.png") && count === 1) stored[key] = { ...stored[key]!, version: "v2" };
+    },
+  });
+  await expect(r.storage.commitUpload(args)).rejects.toMatchObject({ code: "MEDIA_OBJECT_NOT_FOUND" });
+  expect(r.published.size).toBe(0);
+  expect(r.released()).toBe(true);
+});
+
+test("a rollback delete that throws synchronously still attempts every delete and reports PARTIAL_FAILURE", async () => {
+  const { stored, args } = group(3);
+  const r = recordingBucket(stored, { failPut: "fallback.png", throwDelete: "primary.png" });
+  await expect(r.storage.commitUpload(args)).rejects.toMatchObject({ code: "PARTIAL_FAILURE" });
+  // the primary's delete threw before it was recorded; the other two still ran
+  expect(r.calls.filter(c => c.startsWith("delete")).map(c => c.split("/").pop())).toEqual([
+    "alternate.png",
+    "fallback.png",
+  ]);
   expect(r.released()).toBe(true);
 });
 

@@ -6,11 +6,14 @@ interface R2Head {
   readonly size: number;
   readonly httpMetadata?: { contentType?: string };
   readonly customMetadata?: Record<string, string>;
+  /** R2's unique id of this upload of the object; a replacement at the same key gets another. */
+  readonly version?: string;
 }
 type R2Object = R2Head & { readonly body: ReadableStream };
 export interface R2Bucket {
   head(key: string): Promise<R2Head | null>;
   get(key: string): Promise<R2Object | null>;
+  /** Reads `body` to the end, or releases it (cancels it) when the put fails. */
   put(
     key: string,
     body: ReadableStream,
@@ -76,6 +79,8 @@ const UPLOADS = "uploads/";
  * than `PARALLEL_VARIANTS` is also checked one GET at a time: a host may count an open body against its simultaneous
  * connections, and a put that buffers the whole object then holds one variant at once.
  */
+// ponytail: a group of at most 4 variants above 24 MiB still opens its 4 check GETs at once, below Workers' 6
+// connections waiting for headers; the bodies are canceled before the first put.
 const PARALLEL_VARIANTS = 4;
 const PARALLEL_COPY_BYTES = 24 * 2 ** 20;
 const fail = (code: string, message: string, options?: ErrorOptions) => mediaError(code, message, "media/r2", options);
@@ -211,7 +216,13 @@ export function r2MediaStorage({
             const o = await bucket.get(spec.storageKey);
             opened = [o];
             // an upload URL may PUT again between the check and the copy: the copy must be what was checked
-            if (!o || o.size !== checked[i]!.size || o.httpMetadata?.contentType !== spec.mimeType)
+            const was = checked[i]!;
+            if (
+              !o ||
+              o.size !== was.size ||
+              o.httpMetadata?.contentType !== spec.mimeType ||
+              (o.version !== undefined && was.version !== undefined && o.version !== was.version)
+            )
               throw fail("MEDIA_OBJECT_NOT_FOUND", `variant ${spec.role} of '${uploadGroupId}' changed during commit`);
             await copy(spec, o);
           }
@@ -220,7 +231,7 @@ export function r2MediaStorage({
       } catch (error) {
         // a body a put consumed is locked and its cancel is a no-op; every other opened body is released
         await Promise.all(opened.map(cancel));
-        const cleanup = await Promise.allSettled(out.map(v => bucket.delete(v.storageKey)));
+        const cleanup = await Promise.allSettled(out.map(async v => bucket.delete(v.storageKey)));
         if (cleanup.some(r => r.status === "rejected"))
           throw fail("PARTIAL_FAILURE", "Some copied variants could not be removed. Retry the same upload group.", {
             cause: error,

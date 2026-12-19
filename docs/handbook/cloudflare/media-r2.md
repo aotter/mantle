@@ -120,9 +120,9 @@ this database's `site_config.media_id_tag`, so another server's id is refused as
 loser can neither overwrite nor remove the winner's objects. After SQL selects
 the durable asset, the losing attempt removes only its own unselected copies.
 Upload sources remain until the database commit succeeds, so an uncertain DB
-write can be reconciled/retried with the same UUID. After it succeeds, commit removes them after the response when the
-request runs inside `withAuthTasks(ctx.waitUntil.bind(ctx), …)` ([service entry](service-entry.md)), and before
-answering otherwise; a removal that fails there is logged, never changes the commit, and leaves keys the cleanup of
+write can be reconciled/retried with the same UUID. After it succeeds, commit starts removing them at once; when the
+request runs inside `withAuthTasks(ctx.waitUntil.bind(ctx), …)` ([service entry](service-entry.md)) it answers without
+waiting and `waitUntil` keeps the removal alive after the response, otherwise it waits for the removal before answering; a removal that fails there is logged, never changes the commit, and leaves keys the cleanup of
 abandoned uploads below removes. A retry in that window returns the committed asset and copies nothing. A custom
 `MediaStorage`'s `deleteObject` may therefore run after the response: it must not rely on request-scoped resources
 such as a transaction or a connection closed when the handler returns. Failed object deletion keeps
