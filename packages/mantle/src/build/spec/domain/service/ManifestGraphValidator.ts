@@ -17,6 +17,8 @@ import { partitionManifests } from "./ManifestPartition.js";
 import { bestMatch, manifestPath, type ManifestFilePaths } from "./ManifestPathDiagnoser.js";
 import { checkSchemaNavTargets } from "./SchemaAdminUiChecker.js";
 import { checkSchemaIndexes } from "./SchemaIndexChecker.js";
+import { fieldTypes } from "./SqlTypes.js";
+import { parseRowTemplate } from "../model/UserFields.js";
 import {
   checkDbTriggerRefs,
   checkMcpToolNameCollisions,
@@ -61,6 +63,7 @@ export function validateManifestGraph(
   for (const s of partitioned.schemas) {
     diags.push(...checkMantleRefs("Schema", s.metadata.name, "/spec/schema", s.spec.schema, schemasByName, filePaths));
   }
+  diags.push(...checkErasureReferences(partitioned.schemas, filePaths));
   for (const p of partitioned.procedures) {
     diags.push(...checkSqlHandler(p, filePaths));
     diags.push(...checkCollectionActionRef(p, schemasByName, filePaths));
@@ -187,6 +190,110 @@ function checkMantleRefs(
       );
     }
   }
+  return out;
+}
+
+/**
+ * `erasure.follow` and `erasure.ignore` (ADR-0051): each field joins safely to a Schema whose erasure is `delete`: the
+ * field it names identifies one entry as stored, and the reference and every partition pair store the same type.
+ * Followed references form no cycle.
+ */
+function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: ManifestFilePaths): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  const fail = (schema: string, pointer: string, message: string) =>
+    out.push(
+      validateDiagnostic({
+        code: "SCHEMA_ERASURE_INVALID",
+        severity: "error",
+        path: manifestPath("Schema", schema, pointer, filePaths),
+        message: `Schema '${schema}' erasure: ${message} (ADR-0051).`,
+      }),
+    );
+  // Tables fold case, so a reference finds its Schema as storage does.
+  const byTable = new Map(schemas.map(s => [s.metadata.name.toLowerCase(), s]));
+  const template = (s: SchemaManifest) => {
+    const parsed = s.spec.scope === undefined ? undefined : parseRowTemplate(s.spec.scope);
+    return parsed && typeof parsed === "object" ? parsed : { owner: undefined, terms: [] };
+  };
+  const followed = new Map<string, [field: string, target: string][]>();
+  for (const s of schemas) {
+    const { follow = [], ignore = {} } = s.spec.erasure ?? {},
+      name = s.metadata.name,
+      types = fieldTypes(s.spec.schema),
+      scope = template(s);
+    const fields = [
+      ...follow.map((field, i) => [field, `/spec/erasure/follow/${i}`] as const),
+      ...Object.keys(ignore).map(field => [field, `/spec/erasure/ignore/${pointerSegment(field)}`] as const),
+    ];
+    for (const [field, pointer] of fields) {
+      const ref = resolveMantleRef(s.spec.schema.properties?.[field])!,
+        target = byTable.get(ref.schema.toLowerCase());
+      if (!target) {
+        // checkMantleRefs reports the object form; it leaves the string form to this check
+        if (typeof s.spec.schema.properties?.[field]?.[MANTLE_REF_KEYWORD] === "string")
+          fail(name, pointer, `'${field}' references unknown Schema '${ref.schema}'`);
+        continue;
+      }
+      const parent = template(target),
+        targetTypes = fieldTypes(target.spec.schema),
+        own = types[field.toLowerCase()],
+        type = ref.field === "id" ? "text" : targetTypes[ref.field.toLowerCase()];
+      // Storage prefixes a scoped Schema's unique indexes with its scope columns it does not already hold: such a key is
+      // unique per owner or partition, unless the referencing Schema pairs each partition column.
+      const key = ref.field.toLowerCase(),
+        perOwner = ref.field !== "id" && parent.owner && parent.owner.toLowerCase() !== key,
+        unpaired =
+          ref.field === "id"
+            ? undefined
+            : parent.terms.find(u => u.column.toLowerCase() !== key && !scope.terms.some(v => v.field === u.field));
+      const pairs = parent.terms.flatMap(u =>
+        scope.terms.filter(v => v.field === u.field).map(v => [u.column, v.column] as const),
+      );
+      const mismatch = pairs.find(
+        ([p, c]) => (targetTypes[p.toLowerCase()] ?? "text") !== (types[c.toLowerCase()] ?? "text"),
+      );
+      // checkMantleRefs reports a field that is no entry key at all
+      if (ref.field !== "id" && !entryKeyFields(target).includes(ref.field)) continue;
+      if (perOwner)
+        fail(
+          name,
+          pointer,
+          `'${field}' references '${ref.schema}.${ref.field}', which is unique per owner only; reference id`,
+        );
+      else if (unpaired)
+        fail(
+          name,
+          pointer,
+          `'${field}' references '${ref.schema}.${ref.field}', which is unique per auth.user('${unpaired.field}') only; scope '${name}' by that field or reference id`,
+        );
+      else if (own !== type)
+        fail(name, pointer, `'${field}' stores ${own}, but '${ref.schema}.${ref.field}' is ${type}`);
+      else if (mismatch)
+        fail(
+          name,
+          pointer,
+          `partition column '${mismatch[1]}' does not store the same type as '${ref.schema}.${mismatch[0]}'`,
+        );
+      else if (target.spec.erasure?.action !== "delete")
+        fail(name, pointer, `'${field}' references '${ref.schema}', whose erasure is not delete`);
+      else if (follow.includes(field))
+        followed.set(name, [...(followed.get(name) ?? []), [field, target.metadata.name]]);
+    }
+  }
+  // Only followed references count: a cycle would delete rows by following itself.
+  const done = new Set<string>();
+  const visit = (name: string, stack: string[], steps: string[]): void => {
+    if (done.has(name)) return;
+    const at = stack.indexOf(name);
+    if (at >= 0) {
+      fail(name, "/spec/erasure/follow", `follow forms a cycle: ${[...steps.slice(at), name].join(" -> ")}`);
+      return;
+    }
+    for (const [field, target] of followed.get(name) ?? [])
+      visit(target, [...stack, name], [...steps, `${name}.${field}`]);
+    done.add(name);
+  };
+  for (const name of followed.keys()) visit(name, [], []);
   return out;
 }
 

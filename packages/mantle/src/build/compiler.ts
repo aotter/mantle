@@ -43,6 +43,7 @@ export type { SqlNode } from "./spec/domain/model/SqlIr.js";
 export type { RowMode } from "./spec/domain/service/SqlRowPolicy.js";
 export type { SiteDefaults } from "./spec/domain/model/SiteConfig.js";
 export { lowerPlan } from "./core/sql/lowered.js";
+export { q as quoteIdentifier } from "./core/sql/ast.js";
 export { d1Dialect } from "./d1/dialect.js";
 export { postgresDialect } from "./postgres/dialect.js";
 export { initialStorageSql as sqliteSchema } from "./d1/storage.js";

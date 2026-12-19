@@ -7,11 +7,12 @@ import { join, resolve } from "node:path";
 import { generateFromSources } from "../src/infrastructure/generate.js";
 import { generateOrThrow, writeGenerated } from "./apps/link.js";
 import { verifyOnLocalD1 } from "./apps/local-d1.js";
-import { erasureManifest, verifyErasure } from "./erasure-scenarios.js";
+import { erasureManifest, followManifest, verifyErasure, verifyFollow } from "./erasure-scenarios.js";
 
-const sources = [{ sourceId: "erasure.yaml", text: erasureManifest }];
-const generated = async (target: Parameters<typeof generateOrThrow>[0]) => {
-  const files = await generateOrThrow(target, sources),
+const sources = [{ sourceId: "erasure.yaml", text: erasureManifest }],
+  followSources = [{ sourceId: "follow.yaml", text: followManifest }];
+const generated = async (target: Parameters<typeof generateOrThrow>[0], from = sources) => {
+  const files = await generateOrThrow(target, from),
     dir = await mkdtemp(resolve(import.meta.dir, "apps/.erasure-"));
   await writeGenerated(dir, files);
   return {
@@ -50,6 +51,19 @@ test("bun:sqlite: owner rows deleted, shared rows detached, retain kept, receipt
   }
 });
 
+test("bun:sqlite: follow deletes and detaches what points at deleted rows, atomically", async () => {
+  const { files, dir, app, erasure } = await generated("bun-sqlite", followSources);
+  try {
+    const db = new Database(":memory:");
+    db.exec(files["schema.sql"]!);
+    expect(
+      await verifyFollow(app, erasure, db, async (sql, values = []) => db.query(sql).all(...(values as any[])), true),
+    ).toEqual({ ok: true });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
   const url = target === "bun-postgres" ? process.env.MANTLE_NEXT_BUN_PG_URL : process.env.MANTLE_NEXT_WORKER_PG_URL;
   (url ? test : test.skip)(
@@ -69,6 +83,25 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
         await expect(
           db.begin((tx: any) => erasure.eraseSubject(tx, "dave", { requestId: "in-tx" })),
         ).rejects.toMatchObject({ code: "INPUT_VALIDATION_FAILED" });
+        const follow = await generated(target, followSources);
+        try {
+          await db.unsafe(`CREATE SCHEMA ${name}_f`);
+          await db.unsafe(`SET search_path TO ${name}_f`);
+          await db.unsafe(follow.files["schema.sql"]!);
+          expect(
+            await verifyFollow(
+              follow.app,
+              follow.erasure,
+              db,
+              async (sql, values = []) => [...(await db.unsafe(sql, values))],
+              false,
+            ),
+          ).toEqual({ ok: true });
+        } finally {
+          await db.unsafe(`DROP SCHEMA IF EXISTS ${name}_f CASCADE`);
+          await db.unsafe(`SET search_path TO ${name}`);
+          await rm(follow.dir, { recursive: true, force: true });
+        }
         // An all-retain plan binds no subject in its claim: the binds stay contiguous.
         const retained = await generateOrThrow(target, [
           {
@@ -103,29 +136,33 @@ for (const target of ["bun-postgres", "cloudflare-postgres"] as const) {
   );
 }
 
-(process.env.MANTLE_NEXT_REST_D1 ? test : test.skip)(
-  "local D1: owner rows deleted, shared rows detached, retain kept, receipts idempotent",
-  async () => {
-    const { unstable_splitSqlQuery } = await import("wrangler");
-    const files = await generateOrThrow("cloudflare-d1", sources);
-    const dir = await mkdtemp(resolve(import.meta.dir, "apps/.erasure-d1-"));
-    try {
-      await writeGenerated(dir, files);
-      expect(
-        await verifyOnLocalD1(
-          dir,
-          `import * as app from './generated.ts';import * as erasure from './erasure.ts';import {verifyErasure} from ${JSON.stringify(resolve(import.meta.dir, "erasure-scenarios.ts"))};
+for (const [label, from, verify] of [
+  ["owner rows deleted, shared rows detached, retain kept, receipts idempotent", sources, "verifyErasure"],
+  ["follow deletes and detaches what points at deleted rows, atomically", followSources, "verifyFollow"],
+] as const)
+  (process.env.MANTLE_NEXT_REST_D1 ? test : test.skip)(
+    `local D1: ${label}`,
+    async () => {
+      const { unstable_splitSqlQuery } = await import("wrangler");
+      const files = await generateOrThrow("cloudflare-d1", from);
+      const dir = await mkdtemp(resolve(import.meta.dir, "apps/.erasure-d1-"));
+      try {
+        await writeGenerated(dir, files);
+        expect(
+          await verifyOnLocalD1(
+            dir,
+            `import * as app from './generated.ts';import * as erasure from './erasure.ts';import {${verify}} from ${JSON.stringify(resolve(import.meta.dir, "erasure-scenarios.ts"))};
 export default{async fetch(request:Request,env:{DB:any}){if(new URL(request.url).pathname==='/health')return new Response('ready');try{for(const sql of ${JSON.stringify(unstable_splitSqlQuery(files["schema.sql"]!))})await env.DB.prepare(sql).run();
-return Response.json(await verifyErasure(app,erasure,env.DB,async(sql:string,values:unknown[]=[])=>(await env.DB.prepare(sql).bind(...values).all()).results,true));}catch(error){return Response.json({error:String(error)},{status:500});}}};`,
-          process.env.MANTLE_NEXT_ERASURE_D1_PORT ?? "8993",
-        ),
-      ).toEqual({ ok: true });
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-  90000,
-);
+return Response.json(await ${verify}(app,erasure,env.DB,async(sql:string,values:unknown[]=[])=>(await env.DB.prepare(sql).bind(...values).all()).results,true));}catch(error){return Response.json({error:String(error)},{status:500});}}};`,
+            process.env.MANTLE_NEXT_ERASURE_D1_PORT ?? "8993",
+          ),
+        ).toEqual({ ok: true });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+    90000,
+  );
 
 test("generate refuses detach on an owner column, anonymize of a required field and copied Schemas", async () => {
   const owned = {
@@ -340,4 +377,473 @@ test("a CONFLICT that left no receipt is rethrown; a concurrent claim's receipt 
     schemas: {},
     completedAt: "t",
   });
+});
+
+test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits", async () => {
+  const { describeApp, diffApp, erasureWarnings } = await import("../src/domain/describe/index.js");
+  const { compilePlan, d1Dialect } = await import("../src/build/compiler.js");
+  const describe = async (text: string) => {
+    const compiled = await compilePlan({ sources: [{ sourceId: "x.yaml", text }] }, d1Dialect, "operational");
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
+    return { report: await describeApp(compiled.plan), warnings: erasureWarnings(compiled.plan) };
+  };
+  // An unchanged plan keeps its hash.
+  expect((await describe(erasureManifest)).report.erasure!.planHash).toBe(
+    "be24614808bd3a6637343f346b0da5f2cd2d4871eafcff4233667bf816222c85",
+  );
+  const base = await describe(followManifest);
+  const plan = base.report.erasure!;
+  expect(plan.schemas.find(s => s.schema === "case_notes")!.follow).toEqual([
+    { field: "parent", schema: "cases", column: "id", partition: [["org", "team"]] },
+  ]);
+  expect(plan.schemas.find(s => s.schema === "reviews")!.follow).toEqual([
+    { field: "request", schema: "requests", column: "code" },
+    { field: "ticket", schema: "tickets", column: "id" },
+  ]);
+  expect(plan.schemas.find(s => s.schema === "request_notes")!.ignore).toEqual({
+    ticket: "The ticket link does not decide erasure.",
+  });
+  // An edge change is a plan change a pinned host sees.
+  const ignored = await describe(
+    followManifest.replace(
+      '"follow":["request","ticket"]}',
+      '"follow":["ticket"],"ignore":{"request":"Reviews keep their link."}}',
+    ),
+  );
+  expect(ignored.report.erasure!.planHash).not.toBe(plan.planHash);
+  expect(diffApp(base.report, ignored.report)).toContainEqual(
+    expect.objectContaining({ id: "erasure", field: "planHash", direction: "changed" }),
+  );
+  // A partition change alone changes which rows are erased, and the hash.
+  const partitioned = (column: string) =>
+    followManifest
+      .replace(
+        '"scope":"org IN auth.user(\'org\')","indexes":[["org"]]',
+        `"scope":"${column} IN auth.user('org')","indexes":[["org"],["dept"]]`,
+      )
+      .replace(
+        '"required":["org"],"properties":{"org":{"type":"string"}}',
+        '"required":["org","dept"],"properties":{"org":{"type":"string"},"dept":{"type":"string"}}',
+      );
+  const [org, dept] = [await describe(partitioned("org")), await describe(partitioned("dept"))];
+  expect(org.report.erasure!.schemas.find(s => s.schema === "case_notes")!.follow![0]!.partition).toEqual([
+    ["org", "team"],
+  ]);
+  expect(dept.report.erasure!.planHash).not.toBe(org.report.erasure!.planHash);
+
+  // An uncovered reference into a deleted Schema: one warning naming both choices, and no erasure anywhere.
+  const uncovered = followManifest.replace(',"ignore":{"ticket":"The ticket link does not decide erasure."}', "");
+  const partial = await describe(uncovered);
+  expect(partial.report.erasure).toBeUndefined();
+  expect(partial.warnings).toEqual([
+    expect.stringMatching(/'request_notes\.ticket'.*'tickets'.*follow.*ignore: \{ ticket: "<reason>" \}/),
+  ]);
+  const half = await generateFromSources({
+    target: "bun-sqlite",
+    sources: { sources: [{ sourceId: "x.yaml", text: uncovered }] },
+  });
+  if (!half.ok) throw new Error("generate failed");
+  expect(half.files["erasure.ts"]).toContain("return async () => null;");
+  expect(half.warnings).toEqual(expect.arrayContaining(partial.warnings));
+  // A retain Schema needs neither.
+  expect(
+    (
+      await describe(
+        followManifest.replace(
+          '"erasure":{"action":"detach","anonymize":["comment"],"follow":["request","ticket"]}',
+          '"erasure":{"action":"retain","reason":"Kept."}',
+        ),
+      )
+    ).report.erasure,
+  ).toBeDefined();
+
+  const invalid = async (from: string, to: string) => (await refused(followManifest.replace(from, to))).join("\n");
+  const reviews = '"erasure":{"action":"detach","anonymize":["comment"],"follow":["request","ticket"]}';
+  for (const [to, message] of [
+    ['"erasure":{"action":"retain","reason":"r","follow":["request"]}', /retain keeps every row/],
+    ['"erasure":{"action":"detach","follow":[]}', /follow must be a non-empty list/],
+    ['"erasure":{"action":"detach","follow":["request","request"]}', /follow must be a non-empty list/],
+    ['"erasure":{"action":"detach","follow":["comment"]}', /'comment' has no x-mantle-ref/],
+    ['"erasure":{"action":"detach","follow":["nope"]}', /'nope' is not a declared field/],
+    ['"erasure":{"action":"detach","anonymize":["request"],"follow":["request"]}', /'request' is in anonymize too/],
+    ['"erasure":{"action":"detach","follow":["request"],"ignore":{"request":"x"}}', /in both follow and ignore/],
+    ['"erasure":{"action":"detach","ignore":{}}', /ignore must be a non-empty mapping/],
+    ['"erasure":{"action":"detach","ignore":{"request":" "}}', /'request' needs a reason/],
+    ['"erasure":{"action":"detach","via":["request"]}', /via/],
+  ] as const)
+    expect(await invalid(reviews, to)).toMatch(message);
+  // A required followed field cannot be cleared by detach.
+  expect(
+    await invalid(
+      '"properties":{"request":{"type":["string","null"],"x-mantle-ref":{"schema":"requests","field":"code"}}',
+      '"required":["request"],"properties":{"request":{"type":"string","x-mantle-ref":{"schema":"requests","field":"code"}}',
+    ),
+  ).toMatch(/SCHEMA_ERASURE_INVALID.*'request' is required/);
+  // Owner-scoped rows belong to their owner: follow could delete another owner's.
+  expect(
+    await invalid(
+      '"erasure":{"action":"delete"},"schema":{"type":"object","required":["owner","subject"]',
+      '"erasure":{"action":"delete","follow":["owner"]},"schema":{"type":"object","required":["owner","subject"]',
+    ),
+  ).toMatch(/SCHEMA_ERASURE_INVALID.*follow is refused on a Schema scoped by owner/);
+  // Joins: a target that is not deleted, a field that is no entry key, another storage type, an unknown Schema.
+  expect(
+    await invalid(
+      '"title":"Cases","scope":"org IN auth.user(\'org\')","indexes":[["org"]],"erasure":{"action":"delete"}',
+      '"title":"Cases","scope":"org IN auth.user(\'org\')","indexes":[["org"]],"erasure":{"action":"detach"}',
+    ),
+  ).toMatch(/SCHEMA_ERASURE_INVALID.*'parent' references 'cases', whose erasure is not delete/);
+  expect(await invalid('{"schema":"requests","field":"code"}', '{"schema":"requests","field":"ticket"}')).toMatch(
+    /MANTLE_REF_INVALID|does not identify one entry/,
+  );
+  expect(
+    await invalid(
+      '"follow":["request","ticket"]},"schema":{"type":"object","properties":{"request":{"type":["string","null"],"x-mantle-ref":{"schema":"requests","field":"code"}},"ticket":{"type":["string","null"],"x-mantle-ref":"tickets"},"comment":{"type":["string","null"]},"rating":{"type":["integer","null"]}}',
+      '"follow":["rating"]},"schema":{"type":"object","properties":{"request":{"type":["string","null"],"x-mantle-ref":{"schema":"requests","field":"code"}},"ticket":{"type":["string","null"],"x-mantle-ref":"tickets"},"comment":{"type":["string","null"]},"rating":{"type":["integer","null"],"x-mantle-ref":"requests"}}',
+    ),
+  ).toMatch(/SCHEMA_ERASURE_INVALID.*'rating' stores integer, but 'requests.id' is text/);
+  expect(
+    await invalid(
+      '"ticket":{"type":["string","null"],"x-mantle-ref":"tickets"},"body"',
+      '"ticket":{"type":["string","null"],"x-mantle-ref":"nowhere"},"body"',
+    ),
+  ).toMatch(/SCHEMA_ERASURE_INVALID.*'ticket' references unknown Schema 'nowhere'/);
+  // Only followed references form cycles: a self-follow and a longer one are refused with the path.
+  const cycle = [
+    schema("a", {
+      title: "A",
+      erasure: { action: "delete", follow: ["b"] },
+      schema: { type: "object", properties: { b: { type: ["string", "null"], "x-mantle-ref": "b" } } },
+    }),
+    schema("b", {
+      title: "B",
+      erasure: { action: "delete", follow: ["a"] },
+      schema: { type: "object", properties: { a: { type: ["string", "null"], "x-mantle-ref": "a" } } },
+    }),
+    schema("c", {
+      title: "C",
+      erasure: { action: "delete", follow: ["c"] },
+      schema: { type: "object", properties: { c: { type: ["string", "null"], "x-mantle-ref": "c" } } },
+    }),
+  ].join("\n---\n");
+  const cycles = (await refused(cycle)).join("\n");
+  expect(cycles).toMatch(/SCHEMA_ERASURE_INVALID.*follow forms a cycle: a\.b -> b\.a -> a/);
+  expect(cycles).toMatch(/follow forms a cycle: c\.c -> c/);
+  // The translation rule stands beside follow: a translation of a deleted entry declares delete.
+  expect(
+    (
+      await refused(
+        [
+          schema("parents", {
+            title: "P",
+            lifecycle: "publishing",
+            uniqueIndexes: [["slug"]],
+            erasure: { action: "delete" },
+            schema: { type: "object", required: ["slug"], properties: { slug: { type: "string" } } },
+          }),
+          schema("children", {
+            title: "C",
+            lifecycle: "publishing",
+            localized: true,
+            translates: { parent: "parents", on: "slug" },
+            uniqueIndexes: [["slug", "locale"]],
+            erasure: { action: "detach", ignore: { slug: "The entry it translates decides." } },
+            schema: {
+              type: "object",
+              required: ["slug", "locale"],
+              properties: {
+                slug: { type: "string", "x-mantle-ref": { schema: "parents", field: "slug" } },
+                locale: { type: "string" },
+                text: { type: "string" },
+              },
+            },
+          }),
+        ].join("\n---\n"),
+      )
+    ).join("\n"),
+  ).toMatch(/SCHEMA_ERASURE_INVALID.*'children' translates 'parents'/);
+
+  // Generate owns the SQL limits: a plan past its bounds is refused there, not in validation.
+  const wide = [
+    schema("root", {
+      title: "Root",
+      erasure: { action: "delete" },
+      schema: { type: "object", properties: { n: { type: ["integer", "null"] } } },
+    }),
+    ...Array.from({ length: 7 }, (_, i) =>
+      schema(`hop${i}`, {
+        title: `Hop ${i}`,
+        erasure: { action: "delete", follow: ["a", "b", "c"] },
+        schema: {
+          type: "object",
+          properties: Object.fromEntries(
+            ["a", "b", "c"].map(f => [f, { type: ["string", "null"], "x-mantle-ref": i ? `hop${i - 1}` : "root" }]),
+          ),
+        },
+      }),
+    ),
+  ].join("\n---\n");
+  const d1 = await generateFromSources({
+    target: "cloudflare-d1",
+    sources: { sources: [{ sourceId: "w.yaml", text: wide }] },
+  });
+  expect(d1.ok ? [] : d1.diagnostics.map(d => d.message)).toEqual([expect.stringContaining("cannot be generated")]);
+});
+
+/** Bounded, quoted and executed on bun:sqlite: the rows erasure deletes and those it keeps, by id. */
+const erased = async (text: string, rows: (native: (sql: string, ...v: unknown[]) => void) => void) => {
+  const files = await generateOrThrow("bun-sqlite", [{ sourceId: "r.yaml", text }]),
+    dir = await mkdtemp(resolve(import.meta.dir, "apps/.erasure-r-"));
+  try {
+    await writeGenerated(dir, files);
+    const db = new Database(":memory:");
+    db.exec(files["schema.sql"]!);
+    rows((sql, ...v) => db.query(sql).run(...(v as any[])));
+    const erasure = await import(join(dir, "erasure.ts"));
+    await erasure.eraseSubject(db, "alice", { requestId: "r" });
+    return (table: string) =>
+      db
+        .query(`SELECT id FROM "${table}" ORDER BY id`)
+        .all()
+        .map((r: any) => r.id);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
+const insert = (table: string, columns: Record<string, unknown>) =>
+  [
+    `INSERT INTO "${table}" (${Object.keys(columns)
+      .map(c => `"${c}"`)
+      .join(", ")}, created_at) VALUES (${Object.keys(columns)
+      .map(() => "?")
+      .join(", ")}, 0)`,
+    ...Object.values(columns),
+  ] as const;
+const nullable = (to: unknown) => ({ type: ["string", "null"], "x-mantle-ref": to });
+
+test("follow review regressions: storage uniqueness, quoting, aliases, bounds, coverage and cycles", async () => {
+  const parent = (name: string, spec: Record<string, unknown> = {}) =>
+    schema(name, {
+      title: name,
+      uniqueIndexes: [["code"]],
+      erasure: { action: "delete" },
+      schema: { type: "object", required: ["code"], properties: { code: { type: "string" } } },
+      ...spec,
+    });
+  const child = (name: string, to: unknown, spec: Record<string, unknown> = {}, properties = {}) =>
+    schema(name, {
+      title: name,
+      erasure: { action: "delete", follow: ["p"] },
+      schema: { type: "object", required: Object.keys(properties), properties: { p: nullable(to), ...properties } },
+      ...spec,
+    });
+  const errors = async (...docs: string[]) => (await refused(docs.join("\n---\n"))).join("\n");
+  // A unique key of an owner-scoped Schema is unique per owner as stored: another owner's row could match.
+  expect(
+    await errors(
+      parent("tickets", {
+        scope: "owner = auth.uid() AND org IN auth.user('org')",
+        indexes: [["owner", "org"]],
+        schema: {
+          type: "object",
+          required: ["owner", "org", "code"],
+          properties: { owner: { type: "string" }, org: { type: "string" }, code: { type: "string" } },
+        },
+      }),
+      child(
+        "notes",
+        { schema: "tickets", field: "code" },
+        { scope: "team IN auth.user('org')", indexes: [["team"]] },
+        { team: { type: "string" } },
+      ),
+    ),
+  ).toMatch(/SCHEMA_ERASURE_INVALID.*unique per owner only/);
+  // ... and per partition: the child must partition by the same field, and the pair joins.
+  const partitioned = (childScope?: string, teamType = "string") =>
+    [
+      parent("cases", {
+        scope: "org IN auth.user('org')",
+        indexes: [["org"]],
+        schema: {
+          type: "object",
+          required: ["org", "code"],
+          properties: { org: { type: "string" }, code: { type: "string" } },
+        },
+      }),
+      child(
+        "case_notes",
+        { schema: "cases", field: "code" },
+        childScope ? { scope: childScope, indexes: [["team"]] } : {},
+        childScope ? { team: { type: teamType } } : {},
+      ),
+    ].join("\n---\n");
+  expect(await errors(partitioned())).toMatch(/SCHEMA_ERASURE_INVALID.*unique per auth.user\('org'\) only/);
+  expect(await errors(partitioned("team IN auth.user('org')", "integer"))).toMatch(
+    /SCHEMA_ERASURE_INVALID.*partition column 'team'/,
+  );
+  const { compilePlan, d1Dialect } = await import("../src/build/compiler.js");
+  const { describeApp } = await import("../src/domain/describe/index.js");
+  const compiled = await compilePlan(
+    { sources: [{ sourceId: "p.yaml", text: partitioned("team IN auth.user('org')") }] },
+    d1Dialect,
+    "operational",
+  );
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
+  expect((await describeApp(compiled.plan)).erasure!.schemas[0]!.follow).toEqual([
+    { field: "p", schema: "cases", column: "code", partition: [["org", "team"]] },
+  ]);
+
+  // A key the index holds alone is unique as stored: an owner-scoped UNIQUE(owner) is referable.
+  expect(
+    await errors(
+      parent("accounts", {
+        scope: "owner = auth.uid()",
+        uniqueIndexes: [["owner"]],
+        schema: {
+          type: "object",
+          required: ["owner", "code"],
+          properties: { owner: { type: "string" }, code: { type: "string" } },
+        },
+      }),
+      child("prefs", { schema: "accounts", field: "owner" }),
+    ),
+  ).toBe("");
+
+  // A dotted name is one identifier, and an outer table named like an alias is not captured. Aliases stay short whatever
+  // the table names (PostgreSQL truncates identifiers past 63 bytes).
+  const long63 = `x1_${"a".repeat(60)}`;
+  const aliased = await generateOrThrow("bun-postgres", [
+    {
+      sourceId: "a.yaml",
+      text: [parent("parents"), child("x0_1", "parents"), child(long63, "parents")].join("\n---\n"),
+    },
+  ]);
+  expect(aliased["erasure.ts"]).toContain('\\"x2_1\\"');
+  for (const name of ["req.s", "e1", "_mantle_e1", "x0_1", long63]) {
+    const kept = await erased([parent("parents"), child(name, "parents"), parent("e")].join("\n---\n"), run => {
+      run(...insert("parents", { id: "pa", code: "A", author_id: "alice" }));
+      run(...insert("parents", { id: "pb", code: "B", author_id: "bob" }));
+      run(...insert(name, { id: "ca", p: "pa", author_id: "bob" }));
+      run(...insert(name, { id: "cb", p: "pb", author_id: "bob" }));
+    });
+    expect([kept("parents"), kept(name)]).toEqual([["pb"], ["cb"]]);
+  }
+  // String references fold case like tables: `parents` finds `Parents`.
+  expect(await errors(parent("Parents"), child("kids", "parents"))).toBe("");
+
+  // An inherited key is no decision: `constructor` stays uncovered.
+  const { erasureWarnings } = await import("../src/domain/describe/index.js");
+  const inherited = await compilePlan(
+    {
+      sources: [
+        {
+          sourceId: "c.yaml",
+          text: [
+            parent("parents"),
+            schema("kids", {
+              title: "Kids",
+              erasure: { action: "delete", ignore: { p: "Not this one." } },
+              schema: { type: "object", properties: { p: nullable("parents"), constructor: nullable("parents") } },
+            }),
+          ].join("\n---\n"),
+        },
+      ],
+    },
+    d1Dialect,
+    "operational",
+  );
+  if (!inherited.ok) throw new Error(JSON.stringify(inherited.diagnostics));
+  expect(erasureWarnings(inherited.plan)).toEqual([expect.stringContaining("'kids.constructor'")]);
+  expect((await describeApp(inherited.plan)).erasure).toBeUndefined();
+
+  // A Schema named like another's field path is no cycle.
+  expect(await errors(parent("a"), child("a.b", "a"))).toBe("");
+
+  // Bounds: a long chain fails at generate with the reason; 16 hops still parse and run on SQLite.
+  const chain = (n: number) =>
+    [parent("hop0"), ...Array.from({ length: n }, (_, i) => child(`hop${i + 1}`, `hop${i}`))].join("\n---\n");
+  // Comparisons stay within SQLite's expression depth: 100 followed references run (200 comparisons), 151 are refused.
+  const wideKids = (n: number) =>
+    [
+      parent("hub"),
+      schema("spokes", {
+        title: "Spokes",
+        erasure: { action: "delete", follow: Array.from({ length: n }, (_, i) => `p${i}`) },
+        schema: {
+          type: "object",
+          properties: Object.fromEntries(Array.from({ length: n }, (_, i) => [`p${i}`, nullable("hub")])),
+        },
+      }),
+    ].join("\n---\n");
+  const tooWide = await generateFromSources({
+    target: "bun-sqlite",
+    sources: { sources: [{ sourceId: "w.yaml", text: wideKids(151) }] },
+  });
+  expect(tooWide.ok ? [] : tooWide.diagnostics.map(d => d.message)).toEqual([
+    expect.stringContaining("more than 300 reference and partition comparisons"),
+  ]);
+  // Partition equalities count too: 16 hops sharing 60 partition columns are refused at generate.
+  const cols = Array.from({ length: 60 }, (_, i) => `c${i}`);
+  const scoped = {
+    scope: cols.map(c => `${c} IN auth.user('${c}')`).join(" AND "),
+    indexes: [cols],
+    schema: {
+      type: "object",
+      required: cols,
+      properties: Object.fromEntries(cols.map(c => [c, { type: "string" }])),
+    },
+  };
+  const scopedHop = (i: number) =>
+    schema(`sh${i}`, {
+      title: `sh${i}`,
+      erasure: i ? { action: "delete", follow: ["p"] } : { action: "delete" },
+      ...scoped,
+      schema: {
+        ...scoped.schema,
+        properties: { ...scoped.schema.properties, ...(i ? { p: nullable(`sh${i - 1}`) } : {}) },
+      },
+    });
+  const tooMany = await generateFromSources({
+    target: "bun-sqlite",
+    sources: {
+      sources: [{ sourceId: "s.yaml", text: Array.from({ length: 17 }, (_, i) => scopedHop(i)).join("\n---\n") }],
+    },
+  });
+  expect(tooMany.ok ? [] : tooMany.diagnostics.map(d => d.message)).toEqual([
+    expect.stringContaining("more than 300 reference and partition comparisons"),
+  ]);
+  const wideRun = await erased(wideKids(100), run => {
+    run(...insert("hub", { id: "h", code: "H", author_id: "alice" }));
+    run(...insert("spokes", { id: "s", p99: "h", author_id: "bob" }));
+  });
+  expect(wideRun("spokes")).toEqual([]);
+  const long = await generateFromSources({
+    target: "bun-sqlite",
+    sources: { sources: [{ sourceId: "l.yaml", text: chain(50) }] },
+  });
+  expect(long.ok ? [] : long.diagnostics.map(d => d.message)).toEqual([
+    expect.stringContaining("more than 16 references deep"),
+  ]);
+  const deep = await erased(chain(16), run => {
+    run(...insert("hop0", { id: "h0", code: "0", author_id: "alice" }));
+    for (let i = 1; i <= 16; i++) run(...insert(`hop${i}`, { id: `h${i}`, p: `h${i - 1}`, author_id: "bob" }));
+  });
+  expect(deep("hop16")).toEqual([]);
+
+  // Generate's own guard: a cyclic plan never loops.
+  const { erasureStatements } = await import("../src/usecase/erasure.js");
+  const edge = (schema: string) => [{ field: "p", schema, column: "id" }];
+  expect(() =>
+    erasureStatements(
+      {
+        contract: 1,
+        planHash: "h",
+        schemas: [
+          { schema: "a", action: "delete", columns: ["author_id"], follow: edge("b") },
+          { schema: "b", action: "delete", columns: ["author_id"], follow: edge("a") },
+        ],
+      },
+      true,
+    ),
+  ).toThrow(/cycle/);
 });

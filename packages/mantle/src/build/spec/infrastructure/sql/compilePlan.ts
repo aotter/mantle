@@ -393,7 +393,7 @@ export async function compileLinkedPlan(
     const props = m.spec.schema.properties ?? {};
     const lower = (xs: readonly string[]) => xs.map(x => x.toLowerCase());
     if (m.spec.erasure) {
-      const { action, anonymize, reason } = m.spec.erasure,
+      const { action, anonymize, reason, follow, ignore } = m.spec.erasure,
         fields = typesOf(m.spec.schema);
       erasure[m.metadata.name.toLowerCase()] = {
         action,
@@ -403,6 +403,10 @@ export async function compileLinkedPlan(
             }
           : {}),
         ...(reason ? { reason } : {}),
+        ...(follow ? { follow: lower(follow) } : {}),
+        ...(ignore
+          ? { ignore: Object.fromEntries(Object.entries(ignore).map(([f, why]) => [f.toLowerCase(), why])) }
+          : {}),
       };
     }
     schemas[m.metadata.name.toLowerCase()] = {

@@ -63,8 +63,54 @@ spec:
   (its owner column is NOT NULL) and for a `required` field in `anonymize`.
 - `retain`: invoices stay; the reason is part of the plan a host or auditor reads.
 
-Nothing is implicit. Until every Schema declares `erasure`, generate prints one warning naming each missing Schema with a
-suggested action, and the app offers no erasure: no `erasure` in [describe](../reference/describe.md), and
+## Follow references to erased rows
+
+Rows other people wrote about the subject's rows hold the subject's data too: a customer submits a request, and staff
+add notes that quote it. The notes' author is staff, so `delete` alone would miss them. Declare the reference instead:
+
+```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: requests }
+spec:
+  title: Requests
+  lifecycle: operational
+  erasure: { action: delete }
+  schema:
+    type: object
+    required: [subject]
+    properties:
+      subject: { type: string }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: request_notes }
+spec:
+  title: Request notes
+  lifecycle: operational
+  erasure:
+    action: delete
+    follow: [request]
+    ignore: { reply_to: "The note it answers does not decide erasure." }
+  schema:
+    type: object
+    required: [body]
+    properties:
+      request: { type: [string, "null"], x-mantle-ref: requests }
+      reply_to: { type: [string, "null"], x-mantle-ref: request_notes }
+      body: { type: string }
+```
+
+- `follow`: a note whose `request` points at a request erasure deletes goes too, and so does a note the person wrote.
+  Following works across several hops. With `detach`, a note reached through `request` keeps its author: only `request`
+  and the `anonymize` fields become NULL.
+- `ignore`: the link does not decide erasure. A note goes only if it matches otherwise; the reason is part of the plan.
+- Every reference into a Schema erased by `delete` needs one of the two; both point only at such Schemas, and a
+  `retain` Schema needs neither. The [reference](../reference/schema.md#erasure) lists what a followed field must be.
+
+Nothing is implicit. Until every Schema declares `erasure`, and every reference into a Schema erased by `delete` is in
+`follow` or `ignore`, generate prints a warning naming each missing Schema (with a suggested action) or reference, and
+the app offers no erasure: no `erasure` in [describe](../reference/describe.md), and
 `generated/erasure.ts` holds only an `erasure` route that answers nothing, so an entry can mount the route before the
 plan is complete. The call is refused: 412 `HOST_CONTRACT` from a Mantle boundary, or the entry's own answer (a 404)
 where no boundary takes the request. Read `erasure` in describe, not the file, to learn whether the app can erase. Upgrading Mantle never turns deletion on. The [reference](../reference/schema.md#erasure)
