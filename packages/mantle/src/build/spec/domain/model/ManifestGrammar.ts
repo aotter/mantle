@@ -271,11 +271,15 @@ export interface SchemaManifestSpec {
 
 export const ERASURE_ACTIONS = ["delete", "detach", "retain"] as const;
 /** `delete`: rows the subject owns (scope owner column), else rows it authored. `detach`: `author_id` and the `anonymize`
- *  fields become NULL. `retain`: rows stay; `reason` says why, and describe reports it. */
+ *  fields become NULL. `retain`: rows stay; `reason` says why, and describe reports it. `follow`: `x-mantle-ref` fields; a
+ *  row pointing at a row the plan deletes gets `action` too. `ignore`: `x-mantle-ref` fields into deleted Schemas whose
+ *  link does not decide erasure, each with its reason. */
 export interface SchemaErasure {
   readonly action: (typeof ERASURE_ACTIONS)[number];
   readonly anonymize?: readonly string[];
   readonly reason?: string;
+  readonly follow?: readonly string[];
+  readonly ignore?: Readonly<Record<string, string>>;
 }
 
 export interface SchemaTransitionCheck {

@@ -1,6 +1,6 @@
 # ADR-0051: Account erasure
 
-**Status:** Accepted (issue #2300).
+**Status:** Accepted (issue #2300). Amended 2026-12-20 for references (issue #2312).
 
 **Date:** 2026-12-17
 
@@ -109,6 +109,46 @@ platform runs it idempotently, revokes access first, and reports completion with
    - If erasure fails, the user stays banned and signed out with the identity kept. The banned user cannot sign in, so
      recovery is an admin deleting the user again. This admin-only recovery is the accepted behaviour for this version.
 
+## Amendment: references (2026-12-20, #2312)
+
+Erasure reached a subject's rows only through `author_id` and the owner column. Rows other people wrote about those
+rows (a staff note on a customer's request) stayed, with a dangling reference and the customer's data, and the plan
+still counted as complete. Systems that erase by reference agree that the rule lives on the referencing side, that a
+missing decision is an error rather than a default, and that coverage is a reachability property of the graph.
+
+7. **`follow` and `ignore`.** `Schema.spec.erasure` gains `follow: [field, ...]` and `ignore: { field: reason }`; nothing
+   goes on the field itself.
+   - Each field has an `x-mantle-ref` to `id` or a single-field unique key of a Schema whose action is `delete`, with
+     the same storage type. Storage prefixes a scoped Schema's unique indexes with the scope columns the key is not, so
+     a unique key identifies one row only as stored: a key whose index adds the owner column is refused, and each
+     partition column the index adds requires the referencing Schema to partition by the same user field, each pair
+     joined. Partition pairs store the same type. Both lists are non-empty, a field is in at most one, and both are allowed only with
+     `delete` or `detach`: a `retain` Schema's reason covers its references.
+   - The rows of a Schema that erasure deletes are its direct rows (owner-scoped: owner = subject; otherwise
+     `author_id` = subject) or rows whose followed field matches a deleted row of the referenced Schema, recursively.
+     NULL and dangling references never match. When both Schemas partition by the same user field, the match also
+     requires equal partition columns (paired by user field, as reference checks pair them; names may differ).
+   - `delete` with `follow` deletes those rows. `detach` with `follow` keeps today's behaviour for direct matches and,
+     for a row matched through a reference, clears the `anonymize` fields and that followed field and keeps
+     `author_id`. A row matched both ways gets the union, in one UPDATE that bumps `version` once. A detach-followed
+     field must be nullable, not a scope column and not in `anonymize`.
+   - `follow` is refused on an owner-scoped Schema: it could delete another owner's rows. Followed references form no
+     cycle; a self-follow or a longer cycle fails with the path. Invalid declarations fail with
+     `SCHEMA_ERASURE_INVALID`.
+   - `ignore` changes no SQL: the row is still erased if it matches directly or through a followed field, and otherwise
+     the reference may dangle. Its reason is part of the plan.
+8. **Coverage.** Every `x-mantle-ref` field of a `delete` or `detach` Schema that points at a `delete` Schema is in
+   `follow` or `ignore`. Each one missing gets a generate warning naming the field and both choices, and the
+   application offers no erasure, as for a Schema without `erasure`. Applications with uncovered references lose
+   erasure on upgrade until they declare them.
+9. **Plan and execution.** Each plan entry adds `follow: [{ field, schema, column, partition? }]` and `ignore`, emitted
+   only when declared, so an unchanged plan keeps its `planHash`; an edge or partition change changes it. Generate
+   compiles each deleted-row predicate as a recursive `EXISTS` used by both the count and the write, runs a Schema
+   before the Schemas it follows, and refuses, on every target, a plan whose predicates follow more than 16
+   references deep or through more than 300 reference and partition comparisons, or whose statements exceed 100 KB
+   (D1's limit; depth and comparisons keep SQLite's expression depth). The runtime, the receipt, the host contract, the translation and database-Trigger rules and `onErase`
+   are unchanged; a failed statement still rolls the whole erasure back.
+
 ## Consequences
 
 - A failed self-service deletion needs an admin to finish it (decision 6).
@@ -118,3 +158,5 @@ platform runs it idempotently, revokes access first, and reports completion with
   check or chooses another action.
 - The receipt table keeps request ids and counts only. Backups are the application's: a restore must replay erasures.
 - What leaves the database is the application's: object storage through `onErase`, and recipients it sent data to.
+- A followed reference is read once per path that reaches it. An application with deep or wide reference graphs indexes
+  the followed fields.

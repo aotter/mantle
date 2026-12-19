@@ -117,22 +117,28 @@ export function refChecks(s: SqlSchemaDef, schemas: Readonly<Record<string, SqlS
       table = ref?.schema.toLowerCase(),
       t = table ? schemas[table] : undefined;
     if (!t || (!t.scope && !t.userScopes?.length)) return [];
-    const column = (x: SqlSchemaDef, field: string) =>
-      Object.keys(x.names ?? {}).find(c => x.names![c] === field) ?? field.toLowerCase();
-    const same = (t.userScopes ?? []).flatMap(u =>
-      (s.userScopes ?? []).filter(v => v.field === u.field).map(v => [u.column, v.column] as const),
-    );
     return [
       {
-        column: column(s, name),
+        column: columnOf(s, name),
         table: table!,
-        field: column(t, ref!.field),
-        same,
+        field: columnOf(t, ref!.field),
+        same: sharedScopes(t, s),
         terms: rowPolicy(t, "caller", schemas),
       },
     ];
   });
 }
+/** The column that stores a field as the JSON Schema declares it. */
+export const columnOf = (x: Pick<SqlSchemaDef, "names">, field: string): string =>
+  Object.keys(x.names ?? {}).find(c => x.names![c] === field) ?? field.toLowerCase();
+/** The scope columns a referenced Schema and a referencing one partition by the same user field: [parent, child]. */
+export const sharedScopes = (
+  parent: Pick<SqlSchemaDef, "userScopes">,
+  child: Pick<SqlSchemaDef, "userScopes">,
+): (readonly [parent: string, child: string])[] =>
+  (parent.userScopes ?? []).flatMap(u =>
+    (child.userScopes ?? []).filter(v => v.field === u.field).map(v => [u.column, v.column] as const),
+  );
 export interface RowWrite {
   /** An insert's columns the policy fills, in order. `newId` is a new entry id. */
   readonly fills: readonly (readonly [column: string, value: RowValue | "newId"])[];
