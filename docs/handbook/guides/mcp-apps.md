@@ -344,7 +344,7 @@ export const serveMcp = mcp({
   caller's access event records `INTERNAL_ERROR`.
 - Without `server` nothing changes: no `prompts` capability is advertised and `tools/list` is byte-identical.
 
-Decision: [ADR-lite #2189](https://github.com/aotter/mantle/blob/v0.2.3-alpha.11/docs/adr/adr-lite-2189-mcp-server-hook.md).
+Decision: [ADR-lite #2189](https://github.com/aotter/mantle/blob/v0.2.3-alpha.12/docs/adr/adr-lite-2189-mcp-server-hook.md).
 
 ### Open an App from a host's entry point
 
@@ -948,7 +948,7 @@ target with progress, calls `open_media_upload` again with the `uploadId`, and s
 `ui/message` with the asset id, and also `ui/update-model-context` unless the
 host accepted the message. The bytes never pass through MCP or the host. The card uploads the
 original file as the single variant a purpose takes
-([ADR-0017](https://github.com/aotter/mantle/blob/v0.2.3-alpha.11/docs/adr/0017-media-multi-variant-agent-side-optimization.md)); a
+([ADR-0017](https://github.com/aotter/mantle/blob/v0.2.3-alpha.12/docs/adr/0017-media-multi-variant-agent-side-optimization.md)); a
 purpose with several variant slots needs an agent that prepares them, and the
 card says so. It needs the host's `serverTools`. It shows no View, so it declares
 no `tools` capability and lists none of the App's `view_*` tools.
