@@ -35,7 +35,7 @@ Some refusals are decisions, not missing features; each has a pattern ([what Cor
 | `INVALID_MANIFEST_ENVELOPE` at `/spec/requires/guard` ("requires.guard is not accepted") | `requires` is closed; state caller conditions once in `authorize(target, caller)`: [caller conditions](authorization.md#caller-conditions) |
 | `TRIGGER_SCHEDULE_REQUIRES_AUTH` | A [scheduled Trigger](trigger.md#scheduled-triggers) runs as system. Keep user actions protected and target a separate maintenance Procedure. |
 | `TRIGGER_SCHEDULE_INPUT_INVALID` | Check static `target.input` (default `{}`) against the Procedure input schema. For a TTL sweep, only `limit` (1–500) is allowed. |
-| `SQL_RELATION` "… is not a declared Schema" for an auth table such as `member` or `user` | Views read declared Schemas only: [organization members and invitations](authorization.md#organization-members-and-invitations) |
+| `SQL_RELATION` "… is not a declared Schema; SQL never reads auth tables …" for an auth table such as `member` or `user` | Views read declared Schemas only: [organization members and invitations](authorization.md#organization-members-and-invitations) |
 | `USER_REF_SCOPE_ONLY` | Caller values reach SQL only through a `scope` or `restrict` term: [user fields](authorization.md#user-fields) |
 | A role list in `requires` (`{ ctx.admin: [editor] }`) | Decide per-target roles in `authorize` or a handler: [authorization](authorization.md) |
 | None: two owners can hold the same value of a scoped Schema's `uniqueIndexes` field, since its unique indexes start with the scope columns | For a value unique across all owners use a registry Schema: [a value unique across all owners](schema.md#a-value-unique-across-all-owners) |

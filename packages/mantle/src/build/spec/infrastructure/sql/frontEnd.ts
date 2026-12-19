@@ -7,6 +7,8 @@ import type { SqlContext, SqlNode as N } from "../../domain/model/SqlIr.js";
 import { SqlRefusal } from "../../domain/service/SqlRefusal.js";
 
 const STATEMENTS = new Set(["SelectStmt", "InsertStmt", "UpdateStmt", "DeleteStmt", "MergeStmt"]);
+/** Common auth plugin tables, named only to point an author at the user-field pattern (#2131). */
+const AUTH_TABLES = new Set(["user", "member", "invitation", "organization"]);
 const WRITES = new Set(["InsertStmt", "UpdateStmt", "DeleteStmt", "MergeStmt"]);
 /** The functions of decision 2: the only members of the `mantle` and `auth` schemas. */
 const MANTLE_FUNCTIONS = new Set([
@@ -118,5 +120,12 @@ function relation(n: N, ctes: ReadonlySet<string>, at: number | undefined, ctx: 
     n.mantle = "view";
     return;
   }
-  if (!Object.hasOwn(ctx.schemas, name)) no("SQL_RELATION", `${name} is not a declared Schema`, at);
+  if (!Object.hasOwn(ctx.schemas, name))
+    no(
+      "SQL_RELATION",
+      AUTH_TABLES.has(name)
+        ? `${name} is not a declared Schema; SQL never reads auth tables: carry memberships as user fields (mantle help reference/authorization, "Organization members and invitations")`
+        : `${name} is not a declared Schema`,
+      at,
+    );
 }

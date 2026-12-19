@@ -199,7 +199,7 @@ function validateDbTriggerSpec(s: Record<string, unknown>, idx: number): void {
 
 /** Former source kinds, each refused with what to write instead. */
 const REMOVED_SOURCE_KINDS: Readonly<Record<string, string>> = {
-  lifecycle: "Before/after lifecycle hooks are unsupported. Write a custom handler.",
+  lifecycle: `Before/after lifecycle hooks are unsupported. For a row written with each change declare a database-event Trigger (mantle help trigger, "Database-event Triggers"); put other side effects in a ref handler.`,
 };
 
 export function validateTriggerSpec(m: TriggerManifest, idx: number): TriggerManifest {

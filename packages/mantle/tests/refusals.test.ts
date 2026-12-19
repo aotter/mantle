@@ -43,7 +43,7 @@ for (const [kind, source, hint] of [
   [
     "lifecycle",
     "{kind: lifecycle, schema: notes, on: [after_create]}",
-    "Before/after lifecycle hooks are unsupported. Write a custom handler.",
+    `Before/after lifecycle hooks are unsupported. For a row written with each change declare a database-event Trigger (mantle help trigger, "Database-event Triggers"); put other side effects in a ref handler.`,
   ],
 ] as const) {
   test(`a ${kind} Trigger fails the manifest with one actionable diagnostic per declaration`, async () => {
@@ -81,8 +81,7 @@ test("requires.guard fails each View and Procedure that declares it", async () =
     doc("View", "guarded", { surface: "internal", requires, sql: "SELECT id FROM notes" }),
     doc("Procedure", "guarded-procedure", { ...procedure, requires }),
   ]);
-  const hint =
-    "Dynamic authorization guards are unsupported. Write a custom handler that checks authorization before executing queries.";
+  const hint = `State caller conditions once in the application's authorize(target, caller) (mantle help reference/authorization, "Caller conditions").`;
   expect(result).toEqual(
     [
       ["View", 2],
@@ -93,6 +92,17 @@ test("requires.guard fails each View and Procedure that declares it", async () =
       message: `[doc ${index}] ${kind}.spec.requires.guard is not accepted. ${hint}`,
     })),
   );
+});
+
+test("a View over an auth table names the user-field pattern; any other undeclared relation does not", async () => {
+  const messages = async (sql: string) =>
+    (await diagnostics([doc("View", "listing", { surface: "internal", sql })])).map(d => d.message);
+  expect(await messages("SELECT m.id FROM member m")).toEqual([
+    'SQL 1:18 near "member": member is not a declared Schema; SQL never reads auth tables: carry memberships as user fields (mantle help reference/authorization, "Organization members and invitations")',
+  ]);
+  expect(await messages("SELECT m.id FROM memberz m")).toEqual([
+    'SQL 1:18 near "memberz": memberz is not a declared Schema',
+  ]);
 });
 
 test("each native geo View output is refused with an explicit scalar alternative", async () => {
