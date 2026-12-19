@@ -124,7 +124,7 @@ function relation(n: N, ctes: ReadonlySet<string>, at: number | undefined, ctx: 
     no(
       "SQL_RELATION",
       AUTH_TABLES.has(name)
-        ? `${name} is not a declared Schema; SQL never reads auth tables: carry memberships as user fields (mantle help reference/authorization, "Organization members and invitations")`
+        ? `${name} is not a declared Schema: declare it, or if you mean the auth plugin's table, SQL never reads auth tables, so carry memberships as user fields (mantle help reference/authorization, "Organization members and invitations")`
         : `${name} is not a declared Schema`,
       at,
     );

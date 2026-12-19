@@ -98,7 +98,7 @@ test("a View over an auth table names the user-field pattern; any other undeclar
   const messages = async (sql: string) =>
     (await diagnostics([doc("View", "listing", { surface: "internal", sql })])).map(d => d.message);
   expect(await messages("SELECT m.id FROM member m")).toEqual([
-    'SQL 1:18 near "member": member is not a declared Schema; SQL never reads auth tables: carry memberships as user fields (mantle help reference/authorization, "Organization members and invitations")',
+    `SQL 1:18 near "member": member is not a declared Schema: declare it, or if you mean the auth plugin's table, SQL never reads auth tables, so carry memberships as user fields (mantle help reference/authorization, "Organization members and invitations")`,
   ]);
   expect(await messages("SELECT m.id FROM memberz m")).toEqual([
     'SQL 1:18 near "memberz": memberz is not a declared Schema',
