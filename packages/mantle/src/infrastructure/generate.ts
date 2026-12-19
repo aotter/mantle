@@ -205,6 +205,24 @@ function outputNameWarnings(plan: RuntimePlan): string[] {
   return [...new Set(warnings)];
 }
 
+/** A first write `INSERT … SELECT` over declared tables writes nothing when the SELECT finds no row, and the call
+ *  still succeeds (#2171). Writes after it may depend on it, so only the first is named. */
+function emptyInsertSelectWarnings(plan: RuntimePlan): string[] {
+  const readsTable = (node: unknown): boolean =>
+    !!node &&
+    typeof node === "object" &&
+    ((node as SqlNode).mantle === "table" || Object.values(node).some(readsTable));
+  return Object.entries(plan.procedures).flatMap(([name, procedure]) => {
+    if (!("sql" in procedure.handler) || procedure.handler.steps) return [];
+    const select = procedure.handler.sql.stmts[0]?.InsertStmt?.selectStmt?.SelectStmt;
+    return select && !select.valuesLists && (readsTable(select.fromClause) || readsTable(select.whereClause))
+      ? [
+          `Procedure '${name}' starts with INSERT … SELECT: when the SELECT finds no row it writes nothing and the call still succeeds. If writing nothing means the request failed, write the handler as steps and give that step onNoRows: conflict; a handler written as steps does not get this warning (mantle help sql-patterns, "Create only if the parent exists").`,
+        ]
+      : [];
+  });
+}
+
 function missingMcpWarnings(plan: RuntimePlan): string[] {
   const mcp = new Set(
     Object.values(plan.triggers).flatMap(trigger =>
@@ -375,6 +393,7 @@ export async function generateFromSources(
     warnings: [
       ...missingMcpWarnings(compiled.plan),
       ...outputNameWarnings(compiled.plan),
+      ...emptyInsertSelectWarnings(compiled.plan),
       ...(request.admin ? [...adminCreateWarnings(compiled.plan), ...adminSearchWarnings(compiled.plan)] : []),
       ...(compiled.plan.access?.warnings ?? []),
       ...erasureWarnings(compiled.plan),

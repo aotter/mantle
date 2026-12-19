@@ -248,6 +248,9 @@ spec:
 `handler: { sql }` and `handler: { steps }` are alternatives, and a step without `onNoRows` behaves exactly as that
 statement does in `sql`. A further step, such as `place-order`'s conditional reservation, is another list item
 (`- sql: UPDATE products SET reserved = …`) without `onNoRows` when writing nothing is fine.
+`mantle generate` warns about a `sql` handler that starts with an `INSERT … SELECT` from a table, as `place-order`
+does. Writing the handler as `steps` answers the warning: with `onNoRows: conflict` when writing nothing is a failure,
+without it when writing nothing is a normal result.
 
 `WHERE EXISTS (SELECT 1 FROM products WHERE id = input.productId)` after a `SELECT` of input values works the same
 way when the new row needs nothing from the parent. Use `onNoRows` on a set op only: an `INSERT … SELECT`, an

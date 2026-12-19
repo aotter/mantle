@@ -61,6 +61,8 @@ scope.
    - Business rules that one operation enforces (an approval threshold, a stock decrement, a guard, several rows that
      commit together) belong in SQL Procedures, not in handler code around separate writes: `mantle help sql-patterns`,
      and `mantle help sql` for the SQL each dialect accepts. Such a rule holds only for writes through that Procedure.
+     An `INSERT … SELECT` or a set `UPDATE` that matches nothing still succeeds; when that means the request failed,
+     write the handler as `steps` with `onNoRows: conflict` on that statement.
    - A rule that must hold whichever path writes the rows (Admin, the Store, any Procedure) is declared on the Schema,
      or as a database-event Trigger, and the database enforces it on each write (`mantle help schema`,
      `mantle help trigger`):
