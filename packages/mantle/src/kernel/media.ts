@@ -246,7 +246,7 @@ export function mediaLibrary(
   const byId = (id: string) => one(`SELECT ${COLUMNS} FROM media_assets WHERE id = ${p(1)}`, [id]);
   const unpend = (id: string) => ({ sql: `DELETE FROM pending_media_uploads WHERE id = ${p(1)}`, binds: [id] });
   const removeAll = (variants: readonly { storageKey: string }[], storage: MediaStorage) =>
-    Promise.allSettled(variants.map(v => storage.deleteObject({ storageKey: v.storageKey })));
+    Promise.allSettled(variants.map(async v => storage.deleteObject({ storageKey: v.storageKey })));
   const ownTag = async () =>
     (await one(`SELECT value FROM site_config WHERE key = ${p(1)}`, [TAG_KEY]))?.value as string | undefined;
   const tag = async () => {
@@ -483,11 +483,8 @@ export function mediaLibrary(
         );
       // The asset is durable: removing the staged uploads can run after the response when the host retains background
       // work. A lost removal leaves only staged objects, which the cleanup of abandoned uploads also removes.
-      const removed = Promise.resolve()
-        .then(async () => {
-          if (rejected(await discard()).length) throw Error("staged upload removal failed");
-        })
-        .catch(() => console.error("[mantle media] staged upload removal failed"));
+      const log = () => console.error("[mantle media] staged upload removal failed");
+      const removed = discard().then(results => void (rejected(results).length && log()), log);
       const later = background.getStore();
       if (later) later(removed);
       else await removed;

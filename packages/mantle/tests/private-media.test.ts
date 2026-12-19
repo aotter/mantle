@@ -42,6 +42,10 @@ function bucket(publicBase: string | null) {
   const objects = new Map<string, { type: string; size: number }>(),
     signed: { method: string; url: string }[] = [];
   const native: R2Bucket = {
+    async head(key) {
+      const o = objects.get(key);
+      return o ? { size: o.size, httpMetadata: { contentType: o.type } } : null;
+    },
     async get(key) {
       const o = objects.get(key);
       return o

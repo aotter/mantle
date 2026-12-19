@@ -51,6 +51,9 @@ function bucket(publicBase: string | null, safeDelivery?: boolean) {
     >(),
     signed: string[] = [];
   const native: R2Bucket = {
+    async head(key) {
+      return objects.get(key) ?? null;
+    },
     async get(key) {
       const o = objects.get(key);
       return o ? { ...o, body: new Blob([new Uint8Array(o.size)]).stream() } : null;

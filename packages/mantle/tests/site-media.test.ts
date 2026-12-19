@@ -36,6 +36,10 @@ function memoryStorage() {
   const objects = new Map<string, { type: string; size: number }>();
   let failedDelete: string | undefined;
   const bucket: R2Bucket = {
+    async head(key) {
+      const o = objects.get(key);
+      return o ? { size: o.size, httpMetadata: { contentType: o.type } } : null;
+    },
     async get(key) {
       const o = objects.get(key);
       return o
@@ -338,10 +342,13 @@ test("a commit removes staged uploads after the response when the host retains b
       d,
       {
         ...mem.storage,
-        async deleteObject(target) {
-          await gate;
+        deleteObject(target) {
+          // a synchronous throw, the hardest failure for a caller to contain
           if (failDelete && target.storageKey.startsWith("uploads/")) throw Error("staged delete failed");
-          return mem.storage.deleteObject(target);
+          return (async () => {
+            await gate;
+            return mem.storage.deleteObject(target);
+          })();
         },
       },
       [{ ...defaults.media.purposes[0]!, required: ["image/jpeg,image/png", "image/webp"] }],
@@ -419,6 +426,9 @@ test("R2 checks the GET response it copies and rolls back copied public objects 
     changed = true,
     failedCleanup = false;
   const bucket: R2Bucket = {
+    async head() {
+      return { size: 5, httpMetadata: { contentType: "image/png" } };
+    },
     async get() {
       return {
         size: changed ? 6 : 5,
@@ -608,6 +618,10 @@ for (const target of ["bun-sqlite", "bun-postgres"] as const) {
           const captured = new Promise<void>(r => (releaseCapture = r)),
             bodyReleased = new Promise<void>(r => (releaseBody = r));
           const bucket: R2Bucket = {
+            async head(key) {
+              const o = objects.get(key);
+              return o ? { size: o.size, httpMetadata: { contentType: o.type } } : null;
+            },
             async get(key) {
               const o = objects.get(key);
               if (!o) return null;
