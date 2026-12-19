@@ -291,7 +291,7 @@ function validateRequires(req: unknown, idx: number, atom: "Procedure" | "View")
   const r = req as Record<string, unknown>;
   if ("guard" in r) {
     throw new ManifestParseError(
-      `${atom}.spec.requires.guard is not accepted. Dynamic authorization guards are unsupported. Write a custom handler that checks authorization before executing queries.`,
+      `${atom}.spec.requires.guard is not accepted. State caller conditions once in the application's authorize(target, caller) (mantle help reference/authorization, "Caller conditions").`,
       idx,
       "/spec/requires/guard",
     );

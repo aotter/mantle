@@ -54,12 +54,14 @@ try {
     const chairs = await submit(alice, "Chairs", 300, "Design");
     const desk = await submit(bob, "Desk", 400, "Engineering");
     const projector = await submit(bob, "Projector", 600, "Engineering");
-    assert.equal(await submit(bob, "Rocket", 10, "Space"), undefined);
+    const rocket = await call("POST", "/api/requests", { cookie: bob, body: { title: "Rocket", amount: 10, department: "Space" } });
+    assert.equal(rocket.status, 409, JSON.stringify(rocket.body));
+    assert.equal(rocket.body.error.step, "budget", JSON.stringify(rocket.body));
     assert.equal((await query("SELECT count(*) AS n FROM requests"))[0].n, 5);
     const mine = (await call("GET", "/api/views/my-requests", { cookie: alice })).body.rows;
     assert.deepEqual(mine.map(r => r.title).sort(), ["Chairs", "Laptop", "Monitors"]);
     assert.deepEqual((await call("GET", "/api/views/my-requests", { cookie: bob })).body.rows.map(r => r.title).sort(), ["Desk", "Projector"]);
-    step("employees submit requests (unknown department creates nothing) and see only their own");
+    step("employees submit requests (an unknown department is 409, step budget, and creates nothing) and see only their own");
 
     // The employees' app under /app: one static shell document for every page, the same bytes for everyone.
     const deep = `/app/requests/${laptop}?tab=1`;

@@ -104,6 +104,25 @@ export function timestampHint(schema: FieldSchema | undefined): boolean {
   return schema?.["x-mcp-hint"] === "timestamp-ms";
 }
 
+/** A whole count or amount, shown with digit grouping (`x-mcp-hint: quantity`); the input keeps plain digits. */
+export function formatQuantity(schema: FieldSchema | undefined, value: unknown, language?: string): string | null {
+  if (schema?.["x-mcp-hint"] !== "quantity") return null;
+  const n =
+    typeof value === "number" && Number.isInteger(value)
+      ? value
+      : typeof value === "bigint"
+        ? value
+        : typeof value === "string" && /^-?\d+$/.test(value)
+          ? BigInt(value)
+          : null;
+  if (n === null) return null;
+  try {
+    return new Intl.NumberFormat(language).format(n);
+  } catch {
+    return new Intl.NumberFormat().format(n); // not a language tag
+  }
+}
+
 /** Minor units → a localized amount, in `currency` when it is an ISO 4217 code. */
 export function formatMoneyMinor(value: unknown, currency?: unknown): string | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
@@ -175,6 +194,8 @@ export function renderDataValue(
     const formatted = formatTimestampMs(value);
     if (formatted) return formatted;
   }
+  const quantity = formatQuantity(schema, value, language);
+  if (quantity) return quantity;
   if (schema?.format === "date-time" && typeof value === "string") {
     const formatted = formatTimestampMs(Date.parse(value));
     if (formatted) return <time dateTime={value}>{formatted}</time>;
@@ -182,6 +203,6 @@ export function renderDataValue(
   if (value == null || value === "") return <span className="text-muted-foreground">-</span>;
   if (typeof value === "string" && enumOptions(schema)) return optionLabel(schema, value, language, canonical);
   if (typeof value === "boolean") return language.startsWith("zh") ? (value ? "是" : "否") : value ? "Yes" : "No";
-  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (typeof value === "string" || typeof value === "number" || typeof value === "bigint") return String(value);
   return <span className="font-mono text-xs">{JSON.stringify(value)}</span>;
 }

@@ -14,7 +14,7 @@ import "./app.css";
 
 type PurchaseRequest = { id: string; title: string; amount: number; department: string; requestStatus: string; version: number; supplierOrderId?: string | null; rejectionReason?: string | null };
 type Budget = { department: string; remaining: number };
-type Failure = { status: number; code?: string; message: string; path?: string };
+type Failure = { status: number; code?: string; message: string; path?: string; step?: string };
 
 const signIn = () => location.assign(`/sign-in?return=${encodeURIComponent(location.pathname)}`);
 
@@ -109,15 +109,14 @@ function NewRequest({ go }: { go: (to: string) => void }) {
     if (Object.keys(found).length) return;
     setBusy(true);
     try {
-      const result = await api<{ results: [[{ id: string }?]] }>("/api/requests", { title: fields.title.trim(), amount: Number(fields.amount), department: fields.department });
-      const created = result.results[0][0];
-      // submit-request inserts nothing for a department without a budget (another admin may have just removed it).
-      if (!created) return setErrors({ department: "This department has no budget." });
-      go(`/app/requests/${created.id}`);
+      const result = await api<{ results: [[{ id: string }]] }>("/api/requests", { title: fields.title.trim(), amount: Number(fields.amount), department: fields.department });
+      go(`/app/requests/${result.results[0][0]!.id}`);
     } catch (failure) {
-      const { status, message, path } = failure as Failure;
+      const { status, message, path, step } = failure as Failure;
+      // A department without a budget (another admin may have just removed it) is a 409 naming the step `budget`.
+      if (step === "budget") setErrors({ department: "This department has no budget." });
       // A request of 100 or less is approved at once and spends the budget; one that would overspend is a 409.
-      if (status === 409) setErrors({ amount: `More than ${fields.department} has left.` });
+      else if (status === 409) setErrors({ amount: `More than ${fields.department} has left.` });
       // The Trigger's input check names the field in `path` when it can.
       else setErrors({ [(["title", "amount", "department"] as const).find(name => path?.includes(name)) ?? "form"]: message });
     } finally {

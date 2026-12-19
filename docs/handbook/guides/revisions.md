@@ -211,15 +211,18 @@ spec:
       post: { type: string }
   output: { type: object }
   handler:
-    sql: |
-      INSERT INTO post_revisions (post, sealed, title, summary, body, note)
-        SELECT p.id, false, COALESCE(r.title, ''), COALESCE(r.summary, ''), COALESCE(r.body, ''), CASE WHEN r.id IS NULL THEN 'First revision' ELSE 'Copied from the current revision' END
-        FROM posts p LEFT JOIN post_revisions r ON r.id = p.current_revision AND r.post = p.id
-        WHERE p.id = input.post
-        RETURNING id, version
+    steps:
+      - sql: |
+          INSERT INTO post_revisions (post, sealed, title, summary, body, note)
+            SELECT p.id, false, COALESCE(r.title, ''), COALESCE(r.summary, ''), COALESCE(r.body, ''), CASE WHEN r.id IS NULL THEN 'First revision' ELSE 'Copied from the current revision' END
+            FROM posts p LEFT JOIN post_revisions r ON r.id = p.current_revision AND r.post = p.id
+            WHERE p.id = input.post
+            RETURNING id, version
+        onNoRows: conflict
 ```
 
-`INSERT … SELECT` is a set write: an unknown post inserts nothing and returns `results: [[]]` rather than an error.
+`INSERT … SELECT` is a set write, so on its own an unknown post would insert nothing and still succeed. Written as a
+step with `onNoRows: conflict`, an unknown or invisible post is `CONFLICT` (409) kind `"row"` instead.
 
 ## Switch, and roll back
 

@@ -34,11 +34,14 @@ spec:
       qty: { type: integer, minimum: 1 }
   output: { type: object }
   handler:
-    sql: |
-      INSERT INTO orders (itemId, qty, orderStatus, placedAt)
-      SELECT id, input.qty, 'placed', now() FROM items WHERE id = input.itemId
-      RETURNING id, itemId AS "itemId", qty, orderStatus AS "orderStatus", version;
-      UPDATE items SET stock = stock - input.qty WHERE id = input.itemId
+    steps:
+      - sql: |
+          INSERT INTO orders (itemId, qty, orderStatus, placedAt)
+          SELECT id, input.qty, 'placed', now() FROM items WHERE id = input.itemId
+          RETURNING id, itemId AS "itemId", qty, orderStatus AS "orderStatus", version
+        onNoRows: conflict
+      - sql: |
+          UPDATE items SET stock = stock - input.qty WHERE id = input.itemId
 ---
 # Optimistic concurrency: the caller sends the version it saw.
 apiVersion: cms.mantle.aotter.net/v2

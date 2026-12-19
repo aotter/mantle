@@ -291,6 +291,12 @@ A property marked `readOnly: true` in the JSON Schema is server-maintained (a co
 
 `fields.<name>.widget` selects a built-in control (`textarea`); `list.primaryField`, `list.columns` and enum `filterField` select list presentation (operational Schemas only; a publishing Schema's list shows its title field and status); `nav.parentField` chooses the parent a child folds under (required when two or more required `id` references exist) and `nav.standalone` lists the child in the sidebar; `nav.group/order/hidden` place it in the sidebar ([sidebar](../guides/native-admin.md#sidebar)). `list.columns` must not repeat `list.primaryField` or itself (`SCHEMA_UI_INVALID`). Generation validates these against declared fields/indexes. Components that render a field, cell or record aside are not manifest references: they live in `defineAdmin` ([customising Admin](../guides/native-admin.md#customising-admin)), and a manifest that still names one (`widget: <extension>/<contribution>`, `widget` `options`, `list.cells`, `panels`) is refused. JSON Schema root `schema.readOnly: true` disables generic Admin writes, not declared Procedures; `uiSchema.readOnly` is rejected with `SCHEMA_UI_INVALID`. `x-mantle-ref` relates a field to another Schema id or single-field unique field. It is not a foreign key: the database does not check that the referenced row exists, and deleting that row leaves the reference dangling. Check existence in the write (a JOIN or `EXISTS` in the Procedure, with `onNoRows: conflict` on its step when a missing parent must be a 409) and guard deletes with `NOT EXISTS` ([SQL patterns](../guides/sql-patterns.md)).
 
+A property's `x-mcp-hint` tells Admin, MCP Apps and agents how a value reads: `money-minor` is an integer of minor
+units shown as an amount, `timestamp-ms` an integer of epoch milliseconds shown as a date and time, and `quantity` a
+count or whole amount shown with digit grouping in the viewer's language (`impressions: { type: integer, x-mcp-hint:
+quantity }` shows `900,000` in lists, records and operation snapshots; the input keeps plain digits). An integer
+without a hint is shown as it is stored, since years, codes and sort orders read wrong when grouped.
+
 See [Admin](../guides/admin-ui.md) and [diagnostics](diagnostics.md).
 
 ### Field scope

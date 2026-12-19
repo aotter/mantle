@@ -77,6 +77,48 @@ describe("SchemaFields", () => {
 });
 
 describe("renderDataValue", () => {
+  it("groups the digits of a quantity only when the field asks, and previews it beside the input", () => {
+    const quantity: FieldSchema = { type: "integer", "x-mcp-hint": "quantity" };
+    expect(renderDataValue(quantity, 900000, "en")).toBe("900,000");
+    expect(renderDataValue(quantity, "9007199254740993", "en")).toBe("9,007,199,254,740,993");
+    expect(renderDataValue(quantity, 1234567, "de")).toBe("1.234.567");
+    expect(renderDataValue(quantity, 900000, "not a tag!")).toBe(new Intl.NumberFormat().format(900000));
+    expect(renderDataValue({ type: "integer" }, 900000, "en")).toBe("900000");
+    expect(renderToStaticMarkup(<>{renderDataValue(quantity, null, "en")}</>)).toContain(">-<");
+    const html = renderToStaticMarkup(
+      <SchemaFields
+        schema={{ type: "object", properties: { impressions: quantity } }}
+        value={{ impressions: 900000 }}
+        onChange={() => {}}
+        language="en"
+      />,
+    );
+    expect(html).toContain('value="900000"');
+    expect(html).toContain("= 900,000");
+  });
+
+  it("formats native bigint and whole numbers only, previews in the form's language, and groups read-only fields", () => {
+    const quantity: FieldSchema = { type: "integer", "x-mcp-hint": "quantity" };
+    expect(renderDataValue(quantity, 9007199254740993n, "en")).toBe("9,007,199,254,740,993");
+    expect(renderDataValue({ type: "integer" }, 12n, "en")).toBe("12");
+    expect(renderDataValue(quantity, 1234.5678, "en")).toBe("1234.5678");
+    const form = (value: unknown, field: FieldSchema = quantity) =>
+      renderToStaticMarkup(
+        <SchemaFields
+          schema={{ type: "object", properties: { n: field } }}
+          value={{ n: value }}
+          onChange={() => {}}
+          language="de"
+        />,
+      );
+    expect(form(1234567)).toContain("= 1.234.567");
+    expect(form(9007199254740993n)).toContain('value="9007199254740993"');
+    expect(form(999)).not.toContain("= ");
+    const locked = form(1234567, { ...quantity, readOnly: true });
+    expect(locked).toContain("1.234.567");
+    expect(locked).not.toContain("= ");
+  });
+
   it("shows an option's title and a placeholder for nothing", () => {
     expect(renderToStaticMarkup(<>{renderDataValue(schema.properties!.decision, "approved", "zh-TW")}</>)).toBe("核准");
     expect(renderToStaticMarkup(<>{renderDataValue(schema.properties!.decision, "", "zh-TW")}</>)).toContain(">-<");

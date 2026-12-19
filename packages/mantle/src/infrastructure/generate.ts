@@ -205,6 +205,49 @@ function outputNameWarnings(plan: RuntimePlan): string[] {
   return [...new Set(warnings)];
 }
 
+/** A first write `INSERT … SELECT` that reads a declared table or View (in FROM, WHERE, WITH or a set-operation branch,
+ *  subqueries included) writes nothing when the SELECT finds no row, and the call still succeeds (#2171). Writes after
+ *  it may depend on it, so only the first is named. The target list is not read: a scalar subquery there yields a row.
+ *  ponytail: an ungrouped aggregate (`SELECT count(*) FROM t`) always yields one row and still warns; the author writes
+ *  the handler as steps. An exemption would hide real zero-row cases (`LIMIT 0`, SQLite's scalar `min(a, b)`). */
+function emptyInsertSelectWarnings(plan: RuntimePlan): string[] {
+  const tagged = (node: unknown): boolean =>
+    !!node &&
+    typeof node === "object" &&
+    ((node as SqlNode).mantle === "table" || (node as SqlNode).mantle === "view" || Object.values(node).some(tagged));
+  const readsRows = (node: SqlNode | undefined): boolean => {
+    const select = node?.SelectStmt ?? node;
+    return (
+      !!select &&
+      ([select.fromClause, select.whereClause, select.withClause].some(tagged) ||
+        [select.larg, select.rarg].some(readsRows))
+    );
+  };
+  return Object.entries(plan.procedures).flatMap(([name, procedure]) => {
+    if (!("sql" in procedure.handler) || procedure.handler.steps) return [];
+    const select = procedure.handler.sql.stmts[0]?.InsertStmt?.selectStmt?.SelectStmt;
+    return select && !select.valuesLists && readsRows(select)
+      ? [
+          `Procedure '${name}' starts with INSERT … SELECT: when the SELECT finds no row it writes nothing and the call still succeeds. If writing nothing means the request failed, write the handler as steps and give that step onNoRows: conflict; a handler written as steps does not get this warning (mantle help sql-patterns, "Create only if the parent exists").`,
+        ]
+      : [];
+  });
+}
+
+/** A SQL Procedure returns raw `{ results }`; an authored `output` that names other fields, or composes one
+ *  (`$ref`, `oneOf`; generation already refuses `anyOf` and `allOf` in an output), is not applied (#2172). */
+function sqlOutputWarnings(plan: RuntimePlan): string[] {
+  return Object.entries(plan.procedures).flatMap(([name, { handler, output }]) =>
+    "sql" in handler &&
+    (["$ref", "oneOf"].some(key => Object.hasOwn(output, key)) ||
+      [...Object.keys(output.properties ?? {}), ...(output.required ?? [])].some(field => field !== "results"))
+      ? [
+          `Procedure '${name}' has a sql or steps handler, so it returns { results } (one array of RETURNING rows per statement) and the fields its output schema names are not applied; declare output: { type: object }. For a named result, read the row back through a View or use a ref handler (mantle help procedure).`,
+        ]
+      : [],
+  );
+}
+
 function missingMcpWarnings(plan: RuntimePlan): string[] {
   const mcp = new Set(
     Object.values(plan.triggers).flatMap(trigger =>
@@ -375,6 +418,8 @@ export async function generateFromSources(
     warnings: [
       ...missingMcpWarnings(compiled.plan),
       ...outputNameWarnings(compiled.plan),
+      ...emptyInsertSelectWarnings(compiled.plan),
+      ...sqlOutputWarnings(compiled.plan),
       ...(request.admin ? [...adminCreateWarnings(compiled.plan), ...adminSearchWarnings(compiled.plan)] : []),
       ...(compiled.plan.access?.warnings ?? []),
       ...erasureWarnings(compiled.plan),

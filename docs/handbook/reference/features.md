@@ -39,9 +39,10 @@ Each unsupported declaration produces `GENERATE_UNSUPPORTED`, its manifest path,
 and the following hint. Invalid grammar/SQL retains the compiler's own diagnostic
 codes and paths. Multiple declarations produce multiple diagnostics.
 `lifecycle` Trigger sources and `requires.guard` are not grammar:
-they fail validation with `INVALID_MANIFEST_ENVELOPE` and the hint to write a custom handler
-(for a guard, one that checks authorization before executing queries). See
-[caller conditions](authorization.md#caller-conditions).
+they fail validation with `INVALID_MANIFEST_ENVELOPE` and a hint naming the replacement: for a guard, the
+application's `authorize(target, caller)` ([caller conditions](authorization.md#caller-conditions)); for a lifecycle
+hook, a [database-event Trigger](trigger.md#database-event-triggers) for a row written with each change, or a `ref`
+handler for other side effects.
 
 | Declaration | Do instead |
 | --- | --- |
