@@ -105,7 +105,7 @@ CSP names the storage's `uploadOrigin`, the origin of `endpoint`). Uploads go to
 to `committed/<group>/<attempt>/<role>.<ext>`. `<ext>` comes from the type when Mantle knows it (images, PDF, text,
 CSV, JSON, ZIP, MP3, MP4, WebM), else from the filename (1 to 10 lowercase letters or digits, never a page or script
 extension such as `html`, `svg` or `js`), else `bin`. Delivery uses the stored Content-Type, not the extension. The
-commit streams each object from `get` to `put` through the Worker; the R2 binding has no server-side copy. Serve the `committed/` prefix on the public domain. An R2 custom domain serves every key, `uploads/` included, so block
+commit streams each object from `get` to `put` through the Worker; the R2 binding has no server-side copy. The `get`s of a group run together and so do the `put`s; when the variants total more than 24 MiB the `put`s run one at a time. Serve the `committed/` prefix on the public domain. An R2 custom domain serves every key, `uploads/` included, so block
 `uploads/` on it at the edge (a WAF custom rule or a Worker route on that path that answers 404), and add a bucket
 lifecycle rule for abandoned upload keys. `r2MediaStorage` keeps both prefixes in one bucket; a
 custom `MediaStorage` can instead take uploads in a private bucket with no public domain and copy checked objects to the
@@ -113,8 +113,8 @@ public bucket in `commitUpload`, so `uploads/` is never on a public origin. Mant
 `<purpose>/<group>/<role>.<ext>` keys (`<group>/<role>.<ext>` when the purpose was not a plain slug); an asset reads its keys from the stored `storageKey` and `publicUrl` of each
 variant, so 0.1.x assets keep working while their prefixes stay served.
 
-Commit checks every object's MIME and size, then rechecks the exact GET
-response used for the copy. Public keys cannot be reached by an upload URL. Each commit attempt has a separate
+Commit checks every object's MIME and size on the GET response it copies, and
+copies nothing until every variant passes. Public keys cannot be reached by an upload URL. Each commit attempt has a separate
 public-key UUID, while the asset id remains the upload-group id (`<tag>_<uuid>`; the tag is
 this database's `site_config.media_id_tag`, so another server's id is refused as `MEDIA_NOT_OWNED`). A concurrent
 loser can neither overwrite nor remove the winner's objects. After SQL selects

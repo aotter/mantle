@@ -46,9 +46,6 @@ spec:
     const objects = new Map<string, { size: number; httpMetadata: { contentType: string } }>(),
       methods: string[] = [];
     const bucket: R2Bucket = {
-      async head(key) {
-        return objects.get(key) ?? null;
-      },
       async get(key) {
         const value = objects.get(key);
         return value ? { ...value, body: new Blob([new Uint8Array(value.size)]).stream() } : null;

@@ -36,10 +36,6 @@ function memoryStorage() {
   const objects = new Map<string, { type: string; size: number }>();
   let failedDelete: string | undefined;
   const bucket: R2Bucket = {
-    async head(key) {
-      const o = objects.get(key);
-      return o ? { size: o.size, httpMetadata: { contentType: o.type } } : null;
-    },
     async get(key) {
       const o = objects.get(key);
       return o
@@ -322,15 +318,12 @@ test("commit retries retain UUID and sources across failed or uncertain SQL writ
     await rm(dir, { recursive: true, force: true });
   }
 });
-test("R2 refuses changed GET snapshots and rolls back copied public objects on failure", async () => {
+test("R2 checks the GET response it copies and rolls back copied public objects on failure", async () => {
   let written = 0,
     removed = 0,
     changed = true,
     failedCleanup = false;
   const bucket: R2Bucket = {
-    async head() {
-      return { size: 5, httpMetadata: { contentType: "image/png" } };
-    },
     async get() {
       return {
         size: changed ? 6 : 5,
@@ -380,7 +373,8 @@ test("R2 refuses changed GET snapshots and rolls back copied public objects on f
       { mimeType: "image/png", role: "primary" as const, storageKey: "uploads/cover/g/primary.png", maxBytes: 5 },
     ],
   };
-  await expect(storage.commitUpload(args)).rejects.toMatchObject({ code: "MEDIA_OBJECT_NOT_FOUND" });
+  // the size is checked on the same response the copy streams: an upload URL cannot PUT again in between
+  await expect(storage.commitUpload(args)).rejects.toMatchObject({ code: "MEDIA_VARIANT_SIZE_EXCEEDED" });
   expect(written).toBe(0);
   changed = false;
   await expect(storage.commitUpload(args)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
@@ -519,10 +513,6 @@ for (const target of ["bun-sqlite", "bun-postgres"] as const) {
           const captured = new Promise<void>(r => (releaseCapture = r)),
             bodyReleased = new Promise<void>(r => (releaseBody = r));
           const bucket: R2Bucket = {
-            async head(key) {
-              const o = objects.get(key);
-              return o ? { size: o.size, httpMetadata: { contentType: o.type } } : null;
-            },
             async get(key) {
               const o = objects.get(key);
               if (!o) return null;
@@ -585,7 +575,9 @@ for (const target of ["bun-sqlite", "bun-postgres"] as const) {
           const asset = await first;
           releaseBody();
           const failure = await second;
-          if (cleanupFails) expect(failure.code).toBe("PARTIAL_FAILURE");
+          // the loser read every variant before the winner discarded the uploads, so it copied all of them; SQL selects
+          // the winner and the loser's failed removal of its own unselected copy needs reconciliation
+          if (cleanupFails) expect(failure.code).toBe("OUTCOME_UNKNOWN");
           else expect(failure).toEqual(asset);
           expect(await media.get(asset.id)).toEqual(asset);
           expect(asset.variants.every(v => objects.has(v.storageKey))).toBe(true);
