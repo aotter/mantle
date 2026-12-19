@@ -120,7 +120,10 @@ this database's `site_config.media_id_tag`, so another server's id is refused as
 loser can neither overwrite nor remove the winner's objects. After SQL selects
 the durable asset, the losing attempt removes only its own unselected copies.
 Upload sources remain until the database commit succeeds, so an uncertain DB
-write can be reconciled/retried with the same UUID. Failed object deletion keeps
+write can be reconciled/retried with the same UUID. After it succeeds, commit removes them after the response when the
+request runs inside `withAuthTasks(ctx.waitUntil.bind(ctx), …)` ([service entry](service-entry.md)), and before
+answering otherwise; a removal that fails there is logged, never changes the commit, and leaves keys the cleanup of
+abandoned uploads below removes. A retry in that window returns the committed asset and copies nothing. Failed object deletion keeps
 the media row; retry the same id. An upload group expires after 15 minutes. Asset `createdAt` (`media_assets.created_at`) is the upload-group creation time in epoch milliseconds, not the later commit time; entry timestamps on D1 are microseconds ([reserved entry columns](../reference/schema.md#reserved-entry-columns)).
 No R2 upload or deployment is performed by generation.
 
@@ -146,7 +149,7 @@ Worker, Cron Trigger, lifecycle rule, table or script for it, and never create, 
 
 **Layout.** `POST /admin/api/media/uploads` issues presigned PUT URLs (15 minutes) for
 `uploads/<purpose>/<group>/<role>.<ext>`. Commit copies each checked object to `committed/<group>/<attempt>/<role>.<ext>`
-with `committedAt` metadata and removes the upload keys after the database commit; a rejected group also removes them.
+with `committedAt` metadata and removes the upload keys after the database commit (possibly after the response); a rejected group also removes them.
 An old upload key may be leftover cleanup from a successful or uncertain commit, so it is not evidence that the media row
 is absent. Objects outside `uploads/` are never candidates; attempt copies under `committed/` are reconciled with live
 database references separately, under their own authorization.

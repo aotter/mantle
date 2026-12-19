@@ -18,16 +18,17 @@ async function files(path: string): Promise<string[]> {
     )
   ).flat();
 }
-test("kernel only imports transaction context from node", async () => {
+test("kernel only imports async context from node", async () => {
   for (const file of await files(resolve(root, "kernel"))) {
     const parsed = ts.createSourceFile(file, await readFile(file, "utf8"), ts.ScriptTarget.Latest, true);
     for (const statement of parsed.statements) {
       if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
       const name = statement.moduleSpecifier.text;
       if (name.startsWith(".")) continue;
-      // Only transactional drivers need native async context to refuse outer-handle misuse without blocking other requests.
+      // Native async context only: transactional drivers refuse outer-handle misuse without blocking other requests, and
+      // the request's retained waitUntil reaches work that may finish after the response.
       expect(name, `${file}: kernel imports ${name}`).toBe("node:async_hooks");
-      expect(relative(root, file)).toBe("kernel/driver/transaction-context.ts");
+      expect(["kernel/driver/transaction-context.ts", "kernel/background.ts"]).toContain(relative(root, file));
     }
   }
 });

@@ -318,6 +318,101 @@ test("commit retries retain UUID and sources across failed or uncertain SQL writ
     await rm(dir, { recursive: true, force: true });
   }
 });
+test("a commit removes staged uploads after the response when the host retains background work", async () => {
+  const { dir, files } = await fixture("bun-sqlite"),
+    db = new Database(":memory:");
+  const { mediaLibrary } = await import("../src/kernel/media.js"),
+    { withAuthTasks } = await import("../src/auth/hardening.js"),
+    driver = await import("../src/kernel/driver/bun-sqlite.js"),
+    d = await import("../src/kernel/dialect/sqlite.js");
+  const errors: unknown[] = [],
+    logged = console.error;
+  console.error = (...args: unknown[]) => void errors.push(args);
+  try {
+    db.exec(files["schema.sql"]!);
+    const mem = memoryStorage();
+    let gate: Promise<void> | undefined,
+      failDelete = false;
+    const media = mediaLibrary(
+      { read: (sql, binds) => driver.read(db, sql, binds), write: steps => driver.procedure(db, steps, "media") },
+      d,
+      {
+        ...mem.storage,
+        async deleteObject(target) {
+          await gate;
+          if (failDelete && target.storageKey.startsWith("uploads/")) throw Error("staged delete failed");
+          return mem.storage.deleteObject(target);
+        },
+      },
+      [{ ...defaults.media.purposes[0]!, required: ["image/jpeg,image/png", "image/webp"] }],
+    );
+    const staged = () => [...mem.objects.keys()].filter(k => k.startsWith("uploads/"));
+    const committed = () => [...mem.objects.keys()].filter(k => k.startsWith("committed/"));
+    const put = async () => {
+      const u = await media.createUpload(upload);
+      for (const c of u.capabilities)
+        mem.objects.set(new URL(c.uploadUrl).pathname.slice(1), {
+          type: c.mimeType,
+          size: c.role === "primary" ? 90 : 60,
+        });
+      return u;
+    };
+
+    // with waitUntil: the commit answers first and hands the removal to the host
+    const tasks: Promise<unknown>[] = [];
+    let release!: () => void;
+    gate = new Promise(r => (release = r));
+    const first = await put();
+    const asset = await withAuthTasks(
+      task => tasks.push(task),
+      () => media.commitUpload(first.uploadGroupId),
+    );
+    expect(tasks).toHaveLength(1);
+    expect(staged()).toHaveLength(2);
+    // a retry before the removal runs selects the durable asset and copies nothing again
+    expect(
+      await withAuthTasks(
+        task => tasks.push(task),
+        () => media.commitUpload(first.uploadGroupId),
+      ),
+    ).toEqual(asset);
+    expect(committed()).toHaveLength(2);
+    expect(tasks).toHaveLength(1);
+    release();
+    await Promise.all(tasks);
+    expect(staged()).toHaveLength(0);
+    expect(await media.get(asset.id)).toEqual(asset);
+
+    // without waitUntil: the commit waits for the removal
+    gate = new Promise(r => (release = r));
+    const second = await put();
+    let settled = false;
+    const awaited = media.commitUpload(second.uploadGroupId).then(a => ((settled = true), a));
+    await new Promise(r => setTimeout(r, 20));
+    expect(settled).toBe(false);
+    release();
+    await awaited;
+    expect(staged()).toHaveLength(0);
+
+    // a failed deferred removal is logged and never changes the commit's result
+    gate = undefined;
+    failDelete = true;
+    tasks.length = 0;
+    const third = await put();
+    const kept = await withAuthTasks(
+      task => tasks.push(task),
+      () => media.commitUpload(third.uploadGroupId),
+    );
+    await Promise.all(tasks);
+    expect(kept.id).toBe(third.uploadGroupId);
+    expect(staged()).toHaveLength(2);
+    expect(errors).toEqual([["[mantle media] staged upload removal failed"]]);
+  } finally {
+    console.error = logged;
+    db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test("R2 checks the GET response it copies and rolls back copied public objects on failure", async () => {
   let written = 0,
     removed = 0,

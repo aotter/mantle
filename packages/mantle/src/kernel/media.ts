@@ -3,6 +3,7 @@ import { ContractError, type Row } from "./contracts.js";
 import type { Bound } from "./binds.js";
 import type { TransactionOptions } from "./store.js";
 import type { Dialect } from "./dialect/common.js";
+import { background } from "./background.js";
 import type {
   MediaAsset,
   MediaLibrary,
@@ -480,7 +481,16 @@ export function mediaLibrary(
           "The asset is committed, but unselected upload copies need storage reconciliation.",
           P,
         );
-      await discard();
+      // The asset is durable: removing the staged uploads can run after the response when the host retains background
+      // work. A lost removal leaves only staged objects, which the cleanup of abandoned uploads also removes.
+      const removed = Promise.resolve()
+        .then(async () => {
+          if (rejected(await discard()).length) throw Error("staged upload removal failed");
+        })
+        .catch(() => console.error("[mantle media] staged upload removal failed"));
+      const later = background.getStore();
+      if (later) later(removed);
+      else await removed;
       return durable;
     },
 

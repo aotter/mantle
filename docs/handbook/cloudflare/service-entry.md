@@ -103,6 +103,8 @@ Bind site/media/identity capabilities through the selected Admin/MCP
 options; do not expose native auth administrative routes without `authRoutes` or
 `guardAuthAdminRequest`. `withAuthTasks` retains background callbacks on the
 current request's context; `authHardening` configures the background handler.
+Wrapping the whole request also lets a media commit remove its staged uploads
+after the response.
 Select `--admin` to emit `admin-bindings.ts`. Admin's API is a separate
 `@aotter/mantle-admin` package; the SDK never imports it. The API handles only
 `/admin/api`. `adminShell` (in the block above) serves the built shell for `/admin` and
