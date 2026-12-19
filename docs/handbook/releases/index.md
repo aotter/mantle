@@ -36,12 +36,47 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ### Upgrading to 0.2.3-alpha.12
 
-Pin the Mantle packages you use to `0.2.3-alpha.12` together. Nothing breaks; regenerate.
+Pin the Mantle packages you use to `0.2.3-alpha.12` together and regenerate.
+
+**Breaking:**
+
+- Three refusal messages now name what to use instead (#2131); their diagnostic codes are unchanged. Update tests that
+  assert on the text:
+  - `requires.guard` now points to the application's `authorize(target, caller)` instead of a custom handler.
+  - A Trigger `lifecycle` source now points to database-event Triggers or a ref handler.
+  - `SQL_RELATION` for an undeclared `user`, `member`, `invitation` or `organization` now says to declare the Schema,
+    or, for the auth plugin's table, to carry memberships as user fields. Other names keep the old text.
+
+Generate:
 
 - Generate now always writes `generated/erasure.ts` (#2307). Until every Schema declares `erasure`, it holds only an
   `erasure` route that answers nothing, so an entry can mount the route before the plan is complete. The file's
-  presence no longer means the app can erase: read `erasure` in describe.
-- `ErasureReceipt` is exported from `@aotter/mantle/contracts`.
+  presence no longer means the app can erase: read `erasure` in describe. `ErasureReceipt` is exported from
+  `@aotter/mantle/contracts`.
+- New warning (#2171): a `sql` handler whose first statement is `INSERT … SELECT` over a declared Schema or View writes
+  nothing when the SELECT finds no row, and the call still succeeds. If that means the request failed, write the handler
+  as `steps` with `onNoRows: conflict`; a `steps` handler does not get the warning. Rewriting a handler moves its
+  `targetHash`. The shipped examples now do this: purchasing answers an unknown department with 409 (`step: "budget"`)
+  instead of 200 with no row, club-events refuses a closed or missing event, and the revisions guide answers an unknown
+  post with 409. Applications that copied them keep the old behaviour until they make the same change.
+- New warning (#2172): a `sql` or `steps` Procedure returns `{ results }`, so an authored `output` that names other
+  fields (or a root `$ref` / `oneOf`) is not applied. Declare `output: { type: object }`.
+
+Media (#2309):
+
+- A commit checks each variant on the GET it copies (no HEAD first) and copies up to 4 variants totalling up to 24 MiB
+  in parallel; larger groups are checked, then copied one at a time against the same R2 object version.
+- When the request is wrapped in `withAuthTasks(ctx.waitUntil.bind(ctx), …)`, the staged uploads are removed after the
+  response instead of before it; otherwise the commit waits for the removal as before. A custom `MediaStorage`'s
+  `deleteObject` must therefore not rely on request-scoped resources. A failed removal is now logged.
+- Error codes: an oversized stored variant reports `MEDIA_VARIANT_SIZE_EXCEEDED`; an object stored without a content type
+  never matches (`MEDIA_MIME_REJECTED`); a concurrent losing commit whose own cleanup fails may report `OUTCOME_UNKNOWN`
+  instead of `PARTIAL_FAILURE`.
+- `@aotter/mantle/site` media code now imports `node:async_hooks`; `nodejs_compat` was already required.
+
+Admin:
+
+- `x-mcp-hint: quantity` groups a whole number's digits in the viewer's language (#2173); the input keeps plain digits.
 
 ### Upgrading to 0.2.3-alpha.11
 
