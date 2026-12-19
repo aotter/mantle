@@ -184,7 +184,11 @@ function SchemaField(
         aria-readonly="true"
         className="flex min-h-9 cursor-not-allowed items-center justify-between gap-3 rounded-lg border border-transparent bg-muted px-3 py-2 text-sm text-muted-foreground"
       >
-        <span>{(timestampHint(schema) ? formatTimestampMs(value) : stringForInput(value)) || labels.emptyOption}</span>
+        <span>
+          {(timestampHint(schema)
+            ? formatTimestampMs(value)
+            : (formatQuantity(schema, value, language) ?? stringForInput(value))) || labels.emptyOption}
+        </span>
         <LockKeyhole className="size-4 shrink-0" aria-hidden="true" />
       </p>
     ) : schema.enum || enumOptions(schema) ? (
@@ -252,7 +256,7 @@ function SchemaField(
             }}
           />
         )}
-        <NumberFieldPreview schema={schema} value={value} rootValue={rootValue} />
+        <NumberFieldPreview schema={schema} value={value} rootValue={rootValue} language={language} />
       </div>
     ) : type === "object" ? (
       <div className="rounded-lg border bg-muted/20 p-4">
@@ -416,17 +420,22 @@ function NumberFieldPreview({
   schema,
   value,
   rootValue,
+  language,
 }: {
   schema: FieldSchema;
   value: unknown;
   rootValue: Readonly<Record<string, unknown>>;
+  language: string;
 }): React.ReactElement | null {
   const formatted = moneyMinorHint(schema)
     ? formatMoneyMinor(value, rootValue["currency"])
     : timestampHint(schema)
       ? formatTimestampMs(value)
-      : formatQuantity(schema, value);
-  return formatted ? <p className="text-xs text-muted-foreground">= {formatted}</p> : null;
+      : formatQuantity(schema, value, language);
+  // a quantity that reads the same as the input (under 1000) needs no preview
+  return formatted && formatted !== String(value) ? (
+    <p className="text-xs text-muted-foreground">= {formatted}</p>
+  ) : null;
 }
 
 function ArrayField({
@@ -610,7 +619,7 @@ function schemaType(schema: FieldSchema): string {
 function stringForInput(value: unknown): string {
   if (value == null) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
   return JSON.stringify(value);
 }
 

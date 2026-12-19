@@ -108,11 +108,13 @@ export function timestampHint(schema: FieldSchema | undefined): boolean {
 export function formatQuantity(schema: FieldSchema | undefined, value: unknown, language?: string): string | null {
   if (schema?.["x-mcp-hint"] !== "quantity") return null;
   const n =
-    typeof value === "number" && Number.isFinite(value)
+    typeof value === "number" && Number.isInteger(value)
       ? value
-      : typeof value === "string" && /^-?\d+$/.test(value)
-        ? BigInt(value)
-        : null;
+      : typeof value === "bigint"
+        ? value
+        : typeof value === "string" && /^-?\d+$/.test(value)
+          ? BigInt(value)
+          : null;
   if (n === null) return null;
   try {
     return new Intl.NumberFormat(language).format(n);
@@ -201,6 +203,6 @@ export function renderDataValue(
   if (value == null || value === "") return <span className="text-muted-foreground">-</span>;
   if (typeof value === "string" && enumOptions(schema)) return optionLabel(schema, value, language, canonical);
   if (typeof value === "boolean") return language.startsWith("zh") ? (value ? "是" : "否") : value ? "Yes" : "No";
-  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (typeof value === "string" || typeof value === "number" || typeof value === "bigint") return String(value);
   return <span className="font-mono text-xs">{JSON.stringify(value)}</span>;
 }
