@@ -70,14 +70,14 @@ export const erasureSql = (isSqlite: boolean): string =>
     : "CREATE TABLE _mantle_erasure (request_id text PRIMARY KEY, plan_hash text NOT NULL, subject_hash text NOT NULL, counts text NOT NULL, completed_at text)";
 
 export function emitErasure(plan: ErasurePlan | undefined, target: Target): Record<string, string> {
-  // No plan: the entry still imports `erasure`; it answers nothing, so every boundary refuses `mantleErasure` (412).
+  // No plan: the entry still imports `erasure`; it answers nothing, and a Mantle boundary refuses `mantleErasure` (412).
   if (!plan)
     return {
       "erasure.ts": `${databaseImport(target)}
 import type { RequestContext } from "@aotter/mantle/contracts";
 import type { ErasureRouteOptions } from "@aotter/mantle/internal/erasure";
 
-/** Gateway mode: without a plan this answers nothing; the boundaries refuse \`mantleErasure\` (412). */
+/** Gateway mode: without a plan this answers nothing; a Mantle boundary refuses \`mantleErasure\` (412). */
 export function erasure<Env>(_options: ErasureRouteOptions<Env, Database>): (request: Request, env: Env, ctx?: RequestContext) => Promise<Response | null> {
   return async () => null;
 }

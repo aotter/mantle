@@ -66,10 +66,11 @@ spec:
 Nothing is implicit. Until every Schema declares `erasure`, generate prints one warning naming each missing Schema with a
 suggested action, and the app offers no erasure: no `erasure` in [describe](../reference/describe.md), and
 `generated/erasure.ts` holds only an `erasure` route that answers nothing, so an entry can mount the route before the
-plan is complete; a host that calls anyway gets 412 `HOST_CONTRACT`. Upgrading Mantle never turns deletion on. The [reference](../reference/schema.md#erasure)
+plan is complete. The call is refused: 412 `HOST_CONTRACT` from a Mantle boundary, or the entry's own answer (a 404)
+where no boundary takes the request. Read `erasure` in describe, not the file, to learn whether the app can erase. Upgrading Mantle never turns deletion on. The [reference](../reference/schema.md#erasure)
 lists the rules for database Triggers and translations.
 
-Generate then writes `generated/erasure.ts` and adds the receipt table `_mantle_erasure` to `schema.sql`. An existing
+Generate then writes the plan into `generated/erasure.ts` and adds the receipt table `_mantle_erasure` to `schema.sql`. An existing
 database adds that table with a [migration](migrations.md).
 
 ## Erase a subject
