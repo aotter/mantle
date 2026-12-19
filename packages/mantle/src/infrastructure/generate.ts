@@ -223,6 +223,18 @@ function emptyInsertSelectWarnings(plan: RuntimePlan): string[] {
   });
 }
 
+/** A SQL Procedure returns raw `{ results }`; an authored `output` that names other fields is not applied (#2172). */
+function sqlOutputWarnings(plan: RuntimePlan): string[] {
+  return Object.entries(plan.procedures).flatMap(([name, { handler, output }]) =>
+    "sql" in handler &&
+    [...Object.keys(output.properties ?? {}), ...(output.required ?? [])].some(field => field !== "results")
+      ? [
+          `Procedure '${name}' has a sql or steps handler, so it returns { results } (one array of RETURNING rows per statement) and the fields its output schema names are not applied; declare output: { type: object }. For a named result, read the row back through a View or use a ref handler (mantle help procedure).`,
+        ]
+      : [],
+  );
+}
+
 function missingMcpWarnings(plan: RuntimePlan): string[] {
   const mcp = new Set(
     Object.values(plan.triggers).flatMap(trigger =>
@@ -394,6 +406,7 @@ export async function generateFromSources(
       ...missingMcpWarnings(compiled.plan),
       ...outputNameWarnings(compiled.plan),
       ...emptyInsertSelectWarnings(compiled.plan),
+      ...sqlOutputWarnings(compiled.plan),
       ...(request.admin ? [...adminCreateWarnings(compiled.plan), ...adminSearchWarnings(compiled.plan)] : []),
       ...(compiled.plan.access?.warnings ?? []),
       ...erasureWarnings(compiled.plan),
