@@ -239,7 +239,9 @@ test("describe and generate offer erasure only once every Schema declares it", a
     sources: { sources: [{ sourceId: "x.yaml", text: partial }] },
   });
   if (!half.ok) throw new Error("generate failed");
-  expect(half.files["erasure.ts"]).toBeUndefined();
+  // inert: the entry's import still resolves; no plan, no eraseSubject or erasurePlan
+  expect(half.files["erasure.ts"]).toContain("return async () => null;");
+  expect(half.files["erasure.ts"]).not.toMatch(/eraseSubject|erasurePlan/);
   expect(half.files["schema.sql"]).not.toContain("_mantle_erasure");
   expect(half.warnings!.filter(w => w.includes("declares erasure"))).toEqual([
     'The app cannot erase an account until every Schema declares erasure (ADR-0051). Without erasure, with the suggested action: invoices (detach). Add erasure: { action: <action> } to each, or { action: retain, reason: "..." }.',
