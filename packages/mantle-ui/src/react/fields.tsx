@@ -626,6 +626,7 @@ function stringForInput(value: unknown): string {
 function numberForInput(value: unknown): string | number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string") return value;
+  if (typeof value === "bigint") return value.toString(); // exact decimal text
   return "";
 }
 

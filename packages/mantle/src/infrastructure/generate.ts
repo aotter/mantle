@@ -205,23 +205,28 @@ function outputNameWarnings(plan: RuntimePlan): string[] {
   return [...new Set(warnings)];
 }
 
-/** A first write `INSERT … SELECT` over declared tables or Views writes nothing when the SELECT finds no row, and the call
- *  still succeeds (#2171). Writes after it may depend on it, so only the first is named. An ungrouped aggregate always
- *  yields one row, so it does not warn. */
-const AGGREGATES = new Set(["count", "sum", "total", "avg", "min", "max", "group_concat", "string_agg", "array_agg"]);
+/** A first write `INSERT … SELECT` that reads a declared table or View (in FROM, WHERE, WITH or a set-operation branch,
+ *  subqueries included) writes nothing when the SELECT finds no row, and the call still succeeds (#2171). Writes after
+ *  it may depend on it, so only the first is named. The target list is not read: a scalar subquery there yields a row.
+ *  ponytail: an ungrouped aggregate (`SELECT count(*) FROM t`) always yields one row and still warns; the author writes
+ *  the handler as steps. An exemption would hide real zero-row cases (`LIMIT 0`, SQLite's scalar `min(a, b)`). */
 function emptyInsertSelectWarnings(plan: RuntimePlan): string[] {
-  const has = (node: unknown, match: (node: SqlNode) => boolean, skip?: string): boolean =>
+  const tagged = (node: unknown): boolean =>
     !!node &&
     typeof node === "object" &&
-    (match(node as SqlNode) || Object.entries(node).some(([key, child]) => key !== skip && has(child, match, skip)));
-  const readsRows = (node: SqlNode) => node.mantle === "table" || node.mantle === "view";
-  const aggregate = (node: SqlNode) => AGGREGATES.has(node.FuncCall?.funcname?.at(-1)?.String?.sval?.toLowerCase());
+    ((node as SqlNode).mantle === "table" || (node as SqlNode).mantle === "view" || Object.values(node).some(tagged));
+  const readsRows = (node: SqlNode | undefined): boolean => {
+    const select = node?.SelectStmt ?? node;
+    return (
+      !!select &&
+      ([select.fromClause, select.whereClause, select.withClause].some(tagged) ||
+        [select.larg, select.rarg].some(readsRows))
+    );
+  };
   return Object.entries(plan.procedures).flatMap(([name, procedure]) => {
     if (!("sql" in procedure.handler) || procedure.handler.steps) return [];
     const select = procedure.handler.sql.stmts[0]?.InsertStmt?.selectStmt?.SelectStmt;
-    const oneRow =
-      select && !select.groupClause && !select.havingClause && has(select.targetList, aggregate, "SubLink");
-    return select && !select.valuesLists && !oneRow && has(select, readsRows)
+    return select && !select.valuesLists && readsRows(select)
       ? [
           `Procedure '${name}' starts with INSERT … SELECT: when the SELECT finds no row it writes nothing and the call still succeeds. If writing nothing means the request failed, write the handler as steps and give that step onNoRows: conflict; a handler written as steps does not get this warning (mantle help sql-patterns, "Create only if the parent exists").`,
         ]

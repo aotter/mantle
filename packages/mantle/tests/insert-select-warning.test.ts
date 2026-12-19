@@ -70,11 +70,17 @@ test("a table or View read through a CTE, a UNION or a View warns too", async ()
   );
 });
 
-test("an ungrouped aggregate always writes one row and does not warn; a grouped one does", async () => {
+test("an aggregate still warns (no exemption: LIMIT 0 or a scalar min would hide a real zero-row insert)", async () => {
   const count = "INSERT INTO bookings (slotId, n) SELECT input.slot, count(*) FROM slots s WHERE s.name = input.slot";
   expect(
-    await warnings(procedure("counted", { sql: count }), procedure("grouped", { sql: `${count} GROUP BY s.name` })),
-  ).toEqual([expect.stringMatching(/^Procedure 'grouped' starts with/)]);
+    await warnings(procedure("counted", { sql: count }), procedure("limited", { sql: `${count} ORDER BY 1 LIMIT 0` })),
+  ).toEqual(["counted", "limited"].map(name => expect.stringMatching(new RegExp(`^Procedure '${name}' starts with`))));
+});
+
+test("a scalar subquery in the target list yields a row and does not warn", async () => {
+  const scalar =
+    "INSERT INTO bookings (slotId, n) SELECT input.slot, (SELECT count(*) FROM slots s WHERE s.name = input.slot)";
+  expect(await warnings(procedure("scalar", { sql: scalar }))).toEqual([]);
 });
 
 test("VALUES inserts, a SELECT of inputs only, a later INSERT … SELECT and steps do not warn", async () => {

@@ -112,6 +112,7 @@ describe("renderDataValue", () => {
         />,
       );
     expect(form(1234567)).toContain("= 1.234.567");
+    expect(form(9007199254740993n)).toContain('value="9007199254740993"');
     expect(form(999)).not.toContain("= ");
     const locked = form(1234567, { ...quantity, readOnly: true });
     expect(locked).toContain("1.234.567");
