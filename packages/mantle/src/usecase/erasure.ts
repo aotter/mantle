@@ -1,4 +1,4 @@
-/** Generated account erasure (ADR-0051): emitted only once every Schema declares `erasure`. */
+/** Generated account erasure (ADR-0051): the plan runs only once every Schema declares `erasure`. */
 import type { ErasurePlan } from "../domain/describe/erasure.js";
 import type { ErasureBind } from "../kernel/erasure.js";
 import type { Target } from "../domain/model.js";
@@ -70,7 +70,19 @@ export const erasureSql = (isSqlite: boolean): string =>
     : "CREATE TABLE _mantle_erasure (request_id text PRIMARY KEY, plan_hash text NOT NULL, subject_hash text NOT NULL, counts text NOT NULL, completed_at text)";
 
 export function emitErasure(plan: ErasurePlan | undefined, target: Target): Record<string, string> {
-  if (!plan) return {};
+  // No plan: the entry still imports `erasure`; it answers nothing, so every boundary refuses `mantleErasure` (412).
+  if (!plan)
+    return {
+      "erasure.ts": `${databaseImport(target)}
+import type { RequestContext } from "@aotter/mantle/contracts";
+import type { ErasureRouteOptions } from "@aotter/mantle/internal/erasure";
+
+/** Gateway mode: without a plan this answers nothing; the boundaries refuse \`mantleErasure\` (412). */
+export function erasure<Env>(_options: ErasureRouteOptions<Env, Database>): (request: Request, env: Env, ctx?: RequestContext) => Promise<Response | null> {
+  return async () => null;
+}
+`,
+    };
   const isSqlite = !target.endsWith("postgres");
   return {
     "erasure.ts": `${databaseImport(target)}

@@ -64,8 +64,9 @@ spec:
 - `retain`: invoices stay; the reason is part of the plan a host or auditor reads.
 
 Nothing is implicit. Until every Schema declares `erasure`, generate prints one warning naming each missing Schema with a
-suggested action, and the app offers no erasure: no `generated/erasure.ts`, no `erasure` in
-[describe](../reference/describe.md). Upgrading Mantle never turns deletion on. The [reference](../reference/schema.md#erasure)
+suggested action, and the app offers no erasure: no `erasure` in [describe](../reference/describe.md), and
+`generated/erasure.ts` holds only an `erasure` route that answers nothing, so an entry can mount the route before the
+plan is complete. Upgrading Mantle never turns deletion on. The [reference](../reference/schema.md#erasure)
 lists the rules for database Triggers and translations.
 
 Generate then writes `generated/erasure.ts` and adds the receipt table `_mantle_erasure` to `schema.sql`. An existing
