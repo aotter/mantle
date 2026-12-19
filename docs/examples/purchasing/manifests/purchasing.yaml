@@ -172,21 +172,27 @@ spec:
   # (created_at = now(), the same instant Mantle writes into created_at), approved, and with no ledger row yet. So the
   # threshold lives only in the CASE, and remaining >= 0 refuses all three statements when a small request would
   # overspend. A pending request matches nothing there, which a set form (IN (SELECT ...), INSERT ... SELECT) allows.
+  # The request insert must write: a department without a budget is a 409 that names the step `budget`.
   handler:
-    sql: |
-      INSERT INTO requests (title, amount, department, requestStatus, budgetId)
-      SELECT input.title, input.amount, b.department, CASE WHEN input.amount <= 100 THEN 'approved' ELSE 'submitted' END, b.id
-      FROM budgets b WHERE b.department = input.department
-      RETURNING id, version, requestStatus AS "requestStatus";
-      UPDATE budgets SET remaining = remaining - (SELECT SUM(r.amount) FROM requests r WHERE r.budgetId = budgets.id
-          AND r.author_id = auth.uid() AND r.created_at = now() AND r.requestStatus = 'approved'
-          AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.requestId = r.id))
-      WHERE id IN (SELECT r.budgetId FROM requests r WHERE r.author_id = auth.uid() AND r.created_at = now()
-          AND r.requestStatus = 'approved' AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.requestId = r.id));
-      INSERT INTO ledger (requestId, budgetId, department, amount, remainingAfter)
-      SELECT r.id, r.budgetId, r.department, r.amount, b.remaining FROM requests r JOIN budgets b ON b.id = r.budgetId
-      WHERE r.author_id = auth.uid() AND r.created_at = now() AND r.requestStatus = 'approved'
-        AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.requestId = r.id)
+    steps:
+      - sql: |
+          INSERT INTO requests (title, amount, department, requestStatus, budgetId)
+          SELECT input.title, input.amount, b.department, CASE WHEN input.amount <= 100 THEN 'approved' ELSE 'submitted' END, b.id
+          FROM budgets b WHERE b.department = input.department
+          RETURNING id, version, requestStatus AS "requestStatus"
+        onNoRows: conflict
+        name: budget
+      - sql: |
+          UPDATE budgets SET remaining = remaining - (SELECT SUM(r.amount) FROM requests r WHERE r.budgetId = budgets.id
+              AND r.author_id = auth.uid() AND r.created_at = now() AND r.requestStatus = 'approved'
+              AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.requestId = r.id))
+          WHERE id IN (SELECT r.budgetId FROM requests r WHERE r.author_id = auth.uid() AND r.created_at = now()
+              AND r.requestStatus = 'approved' AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.requestId = r.id))
+      - sql: |
+          INSERT INTO ledger (requestId, budgetId, department, amount, remainingAfter)
+          SELECT r.id, r.budgetId, r.department, r.amount, b.remaining FROM requests r JOIN budgets b ON b.id = r.budgetId
+          WHERE r.author_id = auth.uid() AND r.created_at = now() AND r.requestStatus = 'approved'
+            AND NOT EXISTS (SELECT 1 FROM ledger l WHERE l.requestId = r.id)
 ---
 # The requester may change the amount while the request is still 'submitted'. The version moves on, so an admin
 # approving the version they reviewed before the change gets a 409 and looks again.

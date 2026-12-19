@@ -183,7 +183,7 @@ pnpm smoke                  # stand-in supplier, OTP sign-in, Procedures, MCP to
 `smoke.mjs` starts a stand-in supplier API on a local port (which it can switch to 503) and passes its URL and the
 webhook secret through `smoke(scenario, { vars })`. It then checks the following:
 
-1. Employees submit requests and see only their own. A department without a budget creates nothing.
+1. Employees submit requests and see only their own. A department without a budget is a 409 that names the step `budget` and creates nothing.
 2. An employee gets 403 on the Admin operation. The approve and reject tools exist only on `/mcp/admin`, and the
    internal write Procedures are on neither MCP surface.
 3. Rejecting through the admin MCP tool emails the requester. Approving that request afterwards, with its current

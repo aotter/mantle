@@ -14,6 +14,7 @@ const schemas = [
     lifecycle: "operational",
     schema: { type: "object", properties: { slotId: { type: "string" }, n: { type: "integer" } } },
   }),
+  doc("View", "open_slots", { surface: "internal", sql: "SELECT s.id, s.name FROM slots s ORDER BY s.id" }),
 ];
 const procedure = (name: string, handler: object) =>
   doc("Procedure", name, {
@@ -24,8 +25,11 @@ const procedure = (name: string, handler: object) =>
 const insertSelect = "INSERT INTO bookings (slotId, n) SELECT s.id, input.n FROM slots s WHERE s.name = input.slot";
 
 async function warnings(...procedures: string[]) {
+  return warningsOn("bun-sqlite", ...procedures);
+}
+async function warningsOn(target: "bun-sqlite" | "bun-postgres", ...procedures: string[]) {
   const result = await generateFromSources({
-    target: "bun-sqlite",
+    target,
     sources: { sources: [{ sourceId: "app.yaml", text: [...schemas, ...procedures].join("\n---\n") }] },
   });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
@@ -46,6 +50,31 @@ test("an INSERT … SELECT of inputs guarded by EXISTS over a table warns too", 
   expect(await warnings(procedure("exists", { sql: exists }))).toEqual([
     expect.stringMatching(/^Procedure 'exists' starts with INSERT … SELECT/),
   ]);
+});
+
+test("a table or View read through a CTE, a UNION or a View warns too", async () => {
+  const into = "INSERT INTO bookings (slotId, n)";
+  expect(
+    await warningsOn(
+      "bun-postgres",
+      procedure("cte", {
+        sql: `${into} WITH s AS (SELECT id FROM slots WHERE name = input.slot) SELECT s.id, input.n FROM s`,
+      }),
+      procedure("union", {
+        sql: `${into} SELECT s.id, input.n FROM slots s WHERE s.name = input.slot UNION ALL SELECT b.slotId, b.n FROM bookings b WHERE b.n = input.n`,
+      }),
+      procedure("view", { sql: `${into} SELECT o.id, input.n FROM open_slots o WHERE o.name = input.slot` }),
+    ),
+  ).toEqual(
+    ["cte", "union", "view"].map(name => expect.stringMatching(new RegExp(`^Procedure '${name}' starts with`))),
+  );
+});
+
+test("an ungrouped aggregate always writes one row and does not warn; a grouped one does", async () => {
+  const count = "INSERT INTO bookings (slotId, n) SELECT input.slot, count(*) FROM slots s WHERE s.name = input.slot";
+  expect(
+    await warnings(procedure("counted", { sql: count }), procedure("grouped", { sql: `${count} GROUP BY s.name` })),
+  ).toEqual([expect.stringMatching(/^Procedure 'grouped' starts with/)]);
 });
 
 test("VALUES inserts, a SELECT of inputs only, a later INSERT … SELECT and steps do not warn", async () => {
