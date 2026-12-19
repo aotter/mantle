@@ -33,7 +33,7 @@ export function isMediaMcpHint(value: unknown): value is MediaMcpHint {
  *  accepts strings; the conventional values agents and admin
  *  widgets understand are `markdown`, `html`, `richtext`, `code`,
  *  `media`, `media-image`, `media-video`, `media-file`, `money-minor`,
- *  `timestamp-ms`, and `idempotency-key`. */
+ *  `timestamp-ms`, `quantity`, and `idempotency-key`. */
 export type JsonSchema = {
   readonly $defs?: Readonly<Record<string, JsonSchema>>;
   readonly $ref?: string;

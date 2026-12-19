@@ -11,6 +11,7 @@ import {
   dateFromFieldValue,
   enumOptions,
   formatMoneyMinor,
+  formatQuantity,
   formatTimestampMs,
   moneyMinorHint,
   optionLabel,
@@ -410,7 +411,7 @@ function DateTimePicker({
   );
 }
 
-/** A muted preview beside a money or timestamp number, in the sibling `currency` when the value has one. */
+/** A muted preview beside a money, timestamp or quantity number, in the sibling `currency` when the value has one. */
 function NumberFieldPreview({
   schema,
   value,
@@ -424,7 +425,7 @@ function NumberFieldPreview({
     ? formatMoneyMinor(value, rootValue["currency"])
     : timestampHint(schema)
       ? formatTimestampMs(value)
-      : null;
+      : formatQuantity(schema, value);
   return formatted ? <p className="text-xs text-muted-foreground">= {formatted}</p> : null;
 }
 
