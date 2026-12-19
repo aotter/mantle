@@ -39,3 +39,19 @@ test("a SQL Procedure whose output names its own fields warns that output is not
     expect.stringMatching(/^Procedure 'stepped' has a sql or steps handler/),
   ]);
 });
+
+test("an output that composes a schema ($ref, oneOf) names fields too", async () => {
+  const outputs: Record<string, object> = {
+    ref: { $defs: { row: { type: "object", properties: { id: { type: "string" } } } }, $ref: "#/$defs/row" },
+    one: { oneOf: [{ type: "object", properties: { id: { type: "string" } } }] },
+  };
+  const text = [notes, ...Object.entries(outputs).map(([name, output]) => procedure(name, output))].join("\n---\n");
+  const result = await generateFromSources({
+    target: "bun-sqlite",
+    sources: { sources: [{ sourceId: "app.yaml", text }] },
+  });
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  expect(result.warnings!.filter(w => w.includes("not applied")).map(w => w.match(/'(\w+)'/)![1])).toEqual(
+    Object.keys(outputs),
+  );
+});

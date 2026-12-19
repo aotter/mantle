@@ -229,11 +229,13 @@ function emptyInsertSelectWarnings(plan: RuntimePlan): string[] {
   });
 }
 
-/** A SQL Procedure returns raw `{ results }`; an authored `output` that names other fields is not applied (#2172). */
+/** A SQL Procedure returns raw `{ results }`; an authored `output` that names other fields, or composes one
+ *  (`$ref`, `oneOf`; generation already refuses `anyOf` and `allOf` in an output), is not applied (#2172). */
 function sqlOutputWarnings(plan: RuntimePlan): string[] {
   return Object.entries(plan.procedures).flatMap(([name, { handler, output }]) =>
     "sql" in handler &&
-    [...Object.keys(output.properties ?? {}), ...(output.required ?? [])].some(field => field !== "results")
+    (["$ref", "oneOf"].some(key => Object.hasOwn(output, key)) ||
+      [...Object.keys(output.properties ?? {}), ...(output.required ?? [])].some(field => field !== "results"))
       ? [
           `Procedure '${name}' has a sql or steps handler, so it returns { results } (one array of RETURNING rows per statement) and the fields its output schema names are not applied; declare output: { type: object }. For a named result, read the row back through a View or use a ref handler (mantle help procedure).`,
         ]
