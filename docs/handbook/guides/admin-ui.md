@@ -83,7 +83,7 @@ coloured text, so the status tokens need no foreground.
 
 ### Site theme
 
-An operator changes the look without a deployment in the site settings ([ADR-0050](https://github.com/aotter/mantle/blob/v0.2.3-alpha.11/docs/adr/0050-site-theme-settings.md)):
+An operator changes the look without a deployment in the site settings ([ADR-0050](https://github.com/aotter/mantle/blob/v0.2.3-alpha.12/docs/adr/0050-site-theme-settings.md)):
 Admin's settings page, `PATCH /admin/api/site-settings`, or `site(db, caller).updateSettings({ theme })`. The theme sets
 the tokens above by name, without the leading `--`, for each scheme, and a radius and a font:
 

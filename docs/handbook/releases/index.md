@@ -34,6 +34,15 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.12
+
+Pin the Mantle packages you use to `0.2.3-alpha.12` together. Nothing breaks; regenerate.
+
+- Generate now always writes `generated/erasure.ts` (#2307). Until every Schema declares `erasure`, it holds only an
+  `erasure` route that answers nothing, so an entry can mount the route before the plan is complete. The file's
+  presence no longer means the app can erase: read `erasure` in describe.
+- `ErasureReceipt` is exported from `@aotter/mantle/contracts`.
+
 ### Upgrading to 0.2.3-alpha.11
 
 Pin the Mantle packages you use to `0.2.3-alpha.11` together, and upgrade every Better Auth package you use to
