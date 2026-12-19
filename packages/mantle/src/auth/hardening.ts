@@ -1,16 +1,18 @@
 /** Optional app-owned Better Auth configuration; no Better Auth runtime import. */
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { BetterAuthOptions } from "better-auth/types";
-const retention = new AsyncLocalStorage<(task: Promise<unknown>) => void>();
-/** Wrap the app's auth handler call with the current Worker's ctx.waitUntil.bind(ctx). Concurrent requests stay isolated. */
+import { background } from "../kernel/background.js";
+/**
+ * Wrap the request with the current Worker's ctx.waitUntil.bind(ctx). Concurrent requests stay isolated. Better Auth's
+ * background tasks and the media commit's removal of staged uploads then run after the response.
+ */
 export function withAuthTasks<T>(waitUntil: (task: Promise<unknown>) => void, run: () => T): T {
-  return retention.run(waitUntil, run);
+  return background.run(waitUntil, run);
 }
 export function retainAuthTask(task: Promise<unknown>): void {
   const settled = task.catch(() => {
     console.error("[mantle auth] background task failed");
   });
-  retention.getStore()?.(settled);
+  background.getStore()?.(settled);
 }
 /** Keyed HMAC prevents enumeration of the six-digit OTP space after a database leak. */
 export async function hashEmailOtp(secret: string, otp: string): Promise<string> {

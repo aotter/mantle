@@ -6,10 +6,14 @@ interface R2Head {
   readonly size: number;
   readonly httpMetadata?: { contentType?: string };
   readonly customMetadata?: Record<string, string>;
+  /** R2's unique id of this upload of the object; a replacement at the same key gets another. */
+  readonly version?: string;
 }
+type R2Object = R2Head & { readonly body: ReadableStream };
 export interface R2Bucket {
   head(key: string): Promise<R2Head | null>;
-  get(key: string): Promise<(R2Head & { readonly body: ReadableStream }) | null>;
+  get(key: string): Promise<R2Object | null>;
+  /** Reads `body` to the end, or releases it (cancels it) when the put fails. */
   put(
     key: string,
     body: ReadableStream,
@@ -69,6 +73,16 @@ const EXT: Record<string, string> = {
   "video/webm": "webm",
 };
 const UPLOADS = "uploads/";
+/**
+ * A group of at most `PARALLEL_VARIANTS` variants and `PARALLEL_COPY_BYTES` bytes holds every GET open and copies them
+ * together. Otherwise each variant is copied alone from a fresh GET that must match the checked one, and a group of more
+ * than `PARALLEL_VARIANTS` is also checked one GET at a time: a host may count an open body against its simultaneous
+ * connections, and a put that buffers the whole object then holds one variant at once.
+ */
+// ponytail: a group of at most 4 variants above 24 MiB still opens its 4 check GETs at once, below Workers' 6
+// connections waiting for headers; the bodies are canceled before the first put.
+const PARALLEL_VARIANTS = 4;
+const PARALLEL_COPY_BYTES = 24 * 2 ** 20;
 const fail = (code: string, message: string, options?: ErrorOptions) => mediaError(code, message, "media/r2", options);
 /** The type's extension, else the caller's filename's (never one a static host would serve as a page or script), else `bin`. */
 const ext = (mimeType: string, filename: string) => {
@@ -132,33 +146,42 @@ export function r2MediaStorage({
     },
 
     async commitUpload({ uploadGroupId, filename, variants, alt, caption, now }) {
-      // every variant is checked before any is published, so a rejected group publishes nothing
-      const heads = await Promise.all(variants.map(spec => bucket.head(spec.storageKey)));
-      for (const [i, spec] of variants.entries()) {
-        const o = heads[i];
-        if (!o) throw fail("MEDIA_OBJECT_NOT_FOUND", `variant ${spec.role} of '${uploadGroupId}' was not uploaded`);
-        const mime = o.httpMetadata?.contentType ?? "application/octet-stream";
-        if (mime !== spec.mimeType)
-          throw fail("MEDIA_MIME_REJECTED", `the stored ${spec.role} is ${mime}, not ${spec.mimeType}`);
-        if (o.size > spec.maxBytes)
-          throw fail(
-            "MEDIA_VARIANT_SIZE_EXCEEDED",
-            `the stored ${spec.role} is ${o.size} bytes, more than ${spec.maxBytes}`,
-          );
-      }
       // Each attempt owns its public copies: a concurrent loser cannot overwrite or clean up a committed winner.
       const attempt = crypto.randomUUID();
       const out: MediaVariant[] = [];
+      let opened: (R2Object | null)[] = [];
       try {
-        for (const [i, spec] of variants.entries()) {
-          const key = `committed/${uploadGroupId}/${attempt}/${spec.role}.${ext(spec.mimeType, filename)}`;
-          const o = await bucket.get(spec.storageKey);
-          // an upload URL may PUT again between the check and the copy: the copy must be what was checked
-          if (!o || o.size !== heads[i]!.size || o.httpMetadata?.contentType !== spec.mimeType) {
-            await cancel(o);
-            throw fail("MEDIA_OBJECT_NOT_FOUND", `variant ${spec.role} of '${uploadGroupId}' changed during commit`);
+        const check = (spec: (typeof variants)[number], o: R2Object | null) => {
+          if (!o) throw fail("MEDIA_OBJECT_NOT_FOUND", `variant ${spec.role} of '${uploadGroupId}' was not uploaded`);
+          const mime = o.httpMetadata?.contentType;
+          if (mime !== spec.mimeType)
+            throw fail("MEDIA_MIME_REJECTED", `the stored ${spec.role} is ${mime ?? "untyped"}, not ${spec.mimeType}`);
+          if (o.size > spec.maxBytes)
+            throw fail(
+              "MEDIA_VARIANT_SIZE_EXCEEDED",
+              `the stored ${spec.role} is ${o.size} bytes, more than ${spec.maxBytes}`,
+            );
+          return o;
+        };
+        // every variant is checked before any is published, so a rejected group publishes nothing
+        const checked: R2Object[] = [];
+        const few = variants.length <= PARALLEL_VARIANTS;
+        if (few) {
+          // One GET per variant, checked on the response it copies: no HEAD before it, so an upload URL cannot PUT
+          // again between the check and the copy.
+          const got = await Promise.allSettled(variants.map(async spec => bucket.get(spec.storageKey)));
+          opened = got.map(r => (r.status === "fulfilled" ? r.value : null));
+          for (const r of got) if (r.status === "rejected") throw r.reason;
+          for (const [i, spec] of variants.entries()) checked.push(check(spec, opened[i]!));
+        } else
+          for (const spec of variants) {
+            opened = [await bucket.get(spec.storageKey)];
+            checked.push(check(spec, opened[0]!));
+            await cancel(opened[0]);
           }
-          // The body streams from get to put, never whole in memory; the binding has no server-side copy.
+        // The body streams from get to put, never whole in memory; the binding has no server-side copy.
+        const copy = async (spec: (typeof variants)[number], o: R2Object) => {
+          const key = `committed/${uploadGroupId}/${attempt}/${spec.role}.${ext(spec.mimeType, filename)}`;
           // Remember a possibly published key before awaiting put: a failed response may still have stored it.
           out.push({
             mimeType: spec.mimeType,
@@ -167,30 +190,48 @@ export function r2MediaStorage({
             byteSize: o.size,
             role: spec.role,
           });
-          try {
-            await bucket.put(key, o.body, {
-              httpMetadata: {
-                contentType: spec.mimeType,
-                ...(spec.contentDisposition ? { contentDisposition: spec.contentDisposition } : {}),
-              },
-              customMetadata: {
-                ...o.customMetadata,
-                committedAt: String(now),
-                role: spec.role,
-                uploadGroupId,
-                filename,
-                ...(alt ? { alt } : {}),
-                ...(caption ? { caption } : {}),
-              },
-            });
-          } catch (error) {
-            await cancel(o);
-            throw error;
+          return bucket.put(key, o.body, {
+            httpMetadata: {
+              contentType: spec.mimeType,
+              ...(spec.contentDisposition ? { contentDisposition: spec.contentDisposition } : {}),
+            },
+            customMetadata: {
+              ...o.customMetadata,
+              committedAt: String(now),
+              role: spec.role,
+              uploadGroupId,
+              filename,
+              ...(alt ? { alt } : {}),
+              ...(caption ? { caption } : {}),
+            },
+          });
+        };
+        if (few && checked.reduce((sum, o) => sum + o.size, 0) <= PARALLEL_COPY_BYTES) {
+          // every put settles before cleanup, so a delete never races a put still storing its key
+          const puts = await Promise.allSettled(variants.map((spec, i) => copy(spec, checked[i]!)));
+          for (const r of puts) if (r.status === "rejected") throw r.reason;
+        } else {
+          await Promise.all(opened.map(cancel));
+          for (const [i, spec] of variants.entries()) {
+            const o = await bucket.get(spec.storageKey);
+            opened = [o];
+            // an upload URL may PUT again between the check and the copy: the copy must be what was checked
+            const was = checked[i]!;
+            if (
+              !o ||
+              o.size !== was.size ||
+              o.httpMetadata?.contentType !== spec.mimeType ||
+              (o.version !== undefined && was.version !== undefined && o.version !== was.version)
+            )
+              throw fail("MEDIA_OBJECT_NOT_FOUND", `variant ${spec.role} of '${uploadGroupId}' changed during commit`);
+            await copy(spec, o);
           }
         }
         // The use case removes upload keys only after its SQL transaction is durable.
       } catch (error) {
-        const cleanup = await Promise.allSettled(out.map(v => bucket.delete(v.storageKey)));
+        // a body a put consumed is locked and its cancel is a no-op; every other opened body is released
+        await Promise.all(opened.map(cancel));
+        const cleanup = await Promise.allSettled(out.map(async v => bucket.delete(v.storageKey)));
         if (cleanup.some(r => r.status === "rejected"))
           throw fail("PARTIAL_FAILURE", "Some copied variants could not be removed. Retry the same upload group.", {
             cause: error,

@@ -233,7 +233,11 @@ export interface MediaStorage {
     readonly caption?: string;
     readonly now: number;
   }): Promise<MediaAsset>;
-  /** Idempotent. */
+  /**
+   * Idempotent. After a successful commit, the removal of its staged uploads may run after the response (when the
+   * request is wrapped in `withAuthTasks`), so it must not rely on request-scoped resources such as a transaction or a
+   * connection closed when the handler returns.
+   */
   deleteObject(args: { readonly storageKey: string }): Promise<void>;
   /**
    * A short-lived read URL for one committed object, valid for `expiresIn` seconds. Optional; a private storage
