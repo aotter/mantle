@@ -47,7 +47,7 @@ move, and never booting 0.2 against a 0.1.x database.
   or `ignore` changes it, so a host re-reads describe and re-pins.
 - Generate compares a `follow` or `ignore` join by stored type: an owner column is text whatever its declared `format`,
   so a `format: date` reference into one is refused (#2315).
-- A `format: geo` field in `indexes`, `uniqueIndexes` or `scope` is refused (`SCHEMA_INDEX_INVALID`): it is two
+- A `format: geo` field in `indexes`, `uniqueIndexes` or `scope` is refused: it is two
   columns, and such an index covered nothing (#2315).
 
 ### Upgrading to 0.2.3-alpha.12

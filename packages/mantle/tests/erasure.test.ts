@@ -551,19 +551,15 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
       }),
     ].join("\n---\n");
   // A geo field is two columns: it is never a unique key or a scope column, so no join reaches one.
-  expect((await refused(keyed({ type: "object", format: "geo" }))).join("\n")).toMatch(
-    /SCHEMA_INDEX_INVALID.*'code' is not an indexable scalar property/,
-  );
+  for (const type of ["object", "string"])
+    expect((await refused(keyed({ type, format: "geo" }))).join("\n")).toMatch(
+      /SCHEMA_INDEX_INVALID.*'code' is not an indexable scalar property/,
+    );
   expect(
     (
-      await refused(
-        keyed(
-          { type: "string", format: "geo" },
-          { scope: "code = auth.uid()", uniqueIndexes: undefined, indexes: [["code"]] },
-        ),
-      )
+      await refused(keyed({ type: "string", format: "geo" }, { scope: "code = auth.uid()", uniqueIndexes: undefined }))
     ).join("\n"),
-  ).toMatch(/scope column 'code' must be a required|'code' is not an indexable scalar property/);
+  ).toMatch(/scope column 'code' must be a required, non-nullable string property/);
   // A text reference into a date-formatted owner joins text to text.
   expect(
     await refused(
