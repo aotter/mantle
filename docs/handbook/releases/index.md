@@ -36,6 +36,8 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ### Upgrading to 0.2.3-alpha.13
 
+Pin the Mantle packages you use to `0.2.3-alpha.13` together and regenerate.
+
 **Breaking:**
 
 - Account erasure covers references (#2312,
