@@ -529,7 +529,7 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
   const cycles = (await refused(cycle)).join("\n");
   expect(cycles).toMatch(/SCHEMA_ERASURE_INVALID.*follow forms a cycle: a\.b -> b\.a -> a/);
   expect(cycles).toMatch(/follow forms a cycle: c\.c -> c/);
-  // Joins compare stored types: an owner column is text whatever its format, and a geo field has no single column.
+  // Joins compare stored types: an owner column is text whatever its declared format.
   const keyed = (key: Record<string, unknown>, parent: Record<string, unknown> = {}) =>
     [
       schema("accounts", {
@@ -550,9 +550,29 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
         },
       }),
     ].join("\n---\n");
-  expect((await refused(keyed({ type: "string", format: "geo" }))).join("\n")).toMatch(
-    /SCHEMA_ERASURE_INVALID.*'p' is a geo field/,
+  // A geo field is two columns: it is never a unique key or a scope column, so no join reaches one.
+  expect((await refused(keyed({ type: "object", format: "geo" }))).join("\n")).toMatch(
+    /SCHEMA_INDEX_INVALID.*'code' is not an indexable scalar property/,
   );
+  expect(
+    (
+      await refused(
+        keyed(
+          { type: "string", format: "geo" },
+          { scope: "code = auth.uid()", uniqueIndexes: undefined, indexes: [["code"]] },
+        ),
+      )
+    ).join("\n"),
+  ).toMatch(/scope column 'code' must be a required|'code' is not an indexable scalar property/);
+  // A text reference into a date-formatted owner joins text to text.
+  expect(
+    await refused(
+      keyed({ type: "string", format: "date" }, { scope: "code = auth.uid()" }).replace(
+        '"p":{"type":["string","null"],"format":"date"',
+        '"p":{"type":["string","null"]',
+      ),
+    ),
+  ).toEqual([]);
   for (const format of ["date", "date-time"])
     expect((await refused(keyed({ type: "string", format }, { scope: "code = auth.uid()" }))).join("\n")).toMatch(
       /SCHEMA_ERASURE_INVALID.*'p' stores (date|timestamptz), but 'accounts\.code' is text/,

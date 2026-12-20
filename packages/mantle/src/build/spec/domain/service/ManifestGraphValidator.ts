@@ -193,6 +193,12 @@ function checkMantleRefs(
   return out;
 }
 
+/** Column types as storage keeps them: an owner column is text whatever its declared format. */
+const storedTypes = (s: SchemaManifest, owner?: string): Record<string, string> => ({
+  ...fieldTypes(s.spec.schema),
+  ...(owner ? { [owner.toLowerCase()]: "text" } : {}),
+});
+
 /**
  * `erasure.follow` and `erasure.ignore` (ADR-0051): each field joins safely to a Schema whose erasure is `delete`: the
  * field it names identifies one entry as stored, and the reference and every partition pair store the same type.
@@ -219,8 +225,8 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
   for (const s of schemas) {
     const { follow = [], ignore = {} } = s.spec.erasure ?? {},
       name = s.metadata.name,
-      types = fieldTypes(s.spec.schema),
-      scope = template(s);
+      scope = template(s),
+      types = storedTypes(s, scope.owner);
     const fields = [
       ...follow.map((field, i) => [field, `/spec/erasure/follow/${i}`] as const),
       ...Object.keys(ignore).map(field => [field, `/spec/erasure/ignore/${pointerSegment(field)}`] as const),
@@ -235,13 +241,9 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
         continue;
       }
       const parent = template(target),
-        // storage keeps an owner column as text whatever its declared format
-        stored = (owner: string | undefined, of: Record<string, string>) => (column: string) =>
-          owner?.toLowerCase() === column.toLowerCase() ? "text" : (of[column.toLowerCase()] ?? "text"),
-        ownType = stored(scope.owner, types),
-        targetType = stored(parent.owner, fieldTypes(target.spec.schema)),
-        own = ownType(field),
-        type = ref.field === "id" ? "text" : targetType(ref.field);
+        targetTypes = storedTypes(target, parent.owner),
+        own = types[field.toLowerCase()],
+        type = ref.field === "id" ? "text" : targetTypes[ref.field.toLowerCase()];
       // Storage prefixes a scoped Schema's unique indexes with its scope columns it does not already hold: such a key is
       // unique per owner or partition, unless the referencing Schema pairs each partition column.
       const key = ref.field.toLowerCase(),
@@ -253,7 +255,9 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
       const pairs = parent.terms.flatMap(u =>
         scope.terms.filter(v => v.field === u.field).map(v => [u.column, v.column] as const),
       );
-      const mismatch = pairs.find(([p, c]) => targetType(p) !== ownType(c) || ownType(c) === "geo");
+      const mismatch = pairs.find(
+        ([p, c]) => (targetTypes[p.toLowerCase()] ?? "text") !== (types[c.toLowerCase()] ?? "text"),
+      );
       // checkMantleRefs reports a field that is no entry key at all
       if (ref.field !== "id" && !entryKeyFields(target).includes(ref.field)) continue;
       if (perOwner)
@@ -268,8 +272,6 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
           pointer,
           `'${field}' references '${ref.schema}.${ref.field}', which is unique per auth.user('${unpaired.field}') only; scope '${name}' by that field or reference id`,
         );
-      else if (own === "geo" || type === "geo")
-        fail(name, pointer, `'${field}' is a geo field, which has no single column to join on`);
       else if (own !== type)
         fail(name, pointer, `'${field}' stores ${own}, but '${ref.schema}.${ref.field}' is ${type}`);
       else if (mismatch)

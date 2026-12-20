@@ -260,6 +260,8 @@ export function schemaIndexDiagnosticCode(problem: SchemaIndexProblem, parserSha
 
 function scalarAffinity(rawProperty: unknown): SchemaIndexAffinity | null {
   if (!isRecord(rawProperty)) return null;
+  // a geo field is two columns (<field>_lat, <field>_lng): no single column to index
+  if (rawProperty["format"] === "geo") return null;
   if (rawProperty["nullable"] !== undefined && typeof rawProperty["nullable"] !== "boolean") {
     return null;
   }
