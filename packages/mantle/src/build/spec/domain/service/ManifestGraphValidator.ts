@@ -193,6 +193,12 @@ function checkMantleRefs(
   return out;
 }
 
+/** Column types as storage keeps them: an owner column is text whatever its declared format. */
+const storedTypes = (s: SchemaManifest, owner?: string): Record<string, string> => ({
+  ...fieldTypes(s.spec.schema),
+  ...(owner ? { [owner.toLowerCase()]: "text" } : {}),
+});
+
 /**
  * `erasure.follow` and `erasure.ignore` (ADR-0051): each field joins safely to a Schema whose erasure is `delete`: the
  * field it names identifies one entry as stored, and the reference and every partition pair store the same type.
@@ -219,8 +225,8 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
   for (const s of schemas) {
     const { follow = [], ignore = {} } = s.spec.erasure ?? {},
       name = s.metadata.name,
-      types = fieldTypes(s.spec.schema),
-      scope = template(s);
+      scope = template(s),
+      types = storedTypes(s, scope.owner);
     const fields = [
       ...follow.map((field, i) => [field, `/spec/erasure/follow/${i}`] as const),
       ...Object.keys(ignore).map(field => [field, `/spec/erasure/ignore/${pointerSegment(field)}`] as const),
@@ -235,7 +241,7 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
         continue;
       }
       const parent = template(target),
-        targetTypes = fieldTypes(target.spec.schema),
+        targetTypes = storedTypes(target, parent.owner),
         own = types[field.toLowerCase()],
         type = ref.field === "id" ? "text" : targetTypes[ref.field.toLowerCase()];
       // Storage prefixes a scoped Schema's unique indexes with its scope columns it does not already hold: such a key is

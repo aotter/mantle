@@ -172,6 +172,7 @@ export function validateSchemaSpec(
           : !["string", "integer", "number"].includes(property["type"] as string)) ||
         property["nullable"] === true ||
         property["oneOf"] !== undefined ||
+        property["format"] === "geo" ||
         !Array.isArray(schema["required"]) ||
         !schema["required"].includes(field)
       ) {

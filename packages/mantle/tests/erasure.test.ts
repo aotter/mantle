@@ -529,6 +529,50 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
   const cycles = (await refused(cycle)).join("\n");
   expect(cycles).toMatch(/SCHEMA_ERASURE_INVALID.*follow forms a cycle: a\.b -> b\.a -> a/);
   expect(cycles).toMatch(/follow forms a cycle: c\.c -> c/);
+  // Joins compare stored types: an owner column is text whatever its declared format.
+  const keyed = (key: Record<string, unknown>, parent: Record<string, unknown> = {}) =>
+    [
+      schema("accounts", {
+        title: "Accounts",
+        uniqueIndexes: [["code"]],
+        erasure: { action: "delete" },
+        ...parent,
+        schema: { type: "object", required: ["code"], properties: { code: key } },
+      }),
+      schema("notes", {
+        title: "Notes",
+        erasure: { action: "delete", follow: ["p"] },
+        schema: {
+          type: "object",
+          properties: {
+            p: { ...key, type: [key.type, "null"], "x-mantle-ref": { schema: "accounts", field: "code" } },
+          },
+        },
+      }),
+    ].join("\n---\n");
+  // A geo field is two columns: it is never a unique key or a scope column, so no join reaches one.
+  for (const type of ["object", "string"])
+    expect((await refused(keyed({ type, format: "geo" }))).join("\n")).toMatch(
+      /SCHEMA_INDEX_INVALID.*'code' is not an indexable scalar property/,
+    );
+  expect(
+    (
+      await refused(keyed({ type: "string", format: "geo" }, { scope: "code = auth.uid()", uniqueIndexes: undefined }))
+    ).join("\n"),
+  ).toMatch(/scope column 'code' must be a required, non-nullable string property/);
+  // A text reference into a date-formatted owner joins text to text.
+  expect(
+    await refused(
+      keyed({ type: "string", format: "date" }, { scope: "code = auth.uid()" }).replace(
+        '"p":{"type":["string","null"],"format":"date"',
+        '"p":{"type":["string","null"]',
+      ),
+    ),
+  ).toEqual([]);
+  for (const format of ["date", "date-time"])
+    expect((await refused(keyed({ type: "string", format }, { scope: "code = auth.uid()" }))).join("\n")).toMatch(
+      /SCHEMA_ERASURE_INVALID.*'p' stores (date|timestamptz), but 'accounts\.code' is text/,
+    );
   // The translation rule stands beside follow: a translation of a deleted entry declares delete.
   expect(
     (
