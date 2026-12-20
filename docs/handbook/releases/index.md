@@ -45,6 +45,8 @@ move, and never booting 0.2 against a 0.1.x database.
   after: an uncovered reference → list it in that Schema's `erasure.follow` (rows pointing at a deleted row get the
   Schema's action) or `erasure.ignore: { field: "reason" }`. An unchanged plan keeps its `planHash`; adding `follow`
   or `ignore` changes it, so a host re-reads describe and re-pins.
+- Generate refuses a `follow` or `ignore` field that joins on a `geo` field, or whose storage type differs from the
+  target's: an owner column is stored as text whatever its declared `format` (#2315).
 
 ### Upgrading to 0.2.3-alpha.12
 

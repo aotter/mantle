@@ -235,9 +235,13 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
         continue;
       }
       const parent = template(target),
-        targetTypes = fieldTypes(target.spec.schema),
-        own = types[field.toLowerCase()],
-        type = ref.field === "id" ? "text" : targetTypes[ref.field.toLowerCase()];
+        // storage keeps an owner column as text whatever its declared format
+        stored = (owner: string | undefined, of: Record<string, string>) => (column: string) =>
+          owner?.toLowerCase() === column.toLowerCase() ? "text" : (of[column.toLowerCase()] ?? "text"),
+        ownType = stored(scope.owner, types),
+        targetType = stored(parent.owner, fieldTypes(target.spec.schema)),
+        own = ownType(field),
+        type = ref.field === "id" ? "text" : targetType(ref.field);
       // Storage prefixes a scoped Schema's unique indexes with its scope columns it does not already hold: such a key is
       // unique per owner or partition, unless the referencing Schema pairs each partition column.
       const key = ref.field.toLowerCase(),
@@ -249,9 +253,7 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
       const pairs = parent.terms.flatMap(u =>
         scope.terms.filter(v => v.field === u.field).map(v => [u.column, v.column] as const),
       );
-      const mismatch = pairs.find(
-        ([p, c]) => (targetTypes[p.toLowerCase()] ?? "text") !== (types[c.toLowerCase()] ?? "text"),
-      );
+      const mismatch = pairs.find(([p, c]) => targetType(p) !== ownType(c) || ownType(c) === "geo");
       // checkMantleRefs reports a field that is no entry key at all
       if (ref.field !== "id" && !entryKeyFields(target).includes(ref.field)) continue;
       if (perOwner)
@@ -266,6 +268,8 @@ function checkErasureReferences(schemas: readonly SchemaManifest[], filePaths?: 
           pointer,
           `'${field}' references '${ref.schema}.${ref.field}', which is unique per auth.user('${unpaired.field}') only; scope '${name}' by that field or reference id`,
         );
+      else if (own === "geo" || type === "geo")
+        fail(name, pointer, `'${field}' is a geo field, which has no single column to join on`);
       else if (own !== type)
         fail(name, pointer, `'${field}' stores ${own}, but '${ref.schema}.${ref.field}' is ${type}`);
       else if (mismatch)

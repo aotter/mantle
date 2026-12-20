@@ -529,6 +529,36 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
   const cycles = (await refused(cycle)).join("\n");
   expect(cycles).toMatch(/SCHEMA_ERASURE_INVALID.*follow forms a cycle: a\.b -> b\.a -> a/);
   expect(cycles).toMatch(/follow forms a cycle: c\.c -> c/);
+  // Joins compare stored types: an owner column is text whatever its format, and a geo field has no single column.
+  const keyed = (key: Record<string, unknown>, parent: Record<string, unknown> = {}) =>
+    [
+      schema("accounts", {
+        title: "Accounts",
+        uniqueIndexes: [["code"]],
+        erasure: { action: "delete" },
+        ...parent,
+        schema: { type: "object", required: ["code"], properties: { code: key } },
+      }),
+      schema("notes", {
+        title: "Notes",
+        erasure: { action: "delete", follow: ["p"] },
+        schema: {
+          type: "object",
+          properties: { p: { ...key, type: [key.type, "null"], "x-mantle-ref": { schema: "accounts", field: "code" } } },
+        },
+      }),
+    ].join("\n---\n");
+  expect((await refused(keyed({ type: "string", format: "geo" }))).join("\n")).toMatch(
+    /SCHEMA_ERASURE_INVALID.*'p' is a geo field/,
+  );
+  for (const format of ["date", "date-time"])
+    expect(
+      (
+        await refused(
+          keyed({ type: "string", format }, { scope: "code = auth.uid()" }),
+        )
+      ).join("\n"),
+    ).toMatch(/SCHEMA_ERASURE_INVALID.*'p' stores (date|timestamptz), but 'accounts\.code' is text/);
   // The translation rule stands beside follow: a translation of a deleted entry declares delete.
   expect(
     (
