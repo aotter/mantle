@@ -544,7 +544,9 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
         erasure: { action: "delete", follow: ["p"] },
         schema: {
           type: "object",
-          properties: { p: { ...key, type: [key.type, "null"], "x-mantle-ref": { schema: "accounts", field: "code" } } },
+          properties: {
+            p: { ...key, type: [key.type, "null"], "x-mantle-ref": { schema: "accounts", field: "code" } },
+          },
         },
       }),
     ].join("\n---\n");
@@ -552,13 +554,9 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
     /SCHEMA_ERASURE_INVALID.*'p' is a geo field/,
   );
   for (const format of ["date", "date-time"])
-    expect(
-      (
-        await refused(
-          keyed({ type: "string", format }, { scope: "code = auth.uid()" }),
-        )
-      ).join("\n"),
-    ).toMatch(/SCHEMA_ERASURE_INVALID.*'p' stores (date|timestamptz), but 'accounts\.code' is text/);
+    expect((await refused(keyed({ type: "string", format }, { scope: "code = auth.uid()" }))).join("\n")).toMatch(
+      /SCHEMA_ERASURE_INVALID.*'p' stores (date|timestamptz), but 'accounts\.code' is text/,
+    );
   // The translation rule stands beside follow: a translation of a deleted entry declares delete.
   expect(
     (
