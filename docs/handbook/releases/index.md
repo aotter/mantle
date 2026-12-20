@@ -36,9 +36,11 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ### Upgrading to 0.2.3-alpha.13
 
+Pin the Mantle packages you use to `0.2.3-alpha.13` together and regenerate.
+
 **Breaking:**
 
-- Account erasure covers references (#2312,
+- Account erasure covers references (#2313, issue #2312,
   [ADR-0051](https://github.com/aotter/mantle/blob/v0.2.3-alpha.13/docs/adr/0051-account-erasure.md)). An app whose Schemas all
   declare `erasure` but that has an `x-mantle-ref` from a `delete` or `detach` Schema into a `delete` Schema loses
   erasure after regenerating (no `erasure` in describe, no `eraseSubject`; generate warns per reference). Before →
