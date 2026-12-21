@@ -141,8 +141,9 @@ missing decision is an error rather than a default, and that coverage is a reach
    `follow` or `ignore`. Each one missing gets a generate warning naming the field and both choices, and the
    application offers no erasure, as for a Schema without `erasure`. Applications with uncovered references lose
    erasure on upgrade until they declare them.
-9. **Plan and execution.** Each plan entry adds `follow: [{ field, schema, column, partition? }]` and `ignore`, emitted
-   only when declared, so an unchanged plan keeps its `planHash`; an edge or partition change changes it. Generate
+9. **Plan and execution.** Each plan entry adds `follow: [{ field, schema, column, partition? }]` and
+   `ignore: [{ field, schema, column, partition?, reason }]` (an ignored edge is published like a followed one, so
+   retargeting it changes the hash, #2316), emitted only when declared, so an unchanged plan keeps its `planHash`; an edge or partition change changes it. Generate
    compiles each deleted-row predicate as a recursive `EXISTS` used by both the count and the write, runs a Schema
    before the Schemas it follows, and refuses, on every target, a plan whose predicates follow more than 16
    references deep or through more than 300 reference and partition comparisons, or whose statements exceed 100 KB

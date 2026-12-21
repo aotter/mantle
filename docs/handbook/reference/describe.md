@@ -55,8 +55,8 @@ The schemaVersion 1 report contains:
   1, planHash, schemas: [{ schema, action, columns, anonymize?, reason?, follow?, ignore? }] }`, ordered by Schema name.
   `columns` names the columns that hold the subject (the scope owner column, if any, and `author_id`); `anonymize` lists
   storage columns. Each `follow` entry is `{ field, schema, column, partition? }`: this Schema's `field` holds `column`
-  of a `schema` row, and `partition` lists the `[parent, child]` scope columns that must match. `ignore` maps a field
-  to its reason. `planHash`
+  of a `schema` row, and `partition` lists the `[parent, child]` scope columns that must match. Each `ignore` entry is
+  the same edge with its `reason`: `{ field, schema, column, partition?, reason }`. `planHash`
   is what a host pins in the [host erasure contract](../guides/account-erasure.md#host-erasure-contract); `diffApp`
   reports a change to it as `{ id: "erasure", field: "planHash" }`. It never enters `targets` or `targetHash`.
 

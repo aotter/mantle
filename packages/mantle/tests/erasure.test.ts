@@ -400,9 +400,9 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
     { field: "request", schema: "requests", column: "code" },
     { field: "ticket", schema: "tickets", column: "id" },
   ]);
-  expect(plan.schemas.find(s => s.schema === "request_notes")!.ignore).toEqual({
-    ticket: "The ticket link does not decide erasure.",
-  });
+  expect(plan.schemas.find(s => s.schema === "request_notes")!.ignore).toEqual([
+    { field: "ticket", schema: "tickets", column: "id", reason: "The ticket link does not decide erasure." },
+  ]);
   // An edge change is a plan change a pinned host sees.
   const ignored = await describe(
     followManifest.replace(
@@ -414,6 +414,17 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
   expect(diffApp(base.report, ignored.report)).toContainEqual(
     expect.objectContaining({ id: "erasure", field: "planHash", direction: "changed" }),
   );
+  // Retargeting an ignored reference erases the same rows, but changes the hash (#2316).
+  const retargeted = await describe(
+    followManifest.replace(
+      '"ticket":{"type":["string","null"],"x-mantle-ref":"tickets"},"body"',
+      '"ticket":{"type":["string","null"],"x-mantle-ref":"requests"},"body"',
+    ),
+  );
+  expect(retargeted.report.erasure!.schemas.find(s => s.schema === "request_notes")!.ignore).toEqual([
+    { field: "ticket", schema: "requests", column: "id", reason: "The ticket link does not decide erasure." },
+  ]);
+  expect(retargeted.report.erasure!.planHash).not.toBe(plan.planHash);
   // A partition change alone changes which rows are erased, and the hash.
   const partitioned = (column: string) =>
     followManifest
