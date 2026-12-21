@@ -1501,8 +1501,8 @@ export async function compileLinkedPlan(
   for (const [key, s] of Object.entries(schemas)) {
     const e = erasure[key];
     if (!e || !s.transitionChecks?.length) continue;
-    // each way erasure updates a row: its own (author_id), through a followed reference, or as a co-author of a
-    // deleted owner's Schema (author_id only)
+    // each way erasure updates a row: its own (author_id), through a followed reference, both at once, or as a
+    // co-author of a deleted owner's Schema (author_id only)
     const writes: [how: string, cleared: string[]][] =
       e.action === "detach"
         ? [
@@ -1511,6 +1511,15 @@ export async function compileLinkedPlan(
               `clears '${column}' on rows that follow it`,
               [column, ...(e.anonymize ?? [])],
             ]),
+            // one UPDATE: a row matched more than one way gets the union
+            ...(e.follow?.length
+              ? [
+                  [
+                    "detaches, in one UPDATE, a row the subject wrote that also follows every followed field",
+                    ["author_id", ...e.follow, ...(e.anonymize ?? [])],
+                  ] as [string, string[]],
+                ]
+              : []),
           ]
         : e.action === "delete" && s.scope
           ? [["clears author_id on rows the subject wrote for other owners", ["author_id"]]]

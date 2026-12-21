@@ -918,6 +918,7 @@ test("a transition check erasure's NULLs can never satisfy is refused at generat
     ["NEW.comment = OLD.comment", "comment"],
     ["NEW.request IS NOT NULL AND NEW.rating >= 0", "request"],
     ["coalesce(NEW.ticket, NEW.comment) = OLD.ticket", "ticket"],
+    ["NEW.author_id IS NOT NULL OR NEW.request IS NOT NULL", "author_id"],
   ] as const)
     expect((await refused(withCheck(when))).join("\n")).toMatch(
       new RegExp(`SCHEMA_ERASURE_INVALID .*'reviews'.*transitionCheck 'fixed' can never hold.*${cleared}`),
