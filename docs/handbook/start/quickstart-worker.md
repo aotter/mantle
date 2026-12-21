@@ -14,7 +14,7 @@ pnpm install
 `init` pins every Mantle package in `package.json` to the selected version, and `pnpm exec mantle help` prints that
 version's handbook. See [Releases](../releases/index.md) for other published versions.
 
-`init` writes the app once, with `src/index.ts` as its entry: email-code sign-in with `admin` and `user` roles, Admin at
+`init` writes the app once, with `src/index.ts` as its entry: email and password sign-in with `admin` and `user` roles, Admin at
 `/admin`, MCP at `/mcp` and `/mcp/admin`, generated REST, a member `/sign-in` page and the local acceptance kit. It writes
 no visitor pages, so `/`, `/sitemap.xml`, `/robots.txt` and `/llms.txt` return 404 until you add them in `src/routes.ts`
 ([public pages](../guides/public-pages.md)).
@@ -96,26 +96,34 @@ pnpm check      # generate --check, wrangler types --check and tsc
 ```sh
 cp .dev.vars.example .dev.vars
 pnpm db:init    # applies generated/schema.sql to the empty local D1
-pnpm dev        # http://127.0.0.1:8787; one-time sign-in codes print to this log
+pnpm dev        # http://127.0.0.1:8787
 ```
 
-In `.dev.vars`, set `ADMIN_EMAIL` to your address and `BETTER_AUTH_SECRET` to a random value (for example
-`openssl rand -hex 32`). The first verified sign-in with `ADMIN_EMAIL` becomes the admin. Never deploy these values.
+In `.dev.vars`, set `BETTER_AUTH_SECRET` to a random value (for example `openssl rand -hex 32`). Never deploy these
+values.
 
 ## Sign in
 
-Open `http://127.0.0.1:8787/admin`, enter `ADMIN_EMAIL`, and type the code from the `pnpm dev` log
-(`you@example.com: one-time code is 123456`). Admin lists **Tickets**.
+The app signs in with email and password, and nobody is an admin until you name them by user id. (An app made by
+0.2.2 or earlier signs in with an email code printed in the `pnpm dev` log instead; its `README.md` has the steps.)
+
+1. Open `http://127.0.0.1:8787/admin`, choose **Create an account**, and sign up (a password of 12 characters or
+   more). Admin says the account has no access yet.
+2. Open `http://127.0.0.1:8787/api/auth/get-session` and copy `user.id`.
+3. In `.dev.vars`, set `ADMIN_USER_IDS` to that id, then stop `pnpm dev` and start it again.
+
+Reload `/admin`: it lists **Tickets**. A deployment names its admins the same way, in `wrangler.jsonc`
+([the first admin](../cloudflare/sign-in-methods.md#the-first-admin)).
 
 The same sign-in from a terminal, then a call to the admin Procedure and the public View:
 
 ```sh
 O=http://127.0.0.1:8787
 curl -c jar -H 'content-type: application/json' -H "origin: $O" \
-  -d '{"email":"you@example.com","type":"sign-in"}' $O/api/auth/email-otp/send-verification-otp
-CODE=123456   # from the pnpm dev log
+  -d '{"email":"you@example.com","password":"a-long-local-password","name":"you"}' $O/api/auth/sign-up/email
+# put the answer's user.id in .dev.vars as ADMIN_USER_IDS and restart pnpm dev (skip when it is already there)
 curl -c jar -b jar -H 'content-type: application/json' -H "origin: $O" \
-  -d "{\"email\":\"you@example.com\",\"otp\":\"$CODE\"}" $O/api/auth/sign-in/email-otp
+  -d '{"email":"you@example.com","password":"a-long-local-password"}' $O/api/auth/sign-in/email
 curl -b jar -H "origin: $O" $O/admin/api/me
 curl -b jar -H 'content-type: application/json' -H "origin: $O" \
   -d '{"subject":"Printer is jammed"}' $O/admin/api/operations/open-ticket
@@ -130,8 +138,8 @@ curl "$O/api/views/tickets-by-state?ticketState=open"
 Add Schemas, Views, Procedures and Triggers as more files in `manifests/` ([four atoms](../concepts/four-atoms.md);
 patterns in `mantle help examples`), then `pnpm generate`. Visitor pages, webhooks and callbacks go in `src/routes.ts`.
 The app's `README.md` covers handlers, seed data, `pnpm smoke` and `pnpm accept`. Before deploying, choose how users
-sign in ([email code, GitHub, or email and password](../cloudflare/sign-in-methods.md)): the console code sender works
-only locally. Then follow [before the first deploy](../cloudflare/deploy-and-operate.md#before-the-first-deploy).
+sign in ([email and password, email code, GitHub and more](../cloudflare/sign-in-methods.md)): passwords need Workers
+Paid and prove no address. Then follow [before the first deploy](../cloudflare/deploy-and-operate.md#before-the-first-deploy).
 
 ## Without init: mount generated REST in your own Worker
 

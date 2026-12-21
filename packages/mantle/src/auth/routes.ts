@@ -15,6 +15,8 @@ export interface AuthRoutesOptions {
     | { readonly kind: "social"; readonly provider: string }
     | { readonly kind: "oauth"; readonly providerId: string; readonly displayName?: string }
     | { readonly kind: "email-otp" | "magic-link" | "passkey" }
+    /** Better Auth's `emailAndPassword`; `signUp: false` when it sets `disableSignUp` (Admin then offers no sign-up). */
+    | { readonly kind: "email-password"; readonly signUp?: boolean }
   )[];
   readonly connectedAppsPage?: string;
   // Application seam: applications depend on this. Do not remove or narrow it because Core has no internal use (CONTRIBUTING.md, "Application seams").

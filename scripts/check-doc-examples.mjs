@@ -19,7 +19,6 @@ const HANDBOOK = [
   "guides/sql-patterns.md",
   "guides/revisions.md",
   "cloudflare/postgres-hyperdrive.md",
-  "cloudflare/sign-in-methods.md",
   "cloudflare/deploy-and-operate.md",
   "guides/migrations.md",
   "guides/account-erasure.md",
@@ -31,9 +30,7 @@ for (const page of nativePages) {
   const blocks = [...source.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map(match => match[1]);
   if (
     !blocks.some(block => block.includes("apiVersion: cms.mantle.aotter.net/v2")) &&
-    !["postgres-adapters.md", "email.md", "postgres-hyperdrive.md", "sign-in-methods.md"].some(name =>
-      page.endsWith("/" + name),
-    )
+    !["postgres-adapters.md", "email.md", "postgres-hyperdrive.md"].some(name => page.endsWith("/" + name))
   )
     throw new Error(`${page}: no v2 manifest block`);
   const project = mkdtempSync(join(tmpdir(), "mantle-native-docs-"));

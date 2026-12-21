@@ -8,11 +8,13 @@
     "global_fetch_strictly_public",
     "enable_request_signal"
   ],
+  "vars": {
+    "ADMIN_USER_IDS": ""
+  },
   "secrets": {
     "required": [
       "BETTER_AUTH_SECRET",
-      "PUBLIC_ORIGIN",
-      "ADMIN_EMAIL"
+      "PUBLIC_ORIGIN"
     ]
   },
   "observability": {

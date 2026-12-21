@@ -54,11 +54,7 @@ export default {
 edit(
   "src/auth.ts",
   "import { d1Adapter } from",
-  "import { postgresAdapter } from",
-  "import { d1BootstrapAdmin } from",
-  'import { requestDb } from "./db.js";\nimport { postgresBootstrapAdmin } from',
-  "d1BootstrapAdmin(env.DB,",
-  "postgresBootstrapAdmin(requestDb,",
+  'import { requestDb } from "./db.js";\nimport { postgresAdapter } from',
   "d1Adapter(env.DB)",
   "postgresAdapter(requestDb)",
 );

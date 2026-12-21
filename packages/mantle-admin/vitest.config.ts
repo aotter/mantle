@@ -10,6 +10,7 @@ const browserAll = [
   "test/media-picker-browser.test.ts",
   "test/custom-admin-browser.test.ts",
   "test/sign-in-slot-browser.test.ts",
+  "test/email-password-browser.test.ts",
   "test/frontend-mcp-app-browser.test.ts",
   "test/nav-browser.test.ts",
   "admin/test/preview-boundary.test.ts",

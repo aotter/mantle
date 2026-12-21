@@ -139,7 +139,7 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
     assert.equal(applied.status, 0, applied.stdout + applied.stderr);
   }
   const [devCmd, devArgs] = wranglerCommand(["dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", "0", "--persist-to", state, "--test-scheduled",
-    "--var", `PUBLIC_ORIGIN:${origin}`, "--var", `ADMIN_EMAIL:${owner}`, "--var", "BETTER_AUTH_SECRET:local-smoke-secret-0123456789abcdef", ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])]);
+    "--var", `PUBLIC_ORIGIN:${origin}`, "--var", `ADMIN_EMAIL:${owner}` /* email-otp apps */, "--var", "BETTER_AUTH_SECRET:local-smoke-secret-0123456789abcdef", ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])]);
   const wrangler = spawn(devCmd, devArgs,
   // its own process group: a parent wrapper does not pass a signal on to wrangler and workerd
   { cwd: appDir, env: { ...env, CI: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -147,9 +147,10 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
   wrangler.stdout.on("data", chunk => { logs += chunk; });
   wrangler.stderr.on("data", chunk => { logs += chunk; });
 
-  // Better Auth limits OTP requests to 3 per minute per IP: each signed-in user gets its own client IP.
-  const ips = new Map();
-  const ipOf = email => ips.get(email) ?? (ips.set(email, `203.0.113.${ips.size + 1}`), ips.get(email));
+  // Better Auth limits sign-in requests per IP (3 per 10 seconds for passwords, 3 per minute for email codes): each
+  // signIn() comes from its own client IP.
+  let signIns = 0;
+  const nextIp = () => (signIns++, `198.51.${100 + (signIns >> 8)}.${signIns & 255}`);
   const unstated = []; // responses the Worker sent without Cache-Control
   /** method, path, { cookie, body, ip, headers } -> { status, body, headers } */
   const call = async (method, path, { cookie, body, ip, headers = {} } = {}) => {
@@ -167,9 +168,29 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
     const text = await response.text(), data = text.split("\n").find(line => line.startsWith("data:"));
     return { status: response.status, body: data ? JSON.parse(data.slice(5)) : text ? JSON.parse(text) : null };
   };
-  /** Console email OTP: request a code, read it from the wrangler log, sign in; returns the cookie header. */
+  /**
+   * Sign in and return the cookie header. Asks the app which method it serves (GET /api/auth/methods):
+   * - email-password: creates the account on first use (password derived from the email), then signs in. The owner is
+   *   made an admin by setting its role in the database, a test-only shortcut: a deployment names its admins in
+   *   ADMIN_USER_IDS.
+   * - email-otp: requests a code, reads it from the wrangler log (ConsoleEmailSender), signs in. ADMIN_EMAIL (set above)
+   *   names the owner.
+   */
+  let methods;
   const signIn = async email => {
-    const before = logs.length, ip = ipOf(email);
+    methods ??= (await call("GET", "/api/auth/methods")).body?.methods?.map(method => method.kind) ?? [];
+    const ip = nextIp();
+    if (methods.includes("email-password")) {
+      const password = `smoke-password-${email}`;
+      const created = await call("POST", "/api/auth/sign-up/email", { body: { email, password, name: email.split("@")[0] }, ip });
+      assert.ok(created.status === 200 || created.status === 422, `sign-up ${email}: ${created.status} ${JSON.stringify(created.body)}`);
+      if (created.status === 200 && email === owner) await sql(`UPDATE "user" SET role = 'admin' WHERE email = '${owner}'`);
+      const signed = await call("POST", "/api/auth/sign-in/email", { body: { email, password }, ip });
+      assert.equal(signed.status, 200, JSON.stringify(signed.body));
+      return signed.headers.getSetCookie().map(c => c.split(";")[0]).join("; ");
+    }
+    assert.ok(methods.includes("email-otp"), `no sign-in method the smoke kit knows: ${methods.join(", ")}`);
+    const before = logs.length;
     assert.equal((await call("POST", "/api/auth/email-otp/send-verification-otp", { body: { email, type: "sign-in" }, ip })).status, 200);
     let code;
     for (let i = 0; i < 40 && !code; i++) {
