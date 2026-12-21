@@ -386,6 +386,16 @@ function MethodSection({
           onSignedIn={onSignedIn}
         />
       );
+    case "email-password":
+      return (
+        <EmailPasswordSection
+          returnTo={returnTo}
+          oauthQuery={oauthQuery}
+          emailAutoComplete={emailAutoComplete}
+          signUp={method.signUp !== false}
+          onSignedIn={onSignedIn}
+        />
+      );
     case "passkey":
       // Listed for the `SignIn` slot: Admin ships no passkey sign-in of its own; the application renders it.
       return null;
@@ -562,6 +572,150 @@ function EmailOtpSection({
         onSignedIn(data.url ?? returnTo);
       }}
     />
+  );
+}
+
+type PasswordText =
+  | "body"
+  | "signUpBody"
+  | "emailLabel"
+  | "emailPlaceholder"
+  | "passwordLabel"
+  | "signInButton"
+  | "signUpButton"
+  | "toSignUp"
+  | "toSignIn"
+  | "signInFailed"
+  | "signUpFailed"
+  | "taken"
+  | "refused"
+  | "tooMany";
+/**
+ * Better Auth's `emailAndPassword`: sign in, or create an account when sign-up is open. Better Auth checks the password
+ * and its length; a failure keeps the reason generic, except too many attempts and a taken address on sign-up.
+ */
+function EmailPasswordSection({
+  returnTo,
+  oauthQuery,
+  emailAutoComplete,
+  signUp,
+  onSignedIn,
+}: {
+  returnTo: string;
+  oauthQuery?: string;
+  emailAutoComplete: string;
+  signUp: boolean;
+  onSignedIn: (next: string) => void;
+}): React.ReactElement {
+  const { language } = usePreferences();
+  const [mode, setMode] = React.useState<"sign-in" | "sign-up">("sign-in");
+  const [email, setEmail] = React.useState("");
+  const [password, setPassword] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const key = (name: PasswordText) => `auth.signIn.method.email-password.${name}` as const;
+
+  const submit = (e: React.FormEvent): void => {
+    e.preventDefault();
+    if (!email || !password) return;
+    setBusy(true);
+    setError(null);
+    void (async () => {
+      try {
+        const res = await fetch(`${AUTH_BASE}/${mode}/email`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email,
+            password,
+            ...(mode === "sign-up" ? { name: email.split("@")[0] } : {}),
+            // An MCP connector's sign-in continues its OAuth authorization: Better Auth answers with that URL.
+            ...(oauthQuery ? { oauth_query: oauthQuery } : {}),
+          }),
+        });
+        if (!res.ok) {
+          setError(
+            t(
+              language,
+              key(
+                res.status === 429
+                  ? "tooMany"
+                  : mode === "sign-in"
+                    ? "signInFailed"
+                    : res.status === 422
+                      ? "taken"
+                      : res.status === 403
+                        ? "refused"
+                        : "signUpFailed",
+              ),
+            ),
+          );
+          return;
+        }
+        const data = (await res.json()) as { url?: string };
+        onSignedIn(data.url ?? returnTo);
+      } catch {
+        setError(t(language, "auth.signIn.requestFailed"));
+      } finally {
+        setBusy(false);
+      }
+    })();
+  };
+
+  return (
+    <div className={SECTION_DIVIDED}>
+      <p className="mb-2 text-sm text-muted-foreground">
+        {t(language, key(mode === "sign-in" ? "body" : "signUpBody"))}
+      </p>
+      <form onSubmit={submit} className="space-y-2">
+        <label htmlFor="signin-password-email" className="sr-only">
+          {t(language, key("emailLabel"))}
+        </label>
+        <Input
+          id="signin-password-email"
+          type="email"
+          value={email}
+          onChange={e => setEmail(e.currentTarget.value)}
+          placeholder={t(language, key("emailPlaceholder"))}
+          required
+          autoComplete={emailAutoComplete}
+        />
+        <label htmlFor="signin-password" className="sr-only">
+          {t(language, key("passwordLabel"))}
+        </label>
+        <Input
+          id="signin-password"
+          type="password"
+          value={password}
+          onChange={e => setPassword(e.currentTarget.value)}
+          placeholder={t(language, key("passwordLabel"))}
+          required
+          maxLength={128}
+          autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
+        />
+        <SignInButton type="submit" className="w-full" busy={busy} disabled={!email || !password}>
+          {t(language, key(mode === "sign-in" ? "signInButton" : "signUpButton"))}
+        </SignInButton>
+      </form>
+      {signUp ? (
+        <button
+          type="button"
+          onClick={() => {
+            setMode(mode === "sign-in" ? "sign-up" : "sign-in");
+            setError(null);
+          }}
+          className="mt-2 text-xs text-muted-foreground underline-offset-2 hover:underline"
+        >
+          {t(language, key(mode === "sign-in" ? "toSignUp" : "toSignIn"))}
+        </button>
+      ) : null}
+      {error ? (
+        <p className="mt-2 text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

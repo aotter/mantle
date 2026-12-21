@@ -1,6 +1,6 @@
 // Independent acceptance setup (mantle help agent-workflow-acceptance): hands each role to a fresh evaluator without a credential.
 //   node accept.mjs [--fixtures fixtures.mjs] [--user member@example.test] [--open]
-//     Starts the app on a fresh local D1 (schema.sql, then seed.sql), signs the admin in with email OTP, runs the optional
+//     Starts the app on a fresh local D1 (schema.sql, then seed.sql), signs the admin in (smoke-kit signIn), runs the optional
 //     fixtures module (default export async ({ call, mcp, signIn, sql, sessions, user }) => {...}: realistic records through
 //     the app's own REST/MCP as real users, e.g. other members' orders and more than one page), signs the user in, then
 //     serves one local proxy per role that adds that role's session to every request. Give an evaluator only its role's URL
@@ -8,7 +8,7 @@
 //     MCP at <proxy>/mcp (user) or <proxy>/mcp/admin (admin), Admin at <proxy>/admin, pages and REST at <proxy>/.
 //     The proxy refuses /api/auth/* so the evaluator cannot sign out, sign in or mint credentials. Ctrl-C stops everything.
 //     --open also opens the signed-in admin's Developer UI (<admin proxy>/admin/dev) in the default browser, so a person
-//     sees the app's wiring without a one-time code; the app keeps rebuilding on every change under src/ and generated/.
+//     sees the app's wiring without signing in; the app keeps rebuilding on every change under src/ and generated/.
 //   node accept.mjs mcp <endpoint> [tool [json-arguments]]
 //     A minimal MCP client for an evaluator without one: lists the tools, or calls one and prints the raw result.
 import { spawn } from "node:child_process";

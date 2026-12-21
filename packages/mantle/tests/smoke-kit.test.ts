@@ -233,12 +233,17 @@ test("#2159: smoke-kit resolves local wrangler via wrangler/package.json before 
   expect(source).not.toContain('execFile)("pnpm"');
 });
 
-test("deploy templates ship app-shell's smoke kit and auth files unchanged", async () => {
+// The deploy templates pin the published packages, so they keep the email-code sign-in that release serves until
+// they move to a release with email and password; club-events keeps it too (its sign-up list needs proven addresses).
+test("deploy templates ship app-shell's smoke kit, and one set of email-code auth files", async () => {
   const { readFile } = await import("node:fs/promises");
   const read = (path: string) => readFile(new URL(`../../../docs/examples/${path}`, import.meta.url), "utf8");
-  for (const file of ["smoke-kit.mjs", "src/auth.ts", "src/service.ts", "src/sign-in.ts"]) {
-    const shell = await read(`app-shell/${file}`);
-    for (const template of ["purchasing", "mcp-backoffice", "inventory-shop"])
-      expect([template, file, (await read(`${template}/${file}`)) === shell]).toEqual([template, file, true]);
+  const shell = await read("app-shell/smoke-kit.mjs");
+  for (const template of ["purchasing", "mcp-backoffice", "inventory-shop"])
+    expect([template, (await read(`${template}/smoke-kit.mjs`)) === shell]).toEqual([template, true]);
+  for (const file of ["src/auth.ts", "src/service.ts", "src/sign-in.ts"]) {
+    const codes = await read(`mcp-backoffice/${file}`);
+    for (const example of ["purchasing", "inventory-shop", "club-events"])
+      expect([example, file, (await read(`${example}/${file}`)) === codes]).toEqual([example, file, true]);
   }
 });

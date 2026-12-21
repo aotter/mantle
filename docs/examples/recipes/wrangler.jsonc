@@ -10,8 +10,7 @@
   "secrets": {
     "required": [
       "BETTER_AUTH_SECRET",
-      "PUBLIC_ORIGIN",
-      "ADMIN_EMAIL"
+      "PUBLIC_ORIGIN"
     ]
   },
   "observability": {
@@ -40,6 +39,7 @@
     }
   ],
   "vars": {
+    "ADMIN_USER_IDS": "",
     "MEDIA_PUBLIC_BASE": "https://media.example.com",
     "MEDIA_S3_ENDPOINT": "https://mantle-app-media.ACCOUNT_ID.r2.cloudflarestorage.com"
   },

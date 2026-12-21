@@ -109,6 +109,7 @@ export interface HomeProps {
 /** A sign-in method as `GET <auth>/methods` lists it (`authRoutes` `methods`). */
 export type SignInMethod =
   | { readonly kind: "email-otp" }
+  | { readonly kind: "email-password"; readonly signUp?: boolean }
   | { readonly kind: "magic-link" }
   | { readonly kind: "passkey" }
   | { readonly kind: "social"; readonly provider: string }

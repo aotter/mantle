@@ -28,6 +28,11 @@ is needed. See [Purchasing](../purchasing/README.md) for a custom Admin page usi
   Schema check; no View or Trigger exposes it). `src/signup.ts` replaces the shell's allow-all `allowSignUp` with a
   Store lookup as a system caller, so any other email gets 403 at sign-in and no account. To invite another officer
   through Admin, list their email in `members` first.
+- **Email codes instead of passwords**: an email allowlist only means something when sign-in proves the address, so
+  club-events keeps Better Auth's email OTP rather than the shell's email and password: its `src/auth.ts`,
+  `src/service.ts`, `src/sign-in.ts`, `wrangler.jsonc` and `worker-configuration.d.ts` replace the shell's, and
+  `ADMIN_EMAIL`'s first sign-in becomes the first officer. `mantle help cloudflare/sign-in-methods` has this recipe;
+  replace the console sender in `src/auth.ts` with a real one before deploying.
 - **An event with its attendees in one read**: the admin View `event-roster` returns each event with an `attendees`
   JSON array built by `json_group_array(json_set('{}', ...))` in a correlated subquery, so an event nobody joined has
   `[]`. PostgreSQL writes it with `jsonb_agg(jsonb_build_object(...))`; see `mantle help sql-patterns`.
