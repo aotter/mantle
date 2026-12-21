@@ -8,7 +8,7 @@ import type { LoweringScope, PolicyLowering } from "../core/sql/policy.js";
 import { encodeNumeric, decodeNumeric, isoDate, isoTimestamptz } from "../d1/codec.js";
 import { parseNumeric } from "../spec/domain/index.js";
 import { pgType } from "./codec.js";
-import { sql, strConst, argOf, haversine, type Arg } from "../core/sql/lowering.js";
+import { sql, strConst, haversine, nearBox } from "../core/sql/lowering.js";
 import { searchLike } from "../../kernel/search.js";
 
 const fn = (f: string, args: N[], extra: Record<string, unknown> = {}): N => ({
@@ -136,17 +136,10 @@ export function pgLowering(timeZone: string): PolicyLowering {
           scope.seen("near");
           // ponytail: the box D1 reads from its R*Tree, here a plain range over the two columns; a GiST index is the upgrade
           const meters = Number(args[3]!.A_Const.ival?.ival ?? args[3]!.A_Const.fval?.fval);
-          const b = (box: string) =>
-            scope.param({ k: "dialect", box, lat: argOf(latN!, scope), lng: argOf(lngN!, scope), meters });
+          const box = nearBox("least", meters);
           return sql(
-            `${la} BETWEEN __b0 AND __b1 AND ${ln} BETWEEN __b2 AND __b3 AND ${haversine("least", la, ln)} <= ${meters}`,
-            {
-              ...sub,
-              __b0: b("minLat"),
-              __b1: b("maxLat"),
-              __b2: b("minLng"),
-              __b3: b("maxLng"),
-            },
+            `${la} BETWEEN ${box.minLat} AND ${box.maxLat} AND ${ln} BETWEEN ${box.minLng} AND ${box.maxLng} AND ${haversine("least", la, ln)} <= ${meters}`,
+            sub,
           );
         }
       }

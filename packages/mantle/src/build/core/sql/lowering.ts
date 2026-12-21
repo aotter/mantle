@@ -1,7 +1,5 @@
 /** Shared SQL templates and bind facts used by the two native lowerings. */
 import type { SqlNode as N } from "../../spec/domain/index.js";
-import type { LoweringScope } from "./policy.js";
-export type Arg = { input: string; type: string } | { const: number };
 const TOKEN = /"(?:[^"]|"")*"|'(?:[^']|'')*'|__\w+/g;
 export function sql(text: string, subst: Record<string, N> = {}): N {
   const parts: (string | N)[] = [];
@@ -20,11 +18,23 @@ export function sql(text: string, subst: Record<string, N> = {}): N {
 }
 
 export const strConst = (n: N | undefined) => n?.A_Const?.sval?.sval as string | undefined;
-export const argOf = (n: N, scope: LoweringScope): Arg => {
-  const k = n.ColumnRef?.fields?.length === 2 ? n.ColumnRef.fields[1].String.sval : undefined;
-  if (k) return { input: k, type: scope.inputs[k]! };
-  return { const: Number(n.A_Const?.ival?.ival ?? n.A_Const?.fval?.fval) };
-};
 
+/**
+ * The latitude and longitude box that holds every point within `meters` of (__lat, __lng), on the sphere `haversine`
+ * measures with: what near() reads from an index before the exact distance. Padded by 0.0001° (about 11 m) so a float32
+ * R*Tree's rounding never drops a point at the edge; a circle that reaches a pole takes every longitude. ponytail: a
+ * circle across the antimeridian misses the far side's points; split the box in two when an app needs it.
+ */
+export const nearBox = (min: "min" | "least", meters: number) => {
+  const arc = `(${meters} / 6371008.8)`;
+  const dLat = `(degrees(${arc}) + 0.0001)`;
+  const dLng = `(CASE WHEN abs(__lat) + degrees(${arc}) >= 90 THEN 360 ELSE degrees(asin(${min}(1.0, sin(${arc}) / cos(radians(__lat))))) + 0.0001 END)`;
+  return {
+    minLat: `(__lat - ${dLat})`,
+    maxLat: `(__lat + ${dLat})`,
+    minLng: `(__lng - ${dLng})`,
+    maxLng: `(__lng + ${dLng})`,
+  };
+};
 export const haversine = (min: "min" | "least", lat1: string, lng1: string) =>
   `(2 * 6371008.8 * asin(${min}(1.0, sqrt(sin(radians(__lat - ${lat1}) / 2) * sin(radians(__lat - ${lat1}) / 2) + cos(radians(${lat1})) * cos(radians(__lat)) * sin(radians(__lng - ${lng1}) / 2) * sin(radians(__lng - ${lng1}) / 2)))))`;

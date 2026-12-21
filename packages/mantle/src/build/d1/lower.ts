@@ -13,11 +13,8 @@ import {
 import { S, num, ref as col, target as res } from "../core/sql/ast.js";
 import type { PolicyLowering, LoweringScope } from "../core/sql/policy.js";
 import { encodeDate, encodeNumeric, encodeTimestamptz, sqliteType } from "./codec.js";
-import { sql, strConst, argOf, haversine, type Arg } from "../core/sql/lowering.js";
+import { sql, strConst, haversine, nearBox } from "../core/sql/lowering.js";
 import { searchLike } from "../../kernel/search.js";
-
-/** The one bind the D1 dialect adds: a corner of the R*Tree box a near() query reads. */
-type BoxBind = { k: "dialect"; box: "minLat" | "maxLat" | "minLng" | "maxLng"; lat: Arg; lng: Arg; meters: number };
 
 const fn = (f: string, ...args: N[]): N => ({
   FuncCall: { funcname: [S(f)], args, funcformat: "COERCE_EXPLICIT_CALL" },
@@ -107,18 +104,11 @@ function lowerFunc(f: string, n: N, scope: LoweringScope): N | undefined {
       if (f === "mantle.distance") return sql(dist, sub);
       scope.seen("near");
       const meters = Number(args[3]!.A_Const.ival?.ival ?? args[3]!.A_Const.fval?.fval);
-      const b = (which: BoxBind["box"]) =>
-        scope.param({
-          k: "dialect",
-          box: which,
-          lat: argOf(latN!, scope),
-          lng: argOf(lngN!, scope),
-          meters,
-        } satisfies BoxBind);
+      const box = nearBox("min", meters);
       const geo = q(geoTreeName(schema, fld));
       return sql(
-        `(${a}._rid IN (SELECT id FROM ${geo} WHERE minLat >= __b0 AND maxLat <= __b1 AND minLng >= __b2 AND maxLng <= __b3) AND ${dist} <= ${meters})`,
-        { ...sub, __b0: b("minLat"), __b1: b("maxLat"), __b2: b("minLng"), __b3: b("maxLng") },
+        `(${a}._rid IN (SELECT id FROM ${geo} WHERE minLat >= ${box.minLat} AND maxLat <= ${box.maxLat} AND minLng >= ${box.minLng} AND maxLng <= ${box.maxLng}) AND ${dist} <= ${meters})`,
+        sub,
       );
     }
   }
