@@ -891,3 +891,53 @@ test("follow review regressions: storage uniqueness, quoting, aliases, bounds, c
     ),
   ).toThrow(/cycle/);
 });
+
+// #2319: erasure's UPDATE sets columns to NULL. A transition check that can never hold then would fail every erasure
+// (and retry), so generate refuses it; a check that allows the NULL, or reads no cleared column, is kept.
+test("a transition check erasure's NULLs can never satisfy is refused at generate; one that allows them erases", async () => {
+  const detach = '"erasure":{"action":"detach","anonymize":["comment"],"follow":["request","ticket"]}';
+  expect(followManifest).toContain(detach);
+  const withCheck = (when: string) =>
+    followManifest.replace(
+      detach,
+      `${detach},"transitionChecks":[{"name":"fixed","when":${JSON.stringify(when)},"message":"No."}]`,
+    );
+  for (const [when, cleared] of [
+    ["NEW.request = OLD.request", "request"],
+    ["NEW.comment = OLD.comment", "comment"],
+    ["NEW.request IS NOT NULL AND NEW.rating >= 0", "request"],
+    ["coalesce(NEW.ticket, NEW.comment) = OLD.ticket", "ticket"],
+  ] as const)
+    expect((await refused(withCheck(when))).join("\n")).toMatch(
+      new RegExp(`SCHEMA_ERASURE_INVALID .*'reviews'.*transitionCheck 'fixed' can never hold.*${cleared}`),
+    );
+  for (const when of [
+    "NEW.request = OLD.request OR NEW.request IS NULL",
+    "NEW.rating IS NULL OR NEW.rating >= 0",
+    "NEW.comment IS NULL OR NEW.comment <> ''",
+    "NOT (NEW.request IS NULL AND OLD.request IS NULL AND NEW.rating > 5)",
+  ])
+    expect(await refused(withCheck(when))).toEqual([]);
+  // a set reference never moves, but erasure may clear it: every follow and anonymize path succeeds
+  const files = await generateOrThrow("bun-sqlite", [
+    {
+      sourceId: "follow.yaml",
+      text: withCheck(
+        "(OLD.request IS NULL OR NEW.request IS NULL OR NEW.request = OLD.request) AND (OLD.ticket IS NULL OR NEW.ticket IS NULL OR NEW.ticket = OLD.ticket)",
+      ),
+    },
+  ]);
+  const dir = await mkdtemp(resolve(import.meta.dir, "apps/.erasure-check-"));
+  try {
+    await writeGenerated(dir, files);
+    const db = new Database(":memory:");
+    db.exec(files["schema.sql"]!);
+    const [app, erasure] = [await import(join(dir, "generated.ts")), await import(join(dir, "erasure.ts"))];
+    expect(
+      await verifyFollow(app, erasure, db, async (sql, values = []) => db.query(sql).all(...(values as any[])), true),
+    ).toEqual({ ok: true });
+    db.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -158,7 +158,9 @@ columns too):
 Both point only at Schemas whose action is `delete`, and only `delete` and `detach` take them. Every reference of a
 `delete` or `detach` Schema into a `delete` Schema is in one of the two. Generate warns about each Schema without
 `erasure` and each uncovered reference; the app offers erasure only when there are none. Invalid declarations fail with
-`SCHEMA_ERASURE_INVALID`.
+`SCHEMA_ERASURE_INVALID`, and so does a `transitionChecks` entry that can never hold once erasure sets its columns to
+NULL (`NEW.request = OLD.request` on a followed `request`): every erasure would fail. Allow the NULL
+(`… OR NEW.request IS NULL`).
 
 ## Indexes, checks and search
 
