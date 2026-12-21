@@ -47,10 +47,17 @@ move, and never booting 0.2 against a 0.1.x database.
   self-service reset ([Choose how users sign in](../cloudflare/sign-in-methods.md)). An existing app keeps its own
   `src/auth.ts` and is unaffected; to switch, apply the shell's changes and name its admins in `ADMIN_USER_IDS`.
   `docs/examples/club-events` and the Deploy to Cloudflare templates keep email codes.
+- describe's erasure plan publishes each `ignore` entry as an edge, like `follow` (#2316). Before → after:
+  `ignore: { field: reason }` → `ignore: [{ field, schema, column, partition?, reason }]`, sorted by field. A plan with
+  `ignore` gets a new `planHash`, so a host re-reads describe and re-pins; retargeting an ignored reference now changes
+  it too. A plan without `ignore` keeps its hash.
 
 **Changes:**
 
 - The smoke kit signs in with the method the app serves (`GET /api/auth/methods`): email and password, or email code.
+- `near()` generates and runs on every native target; before, a View using it failed to generate (#2317). A circle that reaches a pole or crosses the antimeridian reads every longitude in its band.
+- Generate refuses a `transitionChecks` entry that can never hold once erasure sets its columns to NULL, which made
+  every erasure fail at run time (#2319). Before → after: such a check → allow the NULL (`… OR NEW.<field> IS NULL`).
 
 ### Upgrading to 0.2.3-alpha.13
 

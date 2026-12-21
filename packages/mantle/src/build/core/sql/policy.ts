@@ -22,8 +22,6 @@ import type { PlanRestrict } from "../../spec/domain/model/RuntimePlan.js";
 
 type Schemas = Record<string, SchemaDef>;
 
-/** A bind a dialect's lowering adds; the dialect resolves it (`MantleDialect.bind`). */
-export type DialectBind = { readonly k: "dialect"; readonly [key: string]: unknown };
 export type BindSpec =
   | { k: "uid" }
   | { k: "now" }
@@ -33,7 +31,6 @@ export type BindSpec =
   | { k: "input"; name: string; type: string }
   | { k: "scoped"; column: string; field: string; type: "string" | "number"; name?: string; value?: string | number }
   | { k: "user"; field: string; type: "string" | "number" | "boolean"; multiple: boolean; scope?: true; any?: true }
-  | DialectBind
   | { k: "version" }
   | { k: "cursor"; i: number };
 

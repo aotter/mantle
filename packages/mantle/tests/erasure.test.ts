@@ -400,9 +400,9 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
     { field: "request", schema: "requests", column: "code" },
     { field: "ticket", schema: "tickets", column: "id" },
   ]);
-  expect(plan.schemas.find(s => s.schema === "request_notes")!.ignore).toEqual({
-    ticket: "The ticket link does not decide erasure.",
-  });
+  expect(plan.schemas.find(s => s.schema === "request_notes")!.ignore).toEqual([
+    { field: "ticket", schema: "tickets", column: "id", reason: "The ticket link does not decide erasure." },
+  ]);
   // An edge change is a plan change a pinned host sees.
   const ignored = await describe(
     followManifest.replace(
@@ -414,6 +414,17 @@ test("follow and ignore: validation, coverage, plan edges, hashes and D1 limits"
   expect(diffApp(base.report, ignored.report)).toContainEqual(
     expect.objectContaining({ id: "erasure", field: "planHash", direction: "changed" }),
   );
+  // Retargeting an ignored reference erases the same rows, but changes the hash (#2316).
+  const retargeted = await describe(
+    followManifest.replace(
+      '"ticket":{"type":["string","null"],"x-mantle-ref":"tickets"},"body"',
+      '"ticket":{"type":["string","null"],"x-mantle-ref":"requests"},"body"',
+    ),
+  );
+  expect(retargeted.report.erasure!.schemas.find(s => s.schema === "request_notes")!.ignore).toEqual([
+    { field: "ticket", schema: "requests", column: "id", reason: "The ticket link does not decide erasure." },
+  ]);
+  expect(retargeted.report.erasure!.planHash).not.toBe(plan.planHash);
   // A partition change alone changes which rows are erased, and the hash.
   const partitioned = (column: string) =>
     followManifest
@@ -890,4 +901,65 @@ test("follow review regressions: storage uniqueness, quoting, aliases, bounds, c
       true,
     ),
   ).toThrow(/cycle/);
+});
+
+// #2319: erasure's UPDATE sets columns to NULL. A transition check that can never hold then would fail every erasure
+// (and retry), so generate refuses it; a check that allows the NULL, or reads no cleared column, is kept.
+test("a transition check erasure's NULLs can never satisfy is refused at generate; one that allows them erases", async () => {
+  const detach = '"erasure":{"action":"detach","anonymize":["comment"],"follow":["request","ticket"]}';
+  expect(followManifest).toContain(detach);
+  const withCheck = (when: string) =>
+    followManifest.replace(
+      detach,
+      `${detach},"transitionChecks":[{"name":"fixed","when":${JSON.stringify(when)},"message":"No."}]`,
+    );
+  for (const [when, cleared] of [
+    ["NEW.request = OLD.request", "request"],
+    ["NEW.comment = OLD.comment", "comment"],
+    ["NEW.request IS NOT NULL AND NEW.rating >= 0", "request"],
+    ["coalesce(NEW.ticket, NEW.comment) = OLD.ticket", "ticket"],
+    ["NEW.author_id IS NOT NULL OR NEW.request IS NOT NULL", "author_id"],
+    ["(NEW.request IS NOT NULL) IS TRUE", "request"],
+    // erasure matched the row on these columns, so they were set: "never changes" fails too
+    ["NEW.request IS NOT DISTINCT FROM OLD.request", "request"],
+    ["NEW.author_id IS NOT DISTINCT FROM OLD.author_id", "author_id"],
+    ["NEW.request = OLD.request OR OLD.request IS NULL", "request"],
+  ] as const)
+    expect((await refused(withCheck(when))).join("\n")).toMatch(
+      new RegExp(`SCHEMA_ERASURE_INVALID .*'reviews'.*transitionCheck 'fixed' can never hold.*${cleared}`),
+    );
+  for (const when of [
+    "NEW.request = OLD.request OR NEW.request IS NULL",
+    "NEW.rating IS NULL OR NEW.rating >= 0",
+    "NEW.comment IS NULL OR NEW.comment <> ''",
+    "NOT (NEW.request IS NULL AND OLD.request IS NULL AND NEW.rating > 5)",
+    "(NEW.request = OLD.request) IS NOT FALSE",
+    "NEW.comment IS NOT DISTINCT FROM OLD.comment OR NEW.comment IS NULL",
+    "NEW.request IS NOT DISTINCT FROM OLD.request OR NEW.request IS NULL",
+    // the union row (every followed field at once) may be one the Schema rules out: it assumes nothing about OLD
+    "NEW.request IS NOT DISTINCT FROM OLD.request OR NEW.ticket IS NOT DISTINCT FROM OLD.ticket",
+  ])
+    expect(await refused(withCheck(when))).toEqual([]);
+  // a set reference never moves, but erasure may clear it: every follow and anonymize path succeeds
+  const files = await generateOrThrow("bun-sqlite", [
+    {
+      sourceId: "follow.yaml",
+      text: withCheck(
+        "(OLD.request IS NULL OR NEW.request IS NULL OR NEW.request = OLD.request) AND (OLD.ticket IS NULL OR NEW.ticket IS NULL OR NEW.ticket = OLD.ticket)",
+      ),
+    },
+  ]);
+  const dir = await mkdtemp(resolve(import.meta.dir, "apps/.erasure-check-"));
+  try {
+    await writeGenerated(dir, files);
+    const db = new Database(":memory:");
+    db.exec(files["schema.sql"]!);
+    const [app, erasure] = [await import(join(dir, "generated.ts")), await import(join(dir, "erasure.ts"))];
+    expect(
+      await verifyFollow(app, erasure, db, async (sql, values = []) => db.query(sql).all(...(values as any[])), true),
+    ).toEqual({ ok: true });
+    db.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

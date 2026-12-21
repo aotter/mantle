@@ -12,6 +12,10 @@ export interface ErasureEdge {
   /** Scope columns both Schemas partition by the same user field, [parent, child]; omitted when none. */
   readonly partition?: readonly (readonly [parent: string, child: string])[];
 }
+/** An ignored reference: published like a followed one, so retargeting it changes `planHash` (#2316). */
+export interface ErasureIgnoredEdge extends ErasureEdge {
+  readonly reason: string;
+}
 export interface ErasurePlanSchema {
   readonly schema: string;
   readonly action: "delete" | "detach" | "retain";
@@ -22,7 +26,7 @@ export interface ErasurePlanSchema {
   /** Rows pointing at a row the plan deletes get `action` too. */
   readonly follow?: readonly ErasureEdge[];
   /** References into deleted Schemas that do not decide erasure, each with its reason. */
-  readonly ignore?: Readonly<Record<string, string>>;
+  readonly ignore?: readonly ErasureIgnoredEdge[];
 }
 export interface ErasurePlan {
   readonly contract: 1;
@@ -74,7 +78,13 @@ export async function erasurePlan(plan: RuntimePlan): Promise<ErasurePlan | unde
       ...(anonymize ? { anonymize } : {}),
       ...(reason ? { reason } : {}),
       ...(follow ? { follow: [...follow].sort().map(edge) } : {}),
-      ...(ignore ? { ignore } : {}),
+      ...(ignore
+        ? {
+            ignore: Object.keys(ignore)
+              .sort()
+              .map(field => ({ ...edge(field), reason: ignore[field]! })),
+          }
+        : {}),
     };
   });
   return { contract: 1, planHash: await hash({ contract: 1, schemas }), schemas };
