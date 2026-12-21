@@ -6,7 +6,8 @@ description: Scripted local checks before acceptance - handlers over real HTTP, 
 `pnpm check` proves that the manifests compile and the app typechecks; it runs no handler. Before you report an app
 or a feature ready, run it on a fresh local D1 and drive it over HTTP. In an app written by `mantle init`, that is
 `smoke.mjs` on the shell's `smoke-kit.mjs` (`pnpm smoke`): it applies `generated/schema.sql` and `seed.sql`, starts
-`wrangler dev --local`, signs users in with the console email code and deletes everything afterwards.
+`wrangler dev --local`, signs users in with the method the app serves (email and password, or the console email
+code) and deletes everything afterwards.
 These checks are the author's evidence: layers 1 and 2 of the
 [layered handoff report](agent-workflow-acceptance.md#report-done-ness-in-layers). [Independent
 acceptance](agent-workflow-acceptance.md) comes after them and does not replace them, nor they it.
@@ -29,8 +30,8 @@ acceptance](agent-workflow-acceptance.md) comes after them and does not replace 
   (`npx playwright-core install chromium`, or `MANTLE_TEST_CHROMIUM=<executable>`). With no browser it fails: report
   that check as BLOCKED on layer 2, not skipped and not as a product failure.
 
-Better Auth allows 3 one-time-code requests per minute per client IP; the kit gives each user its own
-`cf-connecting-ip`. Credentials come only from the kit's sign-in: a check never scrapes another session or builds a
+Better Auth limits sign-in requests per client IP (3 per 10 seconds for passwords, 3 per minute for email codes); the
+kit signs each user in from its own `cf-connecting-ip`. Credentials come only from the kit's sign-in: a check never scrapes another session or builds a
 Caller by hand.
 
 ## Seed data

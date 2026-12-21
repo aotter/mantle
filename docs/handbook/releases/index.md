@@ -25,7 +25,7 @@ Pin every package you use to the same exact version and upgrade them together.
    `schema.sql` never rebuilds production tables.
 3. Keep users, sessions, content and application code. Follow [Customising Admin](../guides/native-admin.md#customising-admin)
    for the application-built Admin; old UI subpaths have no aliases.
-4. Re-run the project's checks, member and Admin OTP, affected REST/MCP/Admin routes, private-field visibility, OCC and
+4. Re-run the project's checks, member and Admin sign-in, affected REST/MCP/Admin routes, private-field visibility, OCC and
    unknown outcomes, then [acceptance](../guides/agent-workflow-acceptance.md) before an authorized cutover. Updating a
    dependency never publishes a package.
 
@@ -33,6 +33,24 @@ From 0.1.x, follow [Upgrade 0.1 to 0.2](upgrade-0.1-to-0.2.md) instead: a new da
 move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
+
+### Next release (not yet published)
+
+**Breaking:**
+
+- `mantle init` signs in with email and password, and names admins by user id. The app shell's `src/auth.ts` turns on
+  Better Auth's `emailAndPassword` and passes `ADMIN_USER_IDS` (a `wrangler.jsonc` var, comma-separated user ids) to
+  the admin plugin as `adminUserIds`; `src/service.ts` serves the new `{ kind: "email-password" }` method, which Admin's
+  sign-in page renders (sign in and create an account; `signUp: false` hides sign-up). Before → after: email code
+  printed in the dev log, `ADMIN_EMAIL`'s first verified sign-in promoted by `d1BootstrapAdmin` → email and password,
+  admins in `ADMIN_USER_IDS`. Passwords need Workers Paid (75–100 ms of CPU per hash), prove no address and have no
+  self-service reset ([Choose how users sign in](../cloudflare/sign-in-methods.md)). An existing app keeps its own
+  `src/auth.ts` and is unaffected; to switch, apply the shell's changes and name its admins in `ADMIN_USER_IDS`.
+  `docs/examples/club-events` and the Deploy to Cloudflare templates keep email codes.
+
+**Changes:**
+
+- The smoke kit signs in with the method the app serves (`GET /api/auth/methods`): email and password, or email code.
 
 ### Upgrading to 0.2.3-alpha.13
 

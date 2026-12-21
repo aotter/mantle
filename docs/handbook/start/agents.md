@@ -13,7 +13,7 @@ Node 22.22 or newer. Pin every `@aotter/mantle*` package to one exact version.
 
 | You want | Do |
 | --- | --- |
-| A complete application | `mantle init [directory]`, then follow its `README.md`. It writes the app shell once: Better Auth email OTP with `admin` and `user`, the Admin console, MCP for both roles, REST, and a member `/sign-in` page. Existing files stop it; `--dry-run` lists what it would write. |
+| A complete application | `mantle init [directory]`, then follow its `README.md`. It writes the app shell once: Better Auth email and password with `admin` and `user`, the Admin console, MCP for both roles, REST, and a member `/sign-in` page. Existing files stop it; `--dry-run` lists what it would write. |
 | Only typed SQL and bindings inside an app you already have | Skip `init`. Write manifests and run `mantle generate <target> <output-directory> <manifest>...`; see `mantle help project-and-cli` and [adopting Mantle in an existing app](../guides/typed-queries.md#adopt-mantle-in-an-existing-application). |
 
 `init` writes the `cloudflare-d1` shell, the default target. `bun-sqlite`, `bun-postgres` and `cloudflare-postgres`
@@ -34,11 +34,14 @@ Write it in the user's language and in business terms: no Schema, SQL, route, to
   ([acceptance](../guides/agent-workflow-acceptance.md#plan-the-run)).
 - **How you will check it is fast:** how much sample data, and what "fast enough" means for each page
   ([performance](../guides/performance.md#plan-the-pass)).
-- **How users will sign in once deployed.** Locally the email code prints in the dev log; a deployment needs one of
-  three methods: email code (needs an email sender), GitHub sign-in (needs a GitHub OAuth App; the app stores no
-  password) or email and password (no outside setup, but Workers Paid and manual admin steps). Give the
-  one-line cost of each from [Choose how users sign in](../cloudflare/sign-in-methods.md) and recommend GitHub unless
-  the users lack GitHub accounts. Assumed answer: keep the email code and ask again before deploying.
+- **How users will sign in once deployed.** The app shell signs in with email and password: no outside setup, but it
+  needs Workers Paid (each password hash costs 75–100 ms of CPU; Free allows 10 ms), proves no address (so no
+  allowlist by email) and has no self-service reset. Better Auth has other methods the app can use instead or as
+  well: email code or magic link (proves the address; needs an email sender), GitHub or another OAuth provider
+  (no password stored; needs an OAuth app), and passkeys. Give the one-line cost of each from
+  [Choose how users sign in](../cloudflare/sign-in-methods.md) (`mantle help cloudflare/sign-in-methods`); if the
+  brief limits who may join by email, or the users have GitHub accounts, recommend that method. Assumed answer: keep
+  email and password and ask again before deploying.
 - **What you will do on the user's machine,** such as starting the app and opening the browser for them and for the
   testers. Say it; do not ask. Ask only for what you cannot do yourself, such as a deployment or a credential.
 - **Questions:** every rule the brief leaves open, such as limits, deadlines, who may see or change what, and what
@@ -48,8 +51,8 @@ After the go-ahead, do every step below without stopping, and end with the repor
 for what the plan did not cover and needs the user: a credential, a deployment, a destructive action or a change of
 scope.
 
-1. `mantle init`, install, then read the app's `README.md` and search for `AGENT:`. If the user chose GitHub or email
-   and password, apply that recipe now (`mantle help sign-in-methods`), so acceptance runs with it.
+1. `mantle init`, install, then read the app's `README.md` and search for `AGENT:`. If the user chose another method,
+   apply its recipe now (`mantle help sign-in-methods`), so acceptance runs with it.
 2. Map the brief to the [four atoms](../concepts/four-atoms.md): Schemas, Views, Procedures, Triggers.
    Decide what each role (`admin`, `user`) does on each surface: Admin, MCP, REST and any visitor pages.
    Declare links between Schemas on the field that stores the referenced ID, including in history rows.
@@ -86,7 +89,7 @@ scope.
    (`mantle help core-boundary`) before working around Mantle or proposing a change to it: most such limits are the
    app's to solve, with a documented pattern.
 5. **Show the user the wiring.** As soon as the manifests generate, run `pnpm accept --open`: it starts the app,
-   signs the admin in without a one-time code and opens the Developer UI (`/admin/dev`) in the user's browser, showing
+   signs the admin in for them and opens the Developer UI (`/admin/dev`) in the user's browser, showing
    the Schemas, Views, Procedures and Triggers and how they connect, with each surface's routes and tools. Tell the user
    what they are looking at. Check the Relationships diagram against the links you mapped in step 2. Keep building
    while they look; the app rebuilds on every change. Without a browser on the machine, give the user the admin URL
@@ -102,10 +105,10 @@ scope.
 8. **Report what changed, not only that it passed:** the [acceptance summary](../guides/agent-workflow-acceptance.md#summarise-for-the-user)
    and the [performance summary](../guides/performance.md#summarise-for-the-user), then the layered status.
 
-The first verified sign-in with `ADMIN_EMAIL` becomes the admin. Further administrators are added in Admin:
-**More → Administrators** invites by email, and **More → Members** grants Admin to an existing member. With email and
-password, the first admin is [promoted by hand](../cloudflare/sign-in-methods.md#the-first-admin) and invitations do
-not work.
+Nobody is an admin until named: `ADMIN_USER_IDS` lists admin user ids, passed to Better Auth's admin plugin as
+`adminUserIds` ([the first admin](../cloudflare/sign-in-methods.md#the-first-admin)). Tell the user how to read their
+id after signing up. Further administrators are added in Admin: **More → Members** grants Admin to an existing member,
+and **More → Administrators** invites by email when the app has a method that sends email.
 [Authentication](../cloudflare/authentication.md#identity-helpers) documents the same operations as an API.
 
 ## Write the least code

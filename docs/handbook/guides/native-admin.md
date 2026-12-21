@@ -430,15 +430,16 @@ checks every route, View and Procedure.
 
 ### Sign-in
 
-`/admin/sign-in` lists the methods `authRoutes` returns from `GET <auth>/methods` (`email-otp`, `magic-link`, `passkey`,
-`social`, `oauth`) through the `SignIn` slot. Admin renders the email code, magic link, social and OAuth methods; it
+`/admin/sign-in` lists the methods `authRoutes` returns from `GET <auth>/methods` (`email-password`, `email-otp`,
+`magic-link`, `passkey`, `social`, `oauth`) through the `SignIn` slot. Admin renders email and password (with sign-up
+unless the method says `signUp: false`), the email code, magic link, social and OAuth methods; it
 renders nothing for `passkey`, which is listed for an application that builds its own. Pass changed props to
 `renderDefault` to reorder or drop `methods`, set the email field's `emailAutoComplete`, or wrap `onSignedIn`; render
 your own elements around it to add a method of your own.
 
-Admin calls `onSignedIn(next)` once the email code has signed in. `next` is where Admin goes by default: Better Auth's
-OAuth authorize continuation when the sign-in came from an OAuth client such as an MCP connector, or the page's return
-path. Run your own step first, then navigate to the same `next`. Redirecting methods (social, OAuth, magic link) leave
+Admin calls `onSignedIn(next)` once email and password or the email code has signed in. `next` is where Admin goes by
+default: Better Auth's OAuth authorize continuation when the sign-in came from an OAuth client such as an MCP
+connector, or the page's return path. Run your own step first, then navigate to the same `next`. Redirecting methods (social, OAuth, magic link) leave
 the page and do not call it.
 
 ```tsx

@@ -15,9 +15,9 @@ done. The user types every secret into Wrangler in their own terminal, never int
 1–4 change nothing on Cloudflare; steps 5–8 create or change resources on the account, so they wait until the user asks
 for the deploy.
 
-1. **Sign-in method.** The email code `init` writes prints codes to the local log and sends none from a deployment.
-   The user picks one of the three methods in [Choose how users sign in](sign-in-methods.md), and its recipe is
-   applied and checked locally.
+1. **Sign-in method.** `init` writes email and password, which deploys as is but needs Workers Paid, proves no
+   address and has no self-service reset. The user keeps it or picks another method in
+   [Choose how users sign in](sign-in-methods.md), whose recipe is applied and checked locally.
 2. **Cloudflare account.** The user signs up at [dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up) or
    uses an account they have. Email and password, and Cloudflare Email Service to any recipient, need Workers Paid
    ([Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/)); the other methods add no plan
@@ -59,14 +59,15 @@ for the deploy.
 
    | Sign-in method | Secrets |
    | --- | --- |
-   | Every method | `BETTER_AUTH_SECRET` (a new random value, never the local one), `PUBLIC_ORIGIN`, `ADMIN_EMAIL` |
+   | Every method | `BETTER_AUTH_SECRET` (a new random value, never the local one), `PUBLIC_ORIGIN` |
    | Email code | The sender's: an API key for a provider; Cloudflare Email Service uses a `send_email` binding and a sender address in `wrangler.jsonc` instead ([email](../guides/email.md)) |
-   | GitHub | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` from the production OAuth App; `ADMIN_GITHUB_LOGIN` with the username rule |
+   | GitHub | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` from the production OAuth App |
    | Email and password | None more |
 
 8. **Deploy, when the user asks.** `pnpm exec wrangler deploy --dry-run` builds and lists the bindings without
-   uploading; `pnpm exec wrangler deploy` builds and uploads. With email and password, the user then signs up right
-   away and [promotes the first admin](sign-in-methods.md#the-first-admin). Then verify the checklist below on the
+   uploading; `pnpm exec wrangler deploy` builds and uploads. The user then signs in, and their user id goes into
+   `ADMIN_USER_IDS` (a `wrangler.jsonc` var, not a secret) for a second deploy
+   ([the first admin](sign-in-methods.md#the-first-admin)). Then verify the checklist below on the
    deployed host.
 
 ### Deploy to Cloudflare buttons for examples
@@ -75,16 +76,15 @@ When an example or template offers a "Deploy to Cloudflare" button (or any autom
 
 - **Self-contained subdirectory.** A monorepo subdirectory used as the deploy root must be self-contained, with its own `wrangler.jsonc`, `package.json`, and lockfile/dependencies rather than workspace-only references.
 - **D1 migrations target the binding name.** Run schema installation and D1 migrations against the Worker's binding name (`DB`) rather than a guessed database name, because automated provisioning may create a database with a different name.
-- **Secrets and `PUBLIC_ORIGIN` require an explicit configuration step.** Any secret listed in `secrets.required` blocks `wrangler deploy` until set (either before deploy or during the button's secret prompt). Because a new `workers.dev` origin is only known after the first upload, a one-click template must either leave `PUBLIC_ORIGIN` out of `secrets.required` for the initial upload and require setting `PUBLIC_ORIGIN` (plus redeploying) as a second step, or collect the target origin up front. In every case, configure `BETTER_AUTH_SECRET`, `PUBLIC_ORIGIN`, `ADMIN_EMAIL`, plus the chosen sign-in method's secrets and production email/sign-in delivery before relying on authentication.
+- **Secrets and `PUBLIC_ORIGIN` require an explicit configuration step.** Any secret listed in `secrets.required` blocks `wrangler deploy` until set (either before deploy or during the button's secret prompt). Because a new `workers.dev` origin is only known after the first upload, a one-click template must either leave `PUBLIC_ORIGIN` out of `secrets.required` for the initial upload and require setting `PUBLIC_ORIGIN` (plus redeploying) as a second step, or collect the target origin up front. In every case, configure `BETTER_AUTH_SECRET`, `PUBLIC_ORIGIN`, the first admin (`ADMIN_USER_IDS`, or `ADMIN_EMAIL` in the templates that sign in by email code), plus the chosen sign-in method's secrets and production email/sign-in delivery before relying on authentication.
 
 ## Production checklist
 
 1. Migrations are reviewed, rehearsed on a copy and applied in the order they need: additive ones before traffic reaches
    the new code, tightening ones after it is live ([install and change schemas](#install-and-change-schemas)).
 2. Secrets live in the host's secret store, never in source, chat or logs: the auth secret, the trusted HTTPS
-   `PUBLIC_ORIGIN`, `ADMIN_EMAIL` and what the chosen [sign-in method](sign-in-methods.md) needs
-   ([authentication](authentication.md)). The admin exists: through the bootstrap rule, or promoted by hand with
-   passwords.
+   `PUBLIC_ORIGIN` and what the chosen [sign-in method](sign-in-methods.md) needs
+   ([authentication](authentication.md)). The admin exists: its user id is in `ADMIN_USER_IDS`.
 3. Admin assets are served Worker-first ([Workers assets and secrets](service-entry.md#workers-assets-and-secrets)) and
    both [public-fetch flags](#public-fetch-routing) stay in every environment.
 4. After deploying, verify on the deployed host: admin sign-in gets role `admin`, a member is denied Admin, public and

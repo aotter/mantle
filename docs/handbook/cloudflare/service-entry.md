@@ -43,7 +43,7 @@ import { rest } from '../generated/rest.js';
 import { handlers } from './handlers.js'; // omit when there are no ref Procedures
 
 // Env comes from worker-configuration.d.ts: declare DB, ASSETS, the email provider binding
-// and the PUBLIC_ORIGIN, BETTER_AUTH_SECRET and ADMIN_EMAIL secrets in Wrangler.
+// the PUBLIC_ORIGIN and BETTER_AUTH_SECRET secrets and the ADMIN_USER_IDS var in Wrangler.
 // createAuth(env) is exported by the app's src/auth.ts (see the auth template).
 let auth: import('@aotter/mantle/auth').AuthLoader<ReturnType<typeof import('./auth.js').createAuth>> | undefined;
 export default {
@@ -62,7 +62,7 @@ export default {
       const options = { db: (env: Env) => env.DB, caller, handlers };
       const bindings = adminBindings({ handlers }); // use adminBindings() without ref Procedures
       const routes = [
-        authRoutes(auth, { methods: [{ kind: 'email-otp' }], resolver: caller }),
+        authRoutes(auth, { methods: [{ kind: 'email-password' }], resolver: caller }),
         admin(bindings.metadata, bindings.views, bindings.operations, {
           ...options, developerViews: bindings.developerViews, routes: entries(bindings.schemas, bindings.adapter),
         }),
@@ -191,16 +191,17 @@ Commit `.dev.vars.example` containing variable names and placeholders only:
 
 ```dotenv
 PUBLIC_ORIGIN=http://localhost:8787
-ADMIN_EMAIL=you@example.test
 BETTER_AUTH_SECRET=replace-with-a-random-secret
+ADMIN_USER_IDS=
 ```
 
 Copy it to ignored `.dev.vars`; use deployment secrets for production. Configure
 an app-owned [`EmailSender`](../guides/email.md#application-wiring) and call its
 `send({ to, subject, text, html?, locale, category? })` from Better Auth's email
 callbacks. Adapt the auth template's `MAIL.otp`/`MAIL.link` callbacks to this
-sender; it is an object, not a `.dev.vars` value. The auth
-module wires `ADMIN_EMAIL` to the bootstrap helper, which requires verified email.
+sender; it is an object, not a `.dev.vars` value. The app shell's auth
+module passes `ADMIN_USER_IDS` to Better Auth's admin plugin as `adminUserIds`
+([the first admin](sign-in-methods.md#the-first-admin)).
 Name the variables as your `auth.ts` reads them (the app shell uses these three) and keep the trusted origin consistent.
 
 ## Scheduling and Bun

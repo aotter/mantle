@@ -14,22 +14,26 @@ Mantle supplies the database adapter, schema generation and caller resolution:
 
 > **Verification status:** the GitHub social-provider and magic-link recipes have not yet been exercised end to end against real deployed provider flows.
 
-To choose between the email code, GitHub sign-in, and email and password, with a recipe for each, see
+The app shell signs in with email and password. To choose another method (email code, GitHub, magic link, passkeys),
+with a recipe for each, see
 [Choose how users sign in](sign-in-methods.md).
 
 Copy `src/auth.ts` from the [app shell](../../examples/app-shell/README.md), which CI runs from the packed packages;
 installed, it is `node_modules/@aotter/mantle/docs/examples/app-shell/src/auth.ts`. Its essentials:
 
-- Imports: `betterAuth` from `better-auth/minimal`; `admin`, `emailOTP` (and `jwt` for MCP) from `better-auth/plugins`;
+- Imports: `betterAuth` from `better-auth/minimal`; `admin` (and `jwt` for MCP) from `better-auth/plugins`;
   `createAccessControl` from `better-auth/plugins/access`; `defaultStatements` from `better-auth/plugins/admin/access`;
-  `d1Adapter` from `@aotter/mantle/auth/adapter`; the hardening and bootstrap helpers below. For MCP it also imports `jwt`,
+  `d1Adapter` from `@aotter/mantle/auth/adapter`; the hardening helpers below. For MCP it also imports `jwt`,
   `mcp` from `@better-auth/mcp`, `cimd` from `@better-auth/cimd` and `oauthGrantExtension`/`oauthGrantRevocation` from
   `@aotter/mantle/auth/oauth`; the file marks that block as deletable.
 - `authOptions(env)` returns plain options and is the module's export for `--auth src/auth.ts`. Generation calls it with an
   empty `env`, so it must not throw: fall back to placeholders for `secret` and origin there.
-- The bootstrap admin: `d1BootstrapAdmin(env.DB, { match: "email", value: env.ADMIN_EMAIL }, () => ({ options: { plugins } }))`
-  is assigned to `databaseHooks.user.create.after` and `.update.after` ([Identity helpers](#identity-helpers)).
-- `createAuth(env)` is the same module's second export: it checks its three variables are set and returns
+- Sign-in: `emailAndPassword: { enabled: true, minPasswordLength: 12 }`, served to Admin as the `email-password` method
+  ([Choose how users sign in](sign-in-methods.md#email-and-password) has its limits).
+- The admins: `ADMIN_USER_IDS` (comma-separated user ids) becomes the admin plugin's `adminUserIds`
+  ([the first admin](sign-in-methods.md#the-first-admin)). Apps whose sign-in proves the address can instead promote
+  one by email with the bootstrap helper ([Identity helpers](#identity-helpers)).
+- `createAuth(env)` is the same module's second export: it checks its two secrets are set and returns
   `betterAuth(authOptions(env))`. The Worker's `authLoader(() => import("./auth.js").then(m => m.createAuth(env)))`
   ([service composition](service-entry.md)) is what calls it.
 
@@ -38,8 +42,8 @@ Better Auth; apply `schema.sql` during deployment, never at boot. OAuth resource
 rows are created on first OAuth use from runtime configuration; they require no
 resource deployment step.
 
-OSS uses `admin({adminRoles: ["admin"], ac, roles: {admin: ac.newRole(defaultStatements), user: ac.newRole({user: [], session: []})}})`.
-Mantle reads the official admin plugin’s `adminRoles` when auth loads (default `["admin"]`); it has no role setting of its own. `Caller.role` preserves comma-separated roles and `Caller.admin` carries the layer. A caller holding any configured admin role is an admin; a member’s role names never grant privilege. Publishing, Admin and `/mcp/admin` read this layer. Better Auth still checks permissions for its identity API calls.
+OSS uses `admin({adminRoles: ["admin"], adminUserIds, ac, roles: {admin: ac.newRole(defaultStatements), user: ac.newRole({user: [], session: []})}})`.
+Mantle reads the official admin plugin’s `adminRoles` when auth loads (default `["admin"]`); it has no role setting of its own. `Caller.role` preserves comma-separated roles and `Caller.admin` carries the layer. A caller holding any configured admin role, or listed in `adminUserIds`, is an admin; a member’s role names never grant privilege. Publishing, Admin and `/mcp/admin` read this layer. Better Auth still checks permissions for its identity API calls.
 
 `@aotter/mantle/auth/hardening` supplies optional helpers:
 

@@ -6,7 +6,7 @@ take the pattern into your own manifests and `src/`. Do not copy an example dire
 
 | Example | Shows |
 |---|---|
-| [App shell](./app-shell/README.md) | Better Auth (email OTP, `admin` + `user`), one Worker fetch, Admin, MCP, REST, local acceptance kit. No business manifests. |
+| [App shell](./app-shell/README.md) | Better Auth (email and password, `admin` + `user`), one Worker fetch, Admin, MCP, REST, local acceptance kit. No business manifests. |
 | [Recipes](./recipes/README.md) | Publishing (draft → publish), translations, visitor pages with SEO, JSON-LD, `llms.txt`, Markdown and hreflang alternates, R2 media; pages rendered by React on the server, with `.md`, `llms.txt` and the sitemap from `web()`, and a save button hydrated in the browser and loaded late. |
 | [Club events](./club-events/README.md) | Members who see and change only their own rows, no duplicates, capacity that never oversells, a handler that checks before writing, a member MCP tool, members-only sign-up. |
 | [Posts and revisions](../handbook/guides/revisions.md) | A focused recipe for live editing without downtime: editable revisions, frozen preview, atomic selection, immutable history and rollback. |
