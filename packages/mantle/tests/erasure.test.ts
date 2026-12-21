@@ -936,6 +936,8 @@ test("a transition check erasure's NULLs can never satisfy is refused at generat
     "(NEW.request = OLD.request) IS NOT FALSE",
     "NEW.comment IS NOT DISTINCT FROM OLD.comment OR NEW.comment IS NULL",
     "NEW.request IS NOT DISTINCT FROM OLD.request OR NEW.request IS NULL",
+    // the union row (every followed field at once) may be one the Schema rules out: it assumes nothing about OLD
+    "NEW.request IS NOT DISTINCT FROM OLD.request OR NEW.ticket IS NOT DISTINCT FROM OLD.ticket",
   ])
     expect(await refused(withCheck(when))).toEqual([]);
   // a set reference never moves, but erasure may clear it: every follow and anonymize path succeeds

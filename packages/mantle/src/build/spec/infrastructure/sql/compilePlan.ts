@@ -1503,6 +1503,7 @@ export async function compileLinkedPlan(
     if (!e || !s.transitionChecks?.length) continue;
     // each way erasure updates a row: its own (author_id), through a followed reference, both at once, or as a
     // co-author of a deleted owner's Schema (author_id only)
+    const union = "detaches, in one UPDATE, a row the subject wrote that also follows every followed field";
     const writes: [how: string, cleared: string[]][] =
       e.action === "detach"
         ? [
@@ -1513,22 +1514,18 @@ export async function compileLinkedPlan(
             ]),
             // one UPDATE: a row matched more than one way gets the union
             ...(e.follow?.length
-              ? [
-                  [
-                    "detaches, in one UPDATE, a row the subject wrote that also follows every followed field",
-                    ["author_id", ...e.follow, ...(e.anonymize ?? [])],
-                  ] as [string, string[]],
-                ]
+              ? [[union, ["author_id", ...e.follow, ...(e.anonymize ?? [])]] as [string, string[]]]
               : []),
           ]
         : e.action === "delete" && s.scope
           ? [["clears author_id on rows the subject wrote for other owners", ["author_id"]]]
           : [];
-    // the columns erasure matched the row on (all but anonymize) hold a value before the UPDATE
+    // the columns erasure matched the row on (all but anonymize) hold a value before the UPDATE; the union may be a
+    // combination the Schema's checks rule out, so it assumes nothing about OLD
     const lower = (cs: string[]) => new Set(cs.map(c => c.toLowerCase()));
-    const matchedOf = (cs: string[]) => lower(cs.filter(c => !e.anonymize?.includes(c)));
     for (const check of s.transitionChecks)
-      for (const [how, cleared] of writes)
+      for (const [how, cleared] of writes) {
+        const matchedOf = (cs: string[]) => lower(how === union ? [] : cs.filter(c => !e.anonymize?.includes(c)));
         if (!allowsCleared(check.when, lower(cleared), matchedOf(cleared))) {
           // Name the column the check refuses on its own, when one does.
           const blocking = cleared.find(c => !allowsCleared(check.when, lower([c]), matchedOf([c]))) ?? cleared[0];
@@ -1538,6 +1535,7 @@ export async function compileLinkedPlan(
           );
           break;
         }
+      }
   }
   // A translation of an erased entry goes with it.
   for (const s of Object.values(schemas))
