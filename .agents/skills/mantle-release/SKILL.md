@@ -10,8 +10,8 @@ their own words, and the PR that lifts it deletes this section. Until then:
 - `0.2.3-alpha.13` stays the last alpha. Work keeps merging into develop.
 - Before the next release, every finding from review on the work since
   `0.2.3-alpha.11` is fixed or decided: #2316 (erasure `ignore` and
-  `planHash`), #2317 (`mantle.near()` generation), and the review of #2313
-  and #2315.
+  `planHash`), #2317 (`mantle.near()` generation) and #2319 (erasure and
+  `transitionChecks`, from the review of #2313).
 - The next version and its channel are the owner's decision. 0.2.3 already
   carries breaking changes, which `^0.2.2` would install as a patch.
 
