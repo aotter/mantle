@@ -1,6 +1,6 @@
 # ADR-lite: Sign-in methods beyond email OTP
 
-**Status:** Accepted (revision 3), issue #1936. Builds on ADR-0014 (Better Auth owns sign-in) and keeps the app shell
+**Status:** Accepted (revision 4: email and password by default, [below](#amendment-revision-4-2026-12-21-email-and-password-by-default)), issue #1936. Builds on ADR-0014 (Better Auth owns sign-in) and keeps the app shell
 passwordless by default. Revision 3 records the final scope: Core and Admin provide seams only. Admin ships no passkey
 sign-in experience; applications build their own on the seams.
 
@@ -41,3 +41,28 @@ own `auth.ts`; Core's grant revocation on password reset and change already appl
 - The slot changes the email input and adds a method without a fork, and still mounts with no methods.
 - `onSignedIn` receives Better Auth's continuation unchanged.
 - The handbook states the `rpID` rule and that the plugin's sign-in does not enforce user verification.
+
+## Amendment (revision 4, 2026-12-21): email and password by default
+
+The project owner chose email and password as the app shell's default sign-in, built from Better Auth's own
+capabilities only. This supersedes "keeps the app shell passwordless by default", "Email OTP stays the first sign-in
+and the recovery path in the app shell" and "a password method" under Out of scope. Passkey UI stays out of scope.
+
+1. **An `email-password` method entry.** `authRoutes` `methods` accepts `{ kind: "email-password", signUp?: boolean }`
+   when the application enables Better Auth's `emailAndPassword`. Admin renders it: sign in, and create an account
+   unless `signUp: false` (for `disableSignUp`), both at Better Auth's own endpoints. Like the email code, it passes the
+   OAuth authorize query on and calls `onSignedIn` with Better Auth's continuation.
+2. **The app shell.** It enables `emailAndPassword` (12 characters at least) and names its admins with the admin
+   plugin's `adminUserIds`, read from `ADMIN_USER_IDS`. It no longer promotes `ADMIN_EMAIL` with `d1BootstrapAdmin`:
+   a password proves no address, and an id is the account itself.
+
+Constraints recorded, and stated in the handbook ("Choose how users sign in"):
+
+- **Workers Paid.** scrypt costs about 75–100 ms of CPU per sign-up or sign-in; Workers Free allows 10 ms.
+- **Unverified addresses.** A sign-up gate cannot trust the email it is given. An app that admits by address uses a
+  method that proves it; `club-events` keeps email OTP for its members list.
+- **No self-service reset** without an email sender; an admin sets a temporary password.
+
+Acceptance: an Admin browser test signs in, signs up, continues an OAuth authorization and hides sign-up when told to;
+the `recipes` example's smoke runs on the password shell and `club-events` on email codes. The Deploy to Cloudflare
+templates pin a published release and keep email codes until they move to one with this method.
