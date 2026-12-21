@@ -22,13 +22,14 @@ export const strConst = (n: N | undefined) => n?.A_Const?.sval?.sval as string |
 /**
  * The latitude and longitude box that holds every point within `meters` of (__lat, __lng), on the sphere `haversine`
  * measures with: what near() reads from an index before the exact distance. Padded by 0.0001° (about 11 m) so a float32
- * R*Tree's rounding never drops a point at the edge; a circle that reaches a pole takes every longitude. ponytail: a
- * circle across the antimeridian misses the far side's points; split the box in two when an app needs it.
+ * R*Tree's rounding never drops a point at the edge; a circle that reaches a pole or crosses the antimeridian takes every
+ * longitude. ponytail: that scans a full latitude band; split the box in two if such queries get slow.
  */
 export const nearBox = (min: "min" | "least", meters: number) => {
   const arc = `(${meters} / 6371008.8)`;
   const dLat = `(degrees(${arc}) + 0.0001)`;
-  const dLng = `(CASE WHEN abs(__lat) + degrees(${arc}) >= 90 THEN 360 ELSE degrees(asin(${min}(1.0, sin(${arc}) / cos(radians(__lat))))) + 0.0001 END)`;
+  const width = `(degrees(asin(${min}(1.0, sin(${arc}) / cos(radians(__lat))))) + 0.0001)`;
+  const dLng = `(CASE WHEN abs(__lat) + ${dLat} >= 90 THEN 360 WHEN abs(__lng) + ${width} >= 180 THEN 360 ELSE ${width} END)`;
   return {
     minLat: `(__lat - ${dLat})`,
     maxLat: `(__lat + ${dLat})`,

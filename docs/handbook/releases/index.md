@@ -55,7 +55,7 @@ move, and never booting 0.2 against a 0.1.x database.
 **Changes:**
 
 - The smoke kit signs in with the method the app serves (`GET /api/auth/methods`): email and password, or email code.
-- `near()` generates and runs on every native target; before, a View using it failed to generate (#2317).
+- `near()` generates and runs on every native target; before, a View using it failed to generate (#2317). A circle that reaches a pole or crosses the antimeridian reads every longitude in its band.
 - Generate refuses a `transitionChecks` entry that can never hold once erasure sets its columns to NULL, which made
   every erasure fail at run time (#2319). Before → after: such a check → allow the NULL (`… OR NEW.<field> IS NULL`).
 

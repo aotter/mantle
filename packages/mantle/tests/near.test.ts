@@ -74,6 +74,10 @@ async function expectNear(
   await place("north-east", 69.65, 18.999);
   await place("north-far", 69.65, 19.1);
   expect((await nearby(69.65, 18.96)).map(row => row.name)).toEqual(["north", "north-east"]);
+  // across the antimeridian: about 1.1 km apart, on opposite signs of longitude
+  await place("west-of-180", 0, 179.995);
+  await place("east-of-180", 0, -179.995);
+  expect((await nearby(0, 179.995)).map(row => row.name)).toEqual(["west-of-180", "east-of-180"]);
 }
 
 test("near() finds the places within its radius on SQLite, nearest first", async () => {
@@ -147,6 +151,8 @@ test("near() finds the places within its radius on SQLite, nearest first", async
         ["north", 69.65, 18.96],
         ["north-east", 69.65, 18.999],
         ["north-far", 69.65, 19.1],
+        ["west-of-180", 0, 179.995],
+        ["east-of-180", 0, -179.995],
       ];
       expect(
         await verifyOnLocalD1(
@@ -156,10 +162,14 @@ const admin=${JSON.stringify(admin)};
 export default{async fetch(request:Request,env:{DB:any}){if(new URL(request.url).pathname==='/health')return new Response('ready');try{for(const sql of ${JSON.stringify(unstable_splitSqlQuery(files["schema.sql"]!))})await env.DB.prepare(sql).run();
 let n=0;for(const [name,lat,lng] of ${JSON.stringify(places)})await env.DB.prepare("INSERT INTO places (id, created_at, name, spot_lat, spot_lng) VALUES (?, 0, ?, ?, ?)").bind("p"+(++n),name,lat,lng).run();
 const names=async(lat:number,lng:number)=>(await (app as any).view_nearby(env.DB,admin,{lat,lng})).map((row:any)=>row.name);
-return Response.json({taipei:await names(25.034,121.5645),north:await names(69.65,18.96)});}catch(error){return Response.json({error:String(error)},{status:500});}}};`,
+return Response.json({taipei:await names(25.034,121.5645),north:await names(69.65,18.96),antimeridian:await names(0,179.995)});}catch(error){return Response.json({error:String(error)},{status:500});}}};`,
           process.env.MANTLE_NEXT_NEAR_D1_PORT ?? "8996",
         ),
-      ).toEqual({ taipei: ["101", "1km", "1.5km"], north: ["north", "north-east"] });
+      ).toEqual({
+        taipei: ["101", "1km", "1.5km"],
+        north: ["north", "north-east"],
+        antimeridian: ["west-of-180", "east-of-180"],
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

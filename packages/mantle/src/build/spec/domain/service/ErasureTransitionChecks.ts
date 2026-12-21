@@ -11,7 +11,9 @@ type Kinds = ReadonlySet<Kind>;
 const ANY: Kinds = new Set<Kind>(["null", "true", "false", "value"]);
 const NON_NULL: Kind[] = ["true", "false", "value"];
 const set = (...kinds: Kind[]): Kinds => new Set(kinds);
-const truth = (k: Kind): boolean | null => (k === "null" ? null : k !== "false");
+/** A non-boolean value (a literal 1, 'true', …) may read as either truth value in a boolean position. */
+const truths = (k: Kind): (boolean | null)[] =>
+  k === "null" ? [null] : k === "value" ? [true, false] : [k === "true"];
 const fromTruth = (v: boolean | null): Kind => (v === null ? "null" : v ? "true" : "false");
 
 const and = (a: boolean | null, b: boolean | null) =>
@@ -21,7 +23,8 @@ const or = (a: boolean | null, b: boolean | null) =>
 const combine = (xs: Kinds[], f: (a: boolean | null, b: boolean | null) => boolean | null): Kinds =>
   xs.reduce((acc, next) => {
     const out = new Set<Kind>();
-    for (const a of acc) for (const b of next) out.add(fromTruth(f(truth(a), truth(b))));
+    for (const a of acc)
+      for (const b of next) for (const x of truths(a)) for (const y of truths(b)) out.add(fromTruth(f(x, y)));
     return out;
   });
 /** A strict operator or function: NULL when an operand may be NULL, any non-NULL value when all may be non-NULL. */
@@ -35,14 +38,16 @@ const strict = (xs: Kinds[]): Kinds => {
 /** The functions a check may call (TransitionCheck grammar), all NULL on a NULL argument; any other is unknown. */
 const STRICT_FUNCTIONS = new Set(["lower", "upper", "length", "abs"]);
 
-function kinds(n: SqlNode | undefined, cleared: ReadonlySet<string>): Kinds {
+function kinds(n: SqlNode | undefined, cleared: ReadonlySet<string>, matched: ReadonlySet<string>): Kinds {
   if (!n || typeof n !== "object") return ANY;
-  const at = (x: SqlNode | undefined) => kinds(x, cleared);
+  const at = (x: SqlNode | undefined) => kinds(x, cleared, matched);
   if (n.ColumnRef) {
     const parts: string[] = (n.ColumnRef.fields ?? []).map((f: SqlNode) => String(f?.String?.sval ?? ""));
-    return parts.length === 2 && parts[0]!.toLowerCase() === "new" && cleared.has(parts[1]!.toLowerCase())
-      ? set("null")
-      : ANY;
+    const [row, column] = parts.map(p => p.toLowerCase());
+    // erasure's WHERE matched the row on these columns, so their old values are set
+    if (parts.length === 2 && row === "new" && cleared.has(column!)) return set("null");
+    if (parts.length === 2 && row === "old" && matched.has(column!)) return set("value");
+    return ANY;
   }
   if (n.A_Const) {
     const c = n.A_Const;
@@ -58,24 +63,44 @@ function kinds(n: SqlNode | undefined, cleared: ReadonlySet<string>): Kinds {
     if ([...arg].some(k => k !== "null")) out.add(isNull ? "false" : "true");
     return out;
   }
-  if (n.BooleanTest) return set("true", "false");
+  if (n.BooleanTest) {
+    const test = String(n.BooleanTest.booltesttype);
+    const holds = (v: boolean | null) =>
+      test === "IS_TRUE"
+        ? v === true
+        : test === "IS_NOT_TRUE"
+          ? v !== true
+          : test === "IS_FALSE"
+            ? v === false
+            : test === "IS_NOT_FALSE"
+              ? v !== false
+              : test === "IS_UNKNOWN"
+                ? v === null
+                : v !== null;
+    return new Set([...at(n.BooleanTest.arg)].flatMap(truths).map(v => fromTruth(holds(v))));
+  }
   if (n.BoolExpr) {
     const args: Kinds[] = (n.BoolExpr.args ?? []).map(at);
     if (n.BoolExpr.boolop === "AND_EXPR") return combine(args, and);
     if (n.BoolExpr.boolop === "OR_EXPR") return combine(args, or);
     if (n.BoolExpr.boolop === "NOT_EXPR")
-      return new Set(
-        [...(args[0] ?? ANY)].map(k => {
-          const v = truth(k);
-          return fromTruth(v === null ? null : !v);
-        }),
-      );
+      return new Set([...(args[0] ?? ANY)].flatMap(truths).map(v => fromTruth(v === null ? null : !v)));
     return ANY;
   }
   if (n.A_Expr) {
     const e = n.A_Expr;
-    // IS [NOT] DISTINCT FROM is never NULL
-    if (e.kind === "AEXPR_DISTINCT" || e.kind === "AEXPR_NOT_DISTINCT") return set("true", "false");
+    // IS [NOT] DISTINCT FROM is never NULL; it is decided when each side is known NULL or known set
+    if (e.kind === "AEXPR_DISTINCT" || e.kind === "AEXPR_NOT_DISTINCT") {
+      const [l, r] = [at(e.lexpr), at(e.rexpr)];
+      const onlyNull = (x: Kinds) => x.size === 1 && x.has("null");
+      const same =
+        onlyNull(l) && onlyNull(r)
+          ? true
+          : (onlyNull(l) && !r.has("null")) || (onlyNull(r) && !l.has("null"))
+            ? false
+            : null;
+      return same === null ? set("true", "false") : set(fromTruth(same === (e.kind === "AEXPR_NOT_DISTINCT")));
+    }
     // A plain operator or pattern match is NULL on any NULL operand.
     if (e.kind === "AEXPR_OP" || e.kind === "AEXPR_LIKE" || e.kind === "AEXPR_ILIKE")
       return strict([e.lexpr, e.rexpr].filter(Boolean).map(at));
@@ -104,7 +129,11 @@ function kinds(n: SqlNode | undefined, cleared: ReadonlySet<string>): Kinds {
   return ANY;
 }
 
-/** True when `when` can be TRUE with every column in `cleared` (lower case) NULL on the new row. */
-export function allowsCleared(when: SqlNode, cleared: ReadonlySet<string>): boolean {
-  return kinds(when, cleared).has("true");
+/**
+ * True when `when` can be TRUE with every column in `cleared` (lower case) NULL on the new row and every column in
+ * `matched` (lower case) set on the old one.
+ */
+export function allowsCleared(when: SqlNode, cleared: ReadonlySet<string>, matched: ReadonlySet<string>): boolean {
+  const k = kinds(when, cleared, matched);
+  return k.has("true") || k.has("value");
 }

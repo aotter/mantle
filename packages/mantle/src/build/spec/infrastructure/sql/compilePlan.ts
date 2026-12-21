@@ -1524,14 +1524,17 @@ export async function compileLinkedPlan(
         : e.action === "delete" && s.scope
           ? [["clears author_id on rows the subject wrote for other owners", ["author_id"]]]
           : [];
+    // the columns erasure matched the row on (all but anonymize) hold a value before the UPDATE
+    const lower = (cs: string[]) => new Set(cs.map(c => c.toLowerCase()));
+    const matchedOf = (cs: string[]) => lower(cs.filter(c => !e.anonymize?.includes(c)));
     for (const check of s.transitionChecks)
       for (const [how, cleared] of writes)
-        if (!allowsCleared(check.when, new Set(cleared.map(c => c.toLowerCase())))) {
+        if (!allowsCleared(check.when, lower(cleared), matchedOf(cleared))) {
           // Name the column the check refuses on its own, when one does.
-          const blocking = cleared.find(c => !allowsCleared(check.when, new Set([c.toLowerCase()]))) ?? cleared[0];
+          const blocking = cleared.find(c => !allowsCleared(check.when, lower([c]), matchedOf([c]))) ?? cleared[0];
           erasureError(
             s.name,
-            `Schema '${s.name}' declares erasure '${e.action}', which ${how} (setting ${cleared.join(", ")} to NULL), but transitionCheck '${check.name}' can never hold then, so every such erasure would fail; allow NULL in the check (for example \`… OR NEW.${blocking} IS NULL\`), or declare delete or retain`,
+            `Schema '${s.name}' declares erasure '${e.action}', which ${how} (setting ${cleared.join(", ")} to NULL), but transitionCheck '${check.name}' can never hold then, so every such erasure would fail; allow NULL in the check (for example \`… OR NEW.${blocking} IS NULL\`), or declare ${e.action === "delete" ? "retain" : "delete or retain"}`,
           );
           break;
         }

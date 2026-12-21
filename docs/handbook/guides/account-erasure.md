@@ -62,6 +62,8 @@ spec:
 - `detach`: comments stay, but `author_id` and `signature` become NULL. `detach` is refused on an owner-scoped Schema
   (its owner column is NOT NULL) and for a `required` field in `anonymize`. A `transitionChecks` entry still runs on
   erasure's UPDATE: one that can never hold with those columns NULL is refused at generate, so allow the NULL in it.
+  Generate cannot see row state: a check that refuses the NULL only for some rows (for example once `OLD.status` is
+  `approved`) fails the whole erasure for those rows, and every retry fails the same way, so allow the NULL there too.
 - `retain`: invoices stay; the reason is part of the plan a host or auditor reads.
 
 ## Follow references to erased rows

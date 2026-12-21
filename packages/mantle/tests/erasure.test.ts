@@ -919,6 +919,11 @@ test("a transition check erasure's NULLs can never satisfy is refused at generat
     ["NEW.request IS NOT NULL AND NEW.rating >= 0", "request"],
     ["coalesce(NEW.ticket, NEW.comment) = OLD.ticket", "ticket"],
     ["NEW.author_id IS NOT NULL OR NEW.request IS NOT NULL", "author_id"],
+    ["(NEW.request IS NOT NULL) IS TRUE", "request"],
+    // erasure matched the row on these columns, so they were set: "never changes" fails too
+    ["NEW.request IS NOT DISTINCT FROM OLD.request", "request"],
+    ["NEW.author_id IS NOT DISTINCT FROM OLD.author_id", "author_id"],
+    ["NEW.request = OLD.request OR OLD.request IS NULL", "request"],
   ] as const)
     expect((await refused(withCheck(when))).join("\n")).toMatch(
       new RegExp(`SCHEMA_ERASURE_INVALID .*'reviews'.*transitionCheck 'fixed' can never hold.*${cleared}`),
@@ -928,6 +933,9 @@ test("a transition check erasure's NULLs can never satisfy is refused at generat
     "NEW.rating IS NULL OR NEW.rating >= 0",
     "NEW.comment IS NULL OR NEW.comment <> ''",
     "NOT (NEW.request IS NULL AND OLD.request IS NULL AND NEW.rating > 5)",
+    "(NEW.request = OLD.request) IS NOT FALSE",
+    "NEW.comment IS NOT DISTINCT FROM OLD.comment OR NEW.comment IS NULL",
+    "NEW.request IS NOT DISTINCT FROM OLD.request OR NEW.request IS NULL",
   ])
     expect(await refused(withCheck(when))).toEqual([]);
   // a set reference never moves, but erasure may clear it: every follow and anonymize path succeeds
