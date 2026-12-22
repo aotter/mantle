@@ -1,6 +1,7 @@
 /** Index declarations shared by the native initial schema printers. */
 import type { StorageSchema } from "../dialect.js";
 export const indexDefinitions = (name: string, s: StorageSchema) => [
+  ...(s.singleton ? [{ name: `_mantle_singleton_${name}`, unique: true, constant: true, columns: [] }] : []),
   ...(s.unique ?? []).map((u, i) => ({
     name: `_mantle_uq_${name}_${i}`,
     unique: true,

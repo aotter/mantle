@@ -347,6 +347,14 @@ function EntryLanding({ collectionName, entryId }: { collectionName: string; ent
 }
 
 function CollectionPage({ collection }: CollectionListProps): React.ReactElement {
+  const collections = useQuery<Collection[]>({
+    queryKey: ["collections"],
+    queryFn: async () => (await api.get<{ collections: Collection[] }>("/collections")).collections,
+  });
+  if (collections.isLoading) return <GateLoading />;
+  if (collections.isError) return <GateError error={collections.error} />;
+  if (collections.data?.some(c => c.name === collection && c.singleton))
+    return <EntryEditView key={collection} collectionName={collection} entryId={null} />;
   return <CollectionView collectionName={collection} />;
 }
 

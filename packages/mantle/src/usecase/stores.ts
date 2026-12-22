@@ -72,6 +72,7 @@ export function emitStores(
     const inheritedType = (c: string) => parent?.fields[c] ?? "real";
     const ref = refChecks(s, schemas);
     const fact: Fact = {
+      ...(s.singleton ? { singleton: true as const } : {}),
       ...(s.userScopes?.length ? { u: s.userScopes.map(u => userScopeTerm(u, true)) } : {}),
       ...(s.scope ? { s: s.scope } : {}),
       ...(s.ttl ? { ttl: [s.ttl, s.ttlSeconds ?? 0] as const } : {}),
@@ -133,7 +134,7 @@ export function emitStores(
     );
     const input = (c: string) => `${inputType(type(c))}${nonNull(c) ? "" : " | null"}`;
     tables.push(
-      `${key(s.name)}: { row: ${of([...names, ...geo], c => (c === "id" ? "string" : c === "version" ? "number" : nativeType(geo.includes(c) ? "real" : type(c), isSqlite, nonNull(c))))}${inherited.length ? ` & { ${inherited.map(c => `${key(c)}?: ${nativeType(inheritedType(c), isSqlite)};`).join(" ")} }` : ""}; fields: ${of(names.filter(scalar), c => inputType(type(c)))}; set: ${of(writable, input)}${s.userScopes?.length ? `; insert: ${of([...writable, ...s.userScopes.map(u => u.column)], input)}` : ""}; required: ${union(s.publishing ? [] : writable.filter(c => required.has(s.names?.[c] ?? c)))}; order: ${union(["id", ...names.filter(c => c !== "id" && scalar(c) && indexed.has(c) && (nonNull(c) || (s.publishing && c === "published_at")))])} }`,
+      `${key(s.name)}: { ${s.singleton ? "singleton: true; " : ""}row: ${of([...names, ...geo], c => (c === "id" ? "string" : c === "version" ? "number" : nativeType(geo.includes(c) ? "real" : type(c), isSqlite, nonNull(c))))}${inherited.length ? ` & { ${inherited.map(c => `${key(c)}?: ${nativeType(inheritedType(c), isSqlite)};`).join(" ")} }` : ""}; fields: ${of(names.filter(scalar), c => inputType(type(c)))}; set: ${of(writable, input)}${s.userScopes?.length ? `; insert: ${of([...writable, ...s.userScopes.map(u => u.column)], input)}` : ""}; required: ${union(s.publishing ? [] : writable.filter(c => required.has(s.names?.[c] ?? c)))}; order: ${union(["id", ...names.filter(c => c !== "id" && scalar(c) && indexed.has(c) && (nonNull(c) || (s.publishing && c === "published_at")))])} }`,
     );
     facts.push(`${q(s.name)}: ${q(fact)}`);
   }

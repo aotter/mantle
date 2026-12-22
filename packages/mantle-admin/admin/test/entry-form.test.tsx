@@ -161,6 +161,30 @@ describe("the record form against an editor re-read (#1790)", () => {
     expect(html).toContain("Keep editing");
   });
 
+  it("keeps unsaved singleton edits when another writer creates the row",()=>{
+    const loaded=loadEntryForm({...entry(0,{}),id:""});
+    const form=followEntry(edit(loaded,{title:"mine"}),entry(1,{title:"theirs"}));
+    expect(form.data.title).toBe("mine");
+    expect(form.newer?.version).toBe(1);
+  });
+  it("renders an empty singleton without fake metadata or publish controls",()=>{
+    const client=new QueryClient();
+    client.setQueryData(["me"],{admin:true});
+    client.setQueryData(entryEditorQueryOptions("posts",null).queryKey,{
+      entry:{...entry(0,{}),id:"",status:"draft",locale:null},
+      collection:{name:"posts",title:"Home settings",singleton:true,lifecycle:"publishing",schema:{type:"object",properties:{title:{type:"string"}}}},
+      related:[],parentEntryId:null,
+    });
+    const html=renderToStaticMarkup(
+      <PreferencesProvider initialLanguage="en"><QueryClientProvider client={client}><TooltipProvider><AdminRouterProvider><ConfirmProvider>
+        <EntryEditView collectionName="posts" entryId={null}/>
+      </ConfirmProvider></AdminRouterProvider></TooltipProvider></QueryClientProvider></PreferencesProvider>,
+    );
+    expect(html).toContain("Home settings");
+    expect(html).toContain("Save");
+    expect(html).not.toContain("v0");
+    expect(html).not.toContain("Publish");
+  });
   it("renders the form from a cached payload on the first render, without the notice", () => {
     const client = new QueryClient();
     const payload = {

@@ -106,7 +106,7 @@ function indexes(name: string, s: StorageSchema) {
   return indexDefinitions(name, s).map(i => ({
     ...i,
     name: ident(i.name),
-    sql: `CREATE ${i.unique ? "UNIQUE " : ""}INDEX IF NOT EXISTS ${q(ident(i.name))} ON ${q(name)} (${i.columns.map(q).join(", ")})`,
+    sql: `CREATE ${i.unique ? "UNIQUE " : ""}INDEX IF NOT EXISTS ${q(ident(i.name))} ON ${q(name)} (${"constant" in i ? "(1)" : i.columns.map(q).join(", ")})`,
   }));
 }
 

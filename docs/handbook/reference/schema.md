@@ -1,6 +1,6 @@
 # Schema
 
-A Schema declares one table and its typed Store collection. Required keys are title and an object JSON Schema. Optional keys include lifecycle, scope, lock, transitionChecks, TTL, erasure, indexes, uniqueIndexes, checks, searchableFields, localized, translates and uiSchema. Unknown keys fail validation.
+A Schema declares one table and its typed Store collection. Required keys are title and an object JSON Schema. Optional keys include lifecycle, singleton, scope, lock, transitionChecks, TTL, erasure, indexes, uniqueIndexes, checks, searchableFields, localized, translates and uiSchema. Unknown keys fail validation.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
@@ -22,6 +22,83 @@ spec:
       orderNumber: { type: string }
       qty: { type: integer, minimum: 1 }
 ```
+
+## Global singleton
+
+Use `singleton: true` for at most one row across all callers. Visibility still follows the normal row rules.
+For example, an editor can change the homepage headline in Admin and visitors can read it through a public View.
+Save both documents in `manifests/homepage.yaml`. This example assumes the headline contains no personal data.
+Its [erasure policy](#erasure) keeps the headline when the editor's account is erased and clears the author link.
+
+```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: homepage }
+spec:
+  title: Homepage
+  singleton: true
+  lifecycle: operational
+  erasure: { action: detach }
+  schema:
+    type: object
+    required: [headline]
+    properties:
+      headline: { type: string }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: homepage-content }
+spec:
+  surface: public
+  sql: SELECT headline FROM homepage
+```
+
+Run `mantle generate cloudflare-d1 generated manifests/homepage.yaml --admin` in a D1 app with Admin installed.
+For custom server code, pass a verified caller and check their permission to edit before calling the Store.
+Keep the version from when the editor loaded the form. Fetching a fresh version at submit time could overwrite another edit.
+
+```ts
+import { store } from './generated/generated.js';
+import type { Caller } from '@aotter/mantle/contracts';
+
+export function homepageEditor(db: Parameters<typeof store>[0], caller: Caller) {
+  const home = store(db, caller).collection('homepage');
+  return {
+    load: () => home.get(),
+    save(headline: string, version: number | null) {
+      if (version === null) return home.update({ headline }, { lock: null });
+      return home.update({ headline }, { lock: version });
+    },
+  };
+}
+```
+
+The table starts empty. `load()` returns `null` when no row is visible. Pass `null` to `save` for the first insert. A second first save or a stale update fails
+with `CONFLICT`. Reload and reconcile the changes before retrying. A public View can use `SELECT headline FROM homepage`
+without a key predicate or ordering. The result has zero or one row, subject to normal visibility rules.
+
+Admin opens the editor directly. The Schema's `update` grant covers the first save and later edits. With Admin enabled,
+`get_homepage` returns `{ entry: null }` or `{ entry: { id, version, data, … } }`. Pass `{ expectedVersion: null, data: { headline: "Welcome" } }`
+to `update_homepage` for the first save. Use `entry.version` for later edits. After a lost reply, read back before deciding whether to retry. Read-only Schemas omit
+the update tool. Use `lifecycle: publishing` for drafts and the existing publish and unpublish operations.
+
+For translations, keep the singleton as the parent and use a regular [translation child](../concepts/lifecycle-and-locales.md)
+with a unique index on the linking field and locale. Shared fields live on the parent. A translated array is a whole
+field per locale. For shared media and ordering with translated captions, model the items separately and translate
+their text fields. In an authored public View, select the fallback explicitly. With a shared `slug` and a required
+`locale` input, this returns the parent title while a translation is absent or unpublished.
+
+```sql
+SELECT COALESCE(
+  (SELECT t.title FROM translations t WHERE t.slug = p.slug AND t.locale = input.locale),
+  p.title
+) AS title
+FROM posts p
+```
+
+A singleton cannot declare `scope` or `translates`. For one record per tenant and category, use a regular Schema with
+`uniqueIndexes: [[tenantId, category]]`. When converting an existing table, reconcile duplicate rows before adding
+the generated unique index. The migration does not select or discard rows for you.
 
 ## Fields and storage
 

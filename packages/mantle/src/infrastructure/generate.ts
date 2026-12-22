@@ -101,6 +101,7 @@ function adminCreateWarnings(plan: RuntimePlan): string[] {
       );
       // Field-scoped rows belong to their members, who create them.
       return (
+        !s.singleton &&
         !s.publishing &&
         s.schema.readOnly !== true &&
         !s.scope &&
@@ -136,7 +137,7 @@ function adminCreateWarnings(plan: RuntimePlan): string[] {
 /** Admin's list search matches a Schema's `searchableFields` besides the entry id; name the field a Schema without any is listed by. */
 function adminSearchWarnings(plan: RuntimePlan): string[] {
   return Object.values(plan.schemas)
-    .filter(s => !s.translates && !s.search?.length)
+    .filter(s => !s.singleton && !s.translates && !s.search?.length)
     .flatMap(s => {
       const properties = (s.schema.properties ?? {}) as Record<
         string,

@@ -5,7 +5,8 @@ description: Choose Store for writes and simple lookups; declare internal Views 
 
 | Work | Data path |
 | --- | --- |
-| Writes | Store `insert` / `update` / `delete`, atomic `batch`, supported `transaction`, or declared Procedures |
+| One global document | [Singleton Store](../reference/schema.md#global-singleton) with ID-free `get()` and versioned `update()` |
+| Collection writes | Store `insert` / `update` / `delete`, atomic `batch`, supported `transaction`, or declared Procedures |
 | Id lookup or simple AND filter | Store `findById` / `find` / `first`, inside handlers or an existing application |
 | Joins, aggregates, OR, reusable reads | Internal View: manifest SQL that is reviewable and typed |
 

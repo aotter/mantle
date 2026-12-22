@@ -41,6 +41,7 @@ export interface Lock {
 export interface Fact {
   readonly u?: readonly Extract<Term, readonly [string, "in", ...unknown[]]>[];
   /** The scope column. */
+  readonly singleton?: true;
   readonly s?: string;
   /** The TTL column and its seconds. */
   readonly ttl?: readonly [column: string, seconds: number];

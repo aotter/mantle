@@ -2,6 +2,7 @@ import type { AppDescription } from "../domain/describe/index.js";
 /** Emit the selected MCP boundary; the official transport loads on its first request. */
 import {
   mcpToolNameSegment,
+  singletonTools,
   procedureAnnotations,
   procedureOutputSchema,
   toolTitle,
@@ -31,6 +32,7 @@ export function emitMcp(
   description: AppDescription,
   refuse: (path: string, message: string) => void,
   policies?: ReturnType<typeof mediaPolicies>,
+  admin = false,
 ): Record<string, string> {
   // Always emitted, an empty `tools` table included: an app shell imports this module statically.
   const media = !!policies;
@@ -197,6 +199,35 @@ export function emitMcp(
           mcpToolNameSegment(`${verb}_${schema.name}`),
         );
       }
+  if (admin)
+    for (const [index, s] of Object.values(plan.schemas).entries()) {
+      for (const { read, name, input, description: about, annotations } of singletonTools(s)) {
+        if (names.has("admin:" + name)) refuse(`schemas/${s.name}`, `MCP tool name ${name} collides on admin.`);
+        names.add("admin:" + name);
+        if (read) reads.push({ name, surface: "admin" });
+        const path = `${s.name}.${read ? "get" : "update"}`;
+        Object.assign(files, emitValidation({ views: {}, procedures: { [path]: { input } } }, refuse));
+        const { inputSchema, description } = advertised(input, about);
+        const listed = versioned({ name, title: toolTitle(name), description, inputSchema, annotations });
+        tools.push({
+          schema: literal(inputSchema),
+          fields: [
+            `target: ${q({ kind: "schema", name: s.name, action: read ? "read" : "update" })}`,
+            `name: ${q(name)}`,
+            'surface: "admin"',
+            "closed: true",
+            `readOnly: ${read}`,
+            `title: ${q(listed.title)}`,
+            `description: ${q(listed.description)}`,
+            "inputSchema",
+            `annotations: ${q(listed.annotations)}`,
+            `version: ${q(listed.version)}`,
+            `validate: async raw => (await import("./validation/procedures/${encodeURIComponent(path)}.js")).validate(raw)`,
+            `run: async (db,caller${read ? "" : ",input"}) => {const {adapter,singleton${index}}=await import("./admin-bindings.js");return (await import("@aotter/mantle-admin/server/entries")).singletonTool(singleton${index}(),adapter,db,caller${read ? "" : ",input"});}`,
+          ],
+        });
+      }
+    }
   if (hasWire) imports.push('import { wireRows } from "@aotter/mantle/contracts";');
   // An input schema several tools share is one constant.
   const uses = new Map<string, number>(),

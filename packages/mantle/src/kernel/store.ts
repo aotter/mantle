@@ -95,8 +95,16 @@ export interface Write<T> extends PromiseLike<T> {
 export interface TransactionOptions {
   readonly isolation?: "serializable" | "repeatable read" | "read committed" | "read uncommitted";
 }
+interface Singleton<T extends Table> {
+  get(): Promise<RowOf<T> | null>;
+  /** A null lock attempts the first insert. A competing insert or stale version fails with CONFLICT. */
+  update(values: Insert<T>, options: { readonly lock: null }): Write<RowOf<T>>;
+  update(set: Readonly<Partial<T["set"]>>, options: { readonly lock: number | string }): Write<RowOf<T>>;
+}
 export interface Store<T extends Record<string, Table>> {
-  collection<K extends keyof T & string>(name: K): Collection<T[K]>;
+  collection<K extends keyof T & string>(
+    name: K,
+  ): T[K] extends { singleton: true } ? Singleton<T[K]> : Collection<T[K]>;
   /** Atomic unused Writes from this Store. Inside a transaction, joins it; any rejection makes the outer transaction rollback-only, even if caught. */
   batch<const W extends readonly Write<unknown>[]>(writes: W): Promise<{ -readonly [K in keyof W]: Awaited<W[K]> }>;
 }
@@ -498,9 +506,17 @@ export function createStore<
                   ]
                 : [];
             });
-      /** `WHERE id = ? AND <the caller's row rules> AND version = ?` (no version for a lock probe) */
-      const guard = (id: string, also: string[] = [], versioned = true) =>
-        ` WHERE ${[`${ID} = ${push(id)}`, ...[...pol.terms, ...(versioned ? [x.lock] : [])].map(t => renderTerm(d, t, t[1] === "parent" ? d.ident(p.name) + "." : "", recipe)), ...also].join(" AND ")}`;
+      /** The singleton index replaces the id predicate. Only a lock probe may omit the version. */
+      const guard = (id: string | null, also: string[] = [], versioned = true) => {
+        const predicates = [
+          ...(f.singleton ? [] : [`${ID} = ${push(id)}`]),
+          ...[...pol.terms, ...(versioned ? [x.lock] : [])].map(t =>
+            renderTerm(d, t, t[1] === "parent" ? d.ident(p.name) + "." : "", recipe),
+          ),
+          ...also,
+        ];
+        return predicates.length ? ` WHERE ${predicates.join(" AND ")}` : "";
+      };
       const step = (sql: string, lock?: Bound["lock"]): Bound => ({
         sql: scoped(sql, caller),
         binds: values,
@@ -538,7 +554,7 @@ export function createStore<
      * The caller's locks on `verb` (#1822), and an update's `publishable` term: `NOT (<when>)` terms for its WHERE, and the probe
      * a driver reads when the write changed no row, which names the lock or the missing publish data.
      */
-    const locked = (id: string, verb: "update" | "delete", fields: string[] = []) => {
+    const locked = (id: string | null, verb: "update" | "delete", fields: string[] = []) => {
       const locks = trusted ? [] : (f.lock ?? []).filter(l => l.on.includes(verb)),
         required = fields.length ? `${d.ident("status")} <> 'published'` : undefined;
       if (!locks.length && !required) return { terms: [] };
@@ -565,7 +581,7 @@ export function createStore<
         },
       };
     };
-    return {
+    const api = {
       async findById(id: string) {
         const values = base();
         values.push(id);
@@ -622,7 +638,7 @@ export function createStore<
           `${p.name}/insert`,
         );
       },
-      update(id: string, set: object, { lock }: { lock: number | string }) {
+      update(id: string | null, set: object, { lock }: { lock: number | string }) {
         return write(
           () => {
             const w = writer(lock),
@@ -652,6 +668,12 @@ export function createStore<
           `${p.name}/delete`,
         );
       },
+    };
+    if (!f.singleton) return api;
+    return {
+      get: () => api.first(),
+      update: (set: object, { lock }: { lock: number | string | null }) =>
+        lock === null ? api.insert(set) : api.update(null, set, { lock }),
     };
   }
 }

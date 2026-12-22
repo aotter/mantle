@@ -136,6 +136,98 @@ const writable = <Database>(schema: EntrySchema<Database>, create = false) => {
       "admin/entries",
     );
 };
+
+async function createRow<DB>(
+  schema: EntrySchema<DB>,
+  adapter: NativeProcedureAdapter<DB>,
+  db: DB,
+  caller: Caller,
+  raw: Row,
+) {
+  writable(schema, true);
+  const data = Object.fromEntries(Object.entries(dataOf(raw)).filter(([, v]) => v !== null)),
+    values = { ...schema.defaults, ...data };
+  schema.native?.(values);
+  const checked = schema.values(schema.validate(values, !schema.publishing));
+  return nativeEntryProcedure(schema.binding, adapter, db, caller, "create", checked);
+}
+async function patchRow<DB>(
+  schema: EntrySchema<DB>,
+  adapter: NativeProcedureAdapter<DB>,
+  db: DB,
+  caller: Caller,
+  row: Row,
+  patch: Row,
+  lock: unknown,
+) {
+  if (!editable(schema, row)) throw implicitLock(schema, "update");
+  // Translation reads merge the parent's fields into data; an unchanged echo of one is a no-op, a changed one still fails as unknown.
+  const existing = entry(schema, row).data,
+    data = Object.fromEntries(
+      Object.entries(patch).filter(([key, value]) =>
+        Object.hasOwn(schema.fields, key)
+          ? value !== null || existing[key] != null
+          : !(Object.hasOwn(existing, key) && JSON.stringify(existing[key]) === JSON.stringify(value)),
+      ),
+    );
+  schema.validate(data, false);
+  const version = lockOf(row, lock);
+  if (!Object.keys(data).length) return row;
+  // a live edit keeps the row publishable: the merged row passes publish's checks (OCC pins it to the row read here)
+  if (schema.publishing && row.status === "published")
+    schema.validate(
+      {
+        ...Object.fromEntries(Object.entries(existing).filter(([key]) => Object.hasOwn(schema.fields, key))),
+        ...data,
+      },
+      true,
+    );
+  return nativeEntryProcedure(
+    schema.binding,
+    adapter,
+    db,
+    caller,
+    "patch",
+    schema.values(data, true),
+    String(row.id),
+    version,
+  );
+}
+async function singletonRow<DB>(schema: EntrySchema<DB>, adapter: NativeProcedureAdapter<DB>, db: DB, caller: Caller) {
+  if (!schema.descriptor.singleton) throw missing();
+  const query = schema.query(new URLSearchParams({ limit: "1" }));
+  if (!query) throw missing();
+  return (await nativeEntryPage(schema.binding, adapter, () => db, caller, query, true)).rows[0];
+}
+
+/** Admin MCP uses the same defaults, validation, visibility and OCC as the editor.
+ * Writes return a receipt only, since a write grant need not include read access. */
+export async function singletonTool<DB>(
+  schema: EntrySchema<DB>,
+  adapter: NativeProcedureAdapter<DB>,
+  db: DB,
+  caller: Caller,
+  input?: Row,
+) {
+  if (!schema.descriptor.singleton) throw missing();
+  if (!input) {
+    const row = await singletonRow(schema, adapter, db, caller);
+    return { entry: row ? entry(schema, row) : null };
+  }
+  let saved: Row;
+  if (input.expectedVersion === null) saved = await createRow(schema, adapter, db, caller, input);
+  else {
+    writable(schema);
+    if (!exactVersion(input.expectedVersion)) fail("expectedVersion must be null or a version.");
+    const patch = dataOf(input);
+    schema.native?.(patch);
+    const row = await singletonRow(schema, adapter, db, caller);
+    if (!row) throw conflict("The entry changed; reload it before writing.");
+    saved = await patchRow(schema, adapter, db, caller, row, patch, input.expectedVersion);
+  }
+  const { id, version } = entry(schema, saved);
+  return { id, version };
+}
 export function entries<Env, DB>(
   schemas: readonly EntrySchema<DB>[],
   adapter: NativeProcedureAdapter<DB>,
@@ -422,6 +514,17 @@ export function entries<Env, DB>(
     "20d": [1728000000, 86400000],
   } as const;
   const routes: readonly Route<Env, DB>[] = [
+    {
+      method: "GET",
+      path: "/collections/{name}/singleton",
+      run: async ctx => {
+        const schema = schemaOf(ctx.params.name);
+        const row = await singletonRow(schema, adapter, ctx.db, ctx.caller);
+        return row
+          ? editor(schema, row, ctx)
+          : { collection: schema.descriptor, entry: null, defaults: schema.defaults };
+      },
+    },
     ...(schemas.some(s => s.primary && s.binding.statistics)
       ? [
           {
@@ -499,12 +602,7 @@ export function entries<Env, DB>(
       run: async ctx => {
         const raw = await json(ctx),
           schema = schemaOf(raw.collection);
-        writable(schema, true);
-        const data = Object.fromEntries(Object.entries(dataOf(raw)).filter(([, v]) => v !== null)),
-          values = { ...schema.defaults, ...data };
-        schema.native?.(values);
-        const checked = schema.values(schema.validate(values, !schema.publishing));
-        const row = await nativeEntryProcedure(schema.binding, adapter, ctx.db, ctx.caller, "create", checked);
+        const row = await createRow(schema, adapter, ctx.db, ctx.caller, raw);
         return editor(schema, row, ctx, true);
       },
     },
@@ -520,38 +618,7 @@ export function entries<Env, DB>(
         schema.native?.(patch);
         if (!exactVersion(lock)) fail("expectedVersion is required.");
         const row = await current(schema, ctx, ctx.params.id!);
-        if (!editable(schema, row)) throw implicitLock(schema, "update");
-        // Translation reads merge the parent's fields into data; an unchanged echo of one is a no-op, a changed one still fails as unknown.
-        const existing = entry(schema, row).data,
-          data = Object.fromEntries(
-            Object.entries(patch).filter(([key, value]) =>
-              Object.hasOwn(schema.fields, key)
-                ? value !== null || existing[key] != null
-                : !(Object.hasOwn(existing, key) && JSON.stringify(existing[key]) === JSON.stringify(value)),
-            ),
-          );
-        schema.validate(data, false);
-        const version = lockOf(row, lock);
-        if (!Object.keys(data).length) return editor(schema, row, ctx, true);
-        // a live edit keeps the row publishable: the merged row passes publish's checks (OCC pins it to the row read here)
-        if (schema.publishing && row.status === "published")
-          schema.validate(
-            {
-              ...Object.fromEntries(Object.entries(existing).filter(([key]) => Object.hasOwn(schema.fields, key))),
-              ...data,
-            },
-            true,
-          );
-        const patched = await nativeEntryProcedure(
-          schema.binding,
-          adapter,
-          ctx.db,
-          ctx.caller,
-          "patch",
-          schema.values(data, true),
-          ctx.params.id!,
-          version,
-        );
+        const patched = await patchRow(schema, adapter, ctx.db, ctx.caller, row, patch, lock);
         // RETURNING has only the child's columns; re-read so the response keeps the merged parent fields.
         return editor(
           schema,
@@ -569,6 +636,8 @@ export function entries<Env, DB>(
       path: "/entries/{id}",
       run: async ctx => {
         const schema = schemaOf(ctx.url.searchParams.get("collection"));
+        if (schema.descriptor.singleton)
+          throw new ContractError("AUTH_DENIED", "A singleton cannot be deleted.", "admin/entries");
         writable(schema);
         const row = await current(schema, ctx, ctx.params.id!);
         if (schema.publishing && row.status === "published") throw implicitLock(schema, "delete");
@@ -602,7 +671,9 @@ export function entries<Env, DB>(
         route.method === "GET"
           ? "read"
           : route.method === "POST"
-            ? "create"
+            ? schema.descriptor.singleton
+              ? "update"
+              : "create"
             : route.method === "PATCH"
               ? "update"
               : "delete";

@@ -88,7 +88,7 @@ export function EntryEditView({
   entryId,
 }: {
   collectionName: string;
-  entryId: string;
+  entryId: string | null;
 }): React.ReactElement {
   const { language } = usePreferences();
   const { navigate } = useAdminRouter();
@@ -159,18 +159,22 @@ export function EntryEditView({
     [queryClient, queryOptions.queryKey],
   );
 
+  const currentId = form?.base.id ?? entryId ?? "";
+  const unsaved = entryId === null && !currentId;
   const save = useMutation({
     mutationFn: (nextData: Record<string, unknown>) =>
-      api.patch<EntryDocument>(entryApiPath(collectionName, entryId), {
-        data: nextData,
-        expectedVersion: form?.base.version,
-      }),
+      unsaved
+        ? api.post<EntryDocument>("/entries", { collection: collectionName, data: nextData })
+        : api.patch<EntryDocument>(entryApiPath(collectionName, currentId), {
+            data: nextData,
+            expectedVersion: form?.base.version,
+          }),
     onSuccess: (document, sent) => syncPayload(document, sent),
     onError: onWriteError,
   });
   const publish = useMutation({
     mutationFn: () =>
-      api.post<EntryDocument>(entryApiPath(collectionName, entryId, "/publish"), {
+      api.post<EntryDocument>(entryApiPath(collectionName, currentId, "/publish"), {
         expectedVersion: form?.base.version,
       }),
     onSuccess: document => syncPayload(document),
@@ -178,7 +182,7 @@ export function EntryEditView({
   });
   const unpublish = useMutation({
     mutationFn: () =>
-      api.post<EntryDocument>(entryApiPath(collectionName, entryId, "/unpublish"), {
+      api.post<EntryDocument>(entryApiPath(collectionName, currentId, "/unpublish"), {
         expectedVersion: form?.base.version,
       }),
     onSuccess: document => syncPayload(document),
@@ -240,13 +244,18 @@ export function EntryEditView({
     isReadOnly,
     isOperational,
     isDraft,
-    operationalEditUnlocked,
+    operationalEditUnlocked: operationalEditUnlocked || !!payload.collection.singleton,
     rowLocked,
     liveEdits,
   });
   // a live edit must keep the entry publishable: the server refuses one that drops required data
   const liveMissing = liveEdits && missingRequired;
-  const canSave = canEdit && dirty && !liveMissing && !hasEntryInputErrors(form);
+  const canSave =
+    canEdit &&
+    (dirty || unsaved) &&
+    !(unsaved && isOperational && missingRequired) &&
+    !liveMissing &&
+    !hasEntryInputErrors(form);
   const actionPending = save.isPending || publish.isPending || unpublish.isPending;
   const mediaPurposes = site.data?.media?.purposes ?? [];
   const parentLink = parentAdminLink(payload.collection, data, payload.parentEntryId, payload.parentEntryTitle);
@@ -263,7 +272,7 @@ export function EntryEditView({
       !isFoldedFieldChild(section.collection, collectionName, section.relationship.childField),
   );
   const backHref = hasWorkbench
-    ? `/admin/c/${encodeURIComponent(collectionName)}/${encodeURIComponent(entryId)}`
+    ? `/admin/c/${encodeURIComponent(collectionName)}/${encodeURIComponent(currentId)}`
     : `/admin/c/${encodeURIComponent(backCollection)}`;
   const currentLocale = typeof data.locale === "string" ? data.locale : "";
   const localeOptions = contentLocales(payload.collection.schema, site.data?.locales, currentLocale);
@@ -288,10 +297,12 @@ export function EntryEditView({
       <PageHeader
         eyebrow={
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-            <a href={backHref} className="inline-flex items-center gap-2 hover:underline">
-              <ArrowLeft className="size-3.5" aria-hidden />
-              {t(language, hasWorkbench ? "entryEdit.workspace" : "entryEdit.back", { name: backTitle })}
-            </a>
+            {(!payload.collection.singleton || hasWorkbench) && (
+              <a href={backHref} className="inline-flex items-center gap-2 hover:underline">
+                <ArrowLeft className="size-3.5" aria-hidden />
+                {t(language, hasWorkbench ? "entryEdit.workspace" : "entryEdit.back", { name: backTitle })}
+              </a>
+            )}
             {parentLink ? (
               <>
                 <span className="text-foreground/30">/</span>
@@ -302,7 +313,7 @@ export function EntryEditView({
             ) : null}
           </span>
         }
-        title={title}
+        title={payload.collection.singleton ? collectionTitle : title}
         actions={
           <>
             {payload.collection.localized && !payload.collection.translates ? (
@@ -315,20 +326,24 @@ export function EntryEditView({
               />
             ) : null}
             {!isOperational && <StatusBadge status={payload.entry.status} />}
-            <Slot
-              name={`record.actions:${payload.collection.name}`}
-              Default={Empty}
-              props={{ collection: payload.collection.name, entry: payload.entry }}
-            />
-            <RecordOperations
-              row={payload.entry}
-              collection={payload.collection}
-              operations={boundOperations}
-              language={language}
-              canonical={canonical}
-              // the operation dialog already refreshed this entry with every other Admin read
-              onSuccess={noRefresh}
-            />
+            {!unsaved && (
+              <>
+                <Slot
+                  name={`record.actions:${payload.collection.name}`}
+                  Default={Empty}
+                  props={{ collection: payload.collection.name, entry: payload.entry }}
+                />
+                <RecordOperations
+                  row={payload.entry}
+                  collection={payload.collection}
+                  operations={boundOperations}
+                  language={language}
+                  canonical={canonical}
+                  // the operation dialog already refreshed this entry with every other Admin read
+                  onSuccess={noRefresh}
+                />
+              </>
+            )}
           </>
         }
       />
@@ -391,7 +406,7 @@ export function EntryEditView({
       ) : isOperational ? (
         <div className="-mt-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <p>{t(language, "entryEdit.operationalHint")}</p>
-          {canManageContent && !operationalEditUnlocked ? (
+          {canManageContent && !payload.collection.singleton && !operationalEditUnlocked ? (
             <Button type="button" variant="outline" size="sm" onClick={() => setOperationalEditUnlocked(true)}>
               <LockKeyhole className="size-4" aria-hidden />
               {t(language, "entryEdit.unlockOperational")}
@@ -465,29 +480,31 @@ export function EntryEditView({
           ) : null}
         </div>
 
-        <div className="space-y-4">
-          <SectionCard>
-            <SectionTitle title={t(language, "entryEdit.meta")} body={payload.entry.collection} />
-            <dl className="space-y-3 text-sm">
-              {!isOperational && (
+        {!unsaved && (
+          <div className="space-y-4">
+            <SectionCard>
+              <SectionTitle title={t(language, "entryEdit.meta")} body={payload.entry.collection} />
+              <dl className="space-y-3 text-sm">
+                {!isOperational && (
+                  <MetaRow
+                    label={t(language, "collection.table.status")}
+                    value={<StatusBadge status={payload.entry.status} />}
+                  />
+                )}
+                <MetaRow label={t(language, "collection.table.version")} value={`v${payload.entry.version}`} />
                 <MetaRow
-                  label={t(language, "collection.table.status")}
-                  value={<StatusBadge status={payload.entry.status} />}
+                  label={t(language, "collection.table.id")}
+                  value={<IdValue value={payload.entry.id} language={language} />}
                 />
-              )}
-              <MetaRow label={t(language, "collection.table.version")} value={`v${payload.entry.version}`} />
-              <MetaRow
-                label={t(language, "collection.table.id")}
-                value={<IdValue value={payload.entry.id} language={language} />}
-              />
-            </dl>
-          </SectionCard>
-          <Slot
-            name={`record.aside:${payload.collection.name}`}
-            Default={Empty}
-            props={{ collection: payload.collection.name, entry: payload.entry }}
-          />
-        </div>
+              </dl>
+            </SectionCard>
+            <Slot
+              name={`record.aside:${payload.collection.name}`}
+              Default={Empty}
+              props={{ collection: payload.collection.name, entry: payload.entry }}
+            />
+          </div>
+        )}
       </div>
 
       {canEdit || (canManageContent && !isReadOnly && (!isOperational || rowLocked)) ? (
@@ -509,6 +526,7 @@ export function EntryEditView({
           }
         >
           {canManageContent &&
+            !unsaved &&
             !isOperational &&
             (isDraft ? (
               <Button

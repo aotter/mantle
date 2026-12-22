@@ -8,6 +8,7 @@ export type ContentStatus = "draft" | "published" | "archived";
 export type SidebarStatus = ContentStatus;
 
 export interface Collection {
+  singleton?: boolean;
   name: string;
   /** Generated fields approved for CSV, excluding scope and non-exportable geometry. */
   exportFields: string[];

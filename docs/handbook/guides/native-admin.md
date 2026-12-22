@@ -271,7 +271,7 @@ which is when any of these holds:
 
 - the caller is not an admin, which includes the moment while `/me` is still loading, so expect it to start `true`;
 - the collection is read-only (`readOnly: true` at the root of its Schema), or the entry's version is outside the safe integer range;
-- an operational record has not been unlocked with "Unlock editing";
+- an operational record still needs "Unlock editing" (the [singleton editor](../reference/schema.md#global-singleton) opens directly without this toggle);
 - a publishing entry is not a draft: published without `publishing: { liveEdits: true }`, or archived, which stays read-only
   even with `liveEdits`. With `liveEdits` a published entry's form is editable and `readOnly` is `false`;
 - a declared [Schema lock](../reference/schema.md#locks) holds the row for `update` (`entry.locks.update`). No toggle overrides
@@ -704,7 +704,7 @@ what an extension contributed. Alpha applications that used it change as follows
 | `extensionBindings`, `extensionOptions`, `@aotter/mantle-admin/server/extensions`, the `extensions` and `navGroups` options of `admin()` and the `extensions` field of `/admin/api/site` | Delete them. |
 | The import map and `shared/*.js` shims in the built Admin | None: the application's bundle holds the one React there is. Drop any CSP hash for the import map. |
 | Extension pages (`/admin/x/<extension>/<page>`) | `defineAdmin({ pages: [{ path, title, element, nav }] })` at `/admin/p/<path>`; `nav: { group, order? }` replaces the page's `nav`, in a built-in group or one the manifest uses (an extension's own `navGroups` entry that no Schema or View uses cannot hold a page). A page has no `role`: every member sees it, so gate inside the element with `useMe()`; the `requires` of the View or Procedure it calls still decides what works. |
-| Extension settings pages (declared form, `settings` handlers) | A page in `pages` whose element reads and saves through a View and a Procedure that hold the settings, or an application route. |
+| Extension settings pages (declared form, `settings` handlers) | Use the built-in [singleton editor](../reference/schema.md#global-singleton) for one global settings document. Use a custom page for workflows that need several operations. |
 
 A manifest that still names a removed key fails `mantle generate` with `SCHEMA_UI_INVALID` or `VIEW_UI_INVALID` at the
 key's path. The `UI_EXTENSION_*` diagnostics no longer exist.

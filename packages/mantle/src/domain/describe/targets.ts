@@ -8,6 +8,7 @@ import {
   type ProcedureMcpAnnotations,
 } from "../../build/spec/domain/model/ManifestGrammar.js";
 import { canonical } from "../../build/spec/domain/service/PlanFingerprint.js";
+import { singletonTools } from "../../build/admin/entry.js";
 import { mediaDefinitions, publishingInput, publishingTransitions } from "../generated-tools.js";
 import { pathTemplate } from "../../kernel/route-pattern.js";
 import { readSchemaProjection, writeSchemaProjection } from "./target-hash.js";
@@ -153,6 +154,7 @@ export const adminRoutes = [
   "POST /operations/:name",
   "GET /developer-console",
   "GET /collections/:name/statistics",
+  "GET /collections/:name/singleton",
   "GET /entries",
   "GET /entries/export",
   "GET /entries/:id",
@@ -337,7 +339,40 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
     });
     generated.push(d);
   }
+  for (const [schema, s] of Object.entries(plan.schemas))
+    for (const tool of singletonTools(s)) {
+      addRoute(`admin:tool:${tool.name}`, [], tool.input);
+      const d = out.at(-1)!;
+      const inspected = inspectBehavior(
+        plan,
+        undefined,
+        false,
+        undefined,
+        tool.read
+          ? []
+          : [
+              { schema, operation: "insert" },
+              { schema, operation: "update" },
+            ],
+      );
+      Object.assign(d, {
+        name: tool.name,
+        title: toolTitle(tool.name),
+        description: tool.description,
+        annotations: tool.annotations,
+        readOnly: tool.read,
+        schemas: [...new Set([schema, ...inspected.schemas])].sort(),
+        readSchemas: [...new Set([schema, ...inspected.readSchemas])].sort(),
+        writeSchemas: tool.read ? [] : [...new Set([schema, ...inspected.writeSchemas])].sort(),
+        behavior: {
+          tool,
+          schema: tool.read ? readSchemasMap[schema] : writeSchemasMap[schema],
+          dependencies: inspected.dependencies,
+        },
+      });
+    }
   for (const route of adminRoutes) {
+    if (route.endsWith("/singleton") && !Object.values(plan.schemas).some(s => s.singleton)) continue;
     const deps =
       route.includes("/views/:") || route === "GET /view-batch"
         ? declarations.filter(
@@ -350,7 +385,11 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
                 .filter(d => mcpTools(plan, "admin").some(t => `${t.kind}:${t.source}` === d.id))
                 .concat(generated)
             : [];
-    const generic = route.includes("/entries") || route.includes("/statistics") || route === "GET /bootstrap";
+    const generic =
+      route.includes("/entries") ||
+      route.includes("/statistics") ||
+      route.endsWith("/singleton") ||
+      route === "GET /bootstrap";
     addRoute(
       `admin:${route}`,
       deps,

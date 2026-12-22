@@ -40,6 +40,7 @@ export function validateSchemaSpec(
       "schema",
       "uiSchema",
       "checks",
+      "singleton",
       "uniqueIndexes",
       "indexes",
       "searchableFields",
@@ -61,6 +62,14 @@ export function validateSchemaSpec(
   }
   validateLocalizedText(s["title"], idx, "/spec/title", "Schema.spec.title", true);
   validateLocalizedText(s["description"], idx, "/spec/description", "Schema.spec.description", false);
+  if ("singleton" in s && typeof s.singleton !== "boolean")
+    throw new ManifestParseError("Schema.spec.singleton must be boolean.", idx, "/spec/singleton");
+  if (m.spec.singleton && (m.spec.scope !== undefined || m.spec.translates !== undefined))
+    throw new ManifestParseError(
+      "A singleton is global. Remove scope or translates. For scoped uniqueness use uniqueIndexes.",
+      idx,
+      "/spec/singleton",
+    );
   const indexProblem = checkSchemaIndexes(m, defaultLifecycle).problems[0];
   if (indexProblem) {
     throw new ManifestParseError(

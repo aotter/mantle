@@ -161,6 +161,10 @@ jobs the evaluator does not discover.
 | Submit and interpret the outcome | Exercise applicable validation, refusals and recovery. Distinguish failure from uncertain completion without blindly retrying. A success toast alone is not proof of a write. |
 | Reopen or reload and read back | Observe persisted values, relations and state through the UI, not just the submitted draft or completion summary. |
 
+For a [singleton](../reference/schema.md#global-singleton), open the empty editor in two sessions before the first
+save. Save different values in each. Verify that the second save reports a conflict, preserves the unsaved edit
+and leaves the first value intact on reload. For publishing, check what visitors see before and after publication.
+
 A missing required action or input is a product FAIL (P1, or P0 for authority,
 integrity or data loss), even when the API works. An unattempted workflow is
 UNVERIFIED; a browser/tool or execution-policy refusal is an environment BLOCKED.
