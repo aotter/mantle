@@ -75,6 +75,11 @@ export interface Query<F, O extends string> {
   readonly limit?: number;
   readonly cursor?: string;
 }
+type UpdateOptions<T extends Table, V = number | string> = {
+  readonly lock: V;
+  /** Explicitly allow this publishing write to go live. Never forward an untrusted option. */
+  readonly live?: "published_at" extends keyof T["row"] ? true : never;
+};
 export interface Collection<T extends Table> {
   findById(id: string): Promise<RowOf<T> | null>;
   find(query?: Query<T["fields"], T["order"]>): Promise<Page<RowOf<T>>>;
@@ -83,7 +88,7 @@ export interface Collection<T extends Table> {
   /** The new row: the writable columns, with scope, author, clock and id filled by the row rules. An anonymous caller cannot insert into a scoped Schema. */
   insert(values: Insert<T>): Write<RowOf<T>>;
   /** Writes only the columns given. `lock` is the version the caller read; a different one (or a row the caller cannot see) is CONFLICT, and so is a unique-index clash. Returns the new row. */
-  update(id: string, set: Readonly<Partial<T["set"]>>, options: { readonly lock: number | string }): Write<RowOf<T>>;
+  update(id: string, set: Readonly<Partial<T["set"]>>, options: UpdateOptions<T>): Write<RowOf<T>>;
   /** CONFLICT when the version differs or the caller cannot see the row. */
   delete(id: string, options: { readonly lock: number | string }): Write<void>;
 }
@@ -95,11 +100,12 @@ export interface Write<T> extends PromiseLike<T> {
 export interface TransactionOptions {
   readonly isolation?: "serializable" | "repeatable read" | "read committed" | "read uncommitted";
 }
+// Application seam: applications depend on this (singleton-store).
 interface Singleton<T extends Table> {
   get(): Promise<RowOf<T> | null>;
   /** A null lock attempts the first insert. A competing insert or stale version fails with CONFLICT. */
-  update(values: Insert<T>, options: { readonly lock: null }): Write<RowOf<T>>;
-  update(set: Readonly<Partial<T["set"]>>, options: { readonly lock: number | string }): Write<RowOf<T>>;
+  update(values: Insert<T>, options: UpdateOptions<T, number | string | null>): Write<RowOf<T>>;
+  update(set: Readonly<Partial<T["set"]>>, options: UpdateOptions<T>): Write<RowOf<T>>;
 }
 export interface Store<T extends Record<string, Table>> {
   collection<K extends keyof T & string>(
@@ -554,9 +560,24 @@ export function createStore<
      * The caller's locks on `verb` (#1822), and an update's `publishable` term: `NOT (<when>)` terms for its WHERE, and the probe
      * a driver reads when the write changed no row, which names the lock or the missing publish data.
      */
-    const locked = (id: string | null, verb: "update" | "delete", fields: string[] = []) => {
-      const locks = trusted ? [] : (f.lock ?? []).filter(l => l.on.includes(verb)),
-        required = fields.length ? `${d.ident("status")} <> 'published'` : undefined;
+    const locked = (id: string | null, verb: "update" | "delete", fields: string[] = [], live = false) => {
+      const locks = trusted ? [] : (f.lock ?? []).filter(l => l.on.includes(verb));
+      // Status changes have their own generated Procedures. Only data writes carry this implicit lock.
+      if (f.pub) {
+        const allowLive = f.liveEdits || live === true;
+        locks.push({
+          name: "publishing",
+          on: [verb],
+          sql: verb === "delete" ? "status = 'published'" : allowLive ? "status = 'archived'" : "status <> 'draft'",
+          message:
+            verb === "delete"
+              ? "Unpublish before deleting this entry."
+              : allowLive
+                ? "Restore the archived entry before editing."
+                : "Only drafts may be edited. Unpublish or restore the entry first.",
+        });
+      }
+      const required = fields.length ? `${d.ident("status")} <> 'published'` : undefined;
       if (!locks.length && !required) return { terms: [] };
       const w = writer(),
         where = w.guard(id, [], false),
@@ -638,7 +659,7 @@ export function createStore<
           `${p.name}/insert`,
         );
       },
-      update(id: string | null, set: object, { lock }: { lock: number | string }) {
+      update(id: string | null, set: object, { lock, live }: { lock: number | string; live?: boolean }) {
         return write(
           () => {
             const w = writer(lock),
@@ -647,7 +668,7 @@ export function createStore<
               assigns.push(`${d.ident(column)} = ${v === "bump" ? `${d.ident(column)} + 1` : w.recipe(v)}`);
             // the partition is never SET, so the child's is the row's own
             const refs = w.refs(column => `${w.into}.${d.ident(column)}`),
-              held = locked(id, "update", cleared(set));
+              held = locked(id, "update", cleared(set), live);
             return w.step(
               `UPDATE ${w.into} SET ${assigns.join(", ")}${w.guard(id, [...refs, ...held.terms])}${w.returning()}`,
               held.lock,
@@ -672,8 +693,8 @@ export function createStore<
     if (!f.singleton) return api;
     return {
       get: () => api.first(),
-      update: (set: object, { lock }: { lock: number | string | null }) =>
-        lock === null ? api.insert(set) : api.update(null, set, { lock }),
+      update: (set: object, { lock, live }: { lock: number | string | null; live?: boolean }) =>
+        lock === null ? api.insert(set) : api.update(null, set, { lock, live }),
     };
   }
 }

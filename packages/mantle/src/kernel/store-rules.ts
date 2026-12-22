@@ -47,6 +47,7 @@ export interface Fact {
   readonly ttl?: readonly [column: string, seconds: number];
   /** Opt-in publishing lifecycle. */
   readonly pub?: 1;
+  readonly liveEdits?: true;
   /** The columns `publish` requires non-null, each to its declared field: an update of a published row cannot clear one (#1822). */
   readonly req?: Readonly<Record<string, string>>;
   /** Declared date-time and date columns (`created_at` and `updated_at` are always date-times). */

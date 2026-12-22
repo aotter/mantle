@@ -91,3 +91,41 @@ test("a singleton cannot be scoped or a translation child", async () => {
     if (!result.ok) expect(JSON.stringify(result.diagnostics)).toContain("singleton");
   }
 });
+
+test("a publishing singleton requires an intentional live edit and keeps the version guard", async () => {
+  const result = await generateFromSources({
+    target: "bun-sqlite",
+    sources: { sources: sources({ lifecycle: "publishing" }) },
+  });
+  if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
+  const app = await loadGenerated(result.files["generated.ts"]!);
+  const db = new Database(":memory:");
+  try {
+    db.exec(result.files["schema.sql"]!);
+    const system = { kind: "system", reason: "test" };
+    const settings = app.store(db, system).collection("settings");
+    const draft = await settings.update({ title: "first" }, { lock: null });
+    await app.procedures["settings.publish"](db, system, { id: draft.id, expectedVersion: draft.version });
+    const published = await settings.get();
+    await expect(
+      Promise.resolve(settings.update({ title: "accidental" }, { lock: published.version })),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await settings.get()).title).toBe("first");
+    await settings.update({ title: "approved" }, { lock: published.version, live: true });
+    await expect(
+      Promise.resolve(settings.update({ title: "stale" }, { lock: published.version, live: true })),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await settings.get()).title).toBe("approved");
+  } finally {
+    db.close();
+  }
+});
+
+test("an object-shaped unique index gets a copyable field tuple", async () => {
+  const result = await generateFromSources({
+    target: "bun-sqlite",
+    sources: { sources: sources({ uniqueIndexes: [{ name: "by_title", fields: ["title"] }] }) },
+  });
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.diagnostics[0]?.message).toContain('["title"]');
+});

@@ -35,7 +35,19 @@ export async function verifyPublishing(app: any, db: any): Promise<{ checks: num
   assert.match((await transition("publish", 1)).results[0][0].published_at, /Z$/);
   assert.equal((await app.views["posts-public"](db, anonymous, {})).length, 1);
   assert.equal(await app.store(db, anonymous).collection("posts").count(), 1);
-  const edited = await table.update(draft.id, { title: "Edited while published" }, { lock: 2 });
+  for (const caller of [admin, system]) {
+    const posts = app.store(db, caller).collection("posts");
+    await assert.rejects(Promise.resolve(posts.update(draft.id, { title: "accidental" }, { lock: 2 })), {
+      code: "CONFLICT",
+    });
+    await assert.rejects(Promise.resolve(posts.update(draft.id, { title: "stale" }, { lock: 1, live: true })), {
+      code: "CONFLICT",
+    });
+    await assert.rejects(Promise.resolve(posts.update(draft.id, { title: null }, { lock: 2, live: true })), {
+      code: "INPUT_VALIDATION_FAILED",
+    });
+  }
+  const edited = await table.update(draft.id, { title: "Edited while published" }, { lock: 2, live: true });
   assert.equal(edited.status, "published");
   const nullDate = await table.insert({ title: "Null publication date" });
   for (const order of ["asc", "desc"]) {
@@ -54,13 +66,18 @@ export async function verifyPublishing(app: any, db: any): Promise<{ checks: num
   assert.equal((await table.findById(draft.id)).status, "archived");
   await assert.rejects(transition("archive", 5), { code: "CONFLICT" });
   await assert.rejects(transition("unpublish", 4), { code: "CONFLICT" });
+  await assert.rejects(Promise.resolve(table.update(draft.id, { title: "archived" }, { lock: 5, live: true })), {
+    code: "CONFLICT",
+  });
   await transition("unpublish", 5);
   const restored = await table.findById(draft.id);
   assert.equal(restored.status, "draft");
   assert.equal(restored.published_at, null);
   const deletable = await table.insert({ title: "Delete after publish" });
   await app.procedures["posts.publish"](db, admin, { id: deletable.id, expectedVersion: 1 });
-  await table.delete(deletable.id, { lock: 2 });
+  await assert.rejects(Promise.resolve(table.delete(deletable.id, { lock: 2 })), { code: "CONFLICT" });
+  await app.procedures["posts.unpublish"](db, admin, { id: deletable.id, expectedVersion: 2 });
+  await table.delete(deletable.id, { lock: 3 });
   assert.equal(await table.findById(deletable.id), null);
   const incomplete = await table.insert({});
   await assert.rejects(app.procedures["posts.publish"](db, admin, { id: incomplete.id, expectedVersion: 1 }), {
@@ -93,5 +110,5 @@ export async function verifyPublishing(app: any, db: any): Promise<{ checks: num
       .status,
     "published",
   );
-  return { checks: 43 };
+  return { checks: 51 };
 }

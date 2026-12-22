@@ -77,7 +77,11 @@ export function emitStores(
       ...(s.scope ? { s: s.scope } : {}),
       ...(s.ttl ? { ttl: [s.ttl, s.ttlSeconds ?? 0] as const } : {}),
       ...(s.publishing
-        ? { pub: 1 as const, ...(publishRequired(s).length ? { req: Object.fromEntries(publishRequired(s)) } : {}) }
+        ? {
+            pub: 1 as const,
+            ...(s.liveEdits ? { liveEdits: true as const } : {}),
+            ...(publishRequired(s).length ? { req: Object.fromEntries(publishRequired(s)) } : {}),
+          }
         : {}),
       ...(ts.length ? { ts } : {}),
       ...(dates.length ? { d: dates } : {}),

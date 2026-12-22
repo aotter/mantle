@@ -2,9 +2,15 @@
 
 Schemas default to `operational`: rows are live immediately and edit in place. Opt-in `publishing` adds `status` (draft/published/archived), nullable `published_at` and a scope-aware `(published_at, id)` index.
 
-Generated `<table>.publish`, `.unpublish` and `.archive` Procedures take `{ id, expectedVersion }`, require admin/system and perform one atomic UPDATE. Publish checks required fields, visibility, TTL, source state and OCC. A failed guard is `CONFLICT`. Store cannot write status/published_at directly. By default Admin's generic patch edits drafts only (published and archived entries are unpublished first), and a published entry is unpublished before it is deleted; both are an implicit lock named `publishing` that Admin shows before the edit, and neither applies to the transitions. A Store update may edit a published row in place but cannot clear a field `publish` requires: setting one to null is `INPUT_VALIDATION_FAILED` for every caller. Fields it leaves alone are not re-checked, so adding a field to `required` later does not block updates of posts published before it.
+Generated `<table>.publish`, `.unpublish` and `.archive` Procedures take `{ id, expectedVersion }`, require admin/system and perform one atomic UPDATE. Publish checks required fields, visibility, TTL, source state and OCC. A failed guard is `CONFLICT`. Store cannot write status/published_at directly. By default, Admin and Store edit drafts only. Restore an archived entry before editing and unpublish a published entry before deleting. The implicit `publishing` lock applies to data writes, including system Store writes, and leaves the generated transitions available.
 
-To let admins correct a published entry in place, opt in with `publishing: { liveEdits: true }`. A personal blog needs nothing more than one Schema:
+### Editing live content
+
+When upgrading, regenerate bindings and review every Store write to a publishing Schema. An update to a published row now returns `CONFLICT` by default. For a deliberate in-place change, pass `{ lock: expectedVersion, live: true }` in the authorized handler, as in the [revision switch](../guides/revisions.md). This permits a published update on this call and keeps a draft in draft. Never take `live` directly from request data. The change is immediately visible on a published row. There is no separate draft copy.
+
+The option keeps version checks, visibility, declared caller locks and publication requirements. Clearing a required field on a live update returns `INPUT_VALIDATION_FAILED`. Store checks only fields the update touches, so a later addition to `required` does not freeze older rows. For a rule covering native SQL too, use [transition checks](../reference/schema.md#transition-checks).
+
+To allow in-place edits across Admin and Store for this Schema, opt in with `publishing: { liveEdits: true }`. A personal blog needs nothing more than one Schema:
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2

@@ -41,6 +41,14 @@ const ADR_1376 = "docs/adr/adr-lite-1376-admin-extensions.md";
 
 export const SEAMS: readonly Seam[] = [
   {
+    id: "singleton-store",
+    package: "@aotter/mantle",
+    entry: "generated singleton get(), update(values, { lock, live? })",
+    stacks: ALL,
+    decided: "docs/adr/0045-next-runtime-core.md",
+    check: "packages/mantle/tests/seams/singleton.ts",
+  },
+  {
     id: "transaction-handle",
     package: "@aotter/mantle",
     entry: "generated store(db, caller).transaction(fn, options): fn(tx, db)",

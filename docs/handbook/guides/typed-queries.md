@@ -81,6 +81,8 @@ The app supplies a verified Caller and its existing native handle. External inpu
 
 ## Store reads and writes
 
+Publishing rows are draft-only for ordinary updates. See [editing live content](../concepts/lifecycle-and-locales.md#editing-live-content) before updating published data through Store.
+
 `find` returns `{ rows, cursor }` (null cursor on the last page), with limits 1–500 and opaque keyset cursors. `where` combines fields with AND; `orderBy` selects a generated indexed column with `id` ties. Most order columns must be NOT NULL; publishing `published_at` supports nulls. For a proved pageable internal View, import `paged/views/<encoded-name>.ts` and call `(db, caller, input, { limit?, cursor? })`. Other internal Views retain their bare row-array function.
 
 Store keeps `find({ search: 'text' })`, `first({ search: 'text' })` and `count(where?)`. Search matches exact id or declared searchable fields under the same row policy.

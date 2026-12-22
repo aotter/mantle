@@ -257,6 +257,19 @@ for (const stack of STACKS) {
       const caller = await owner();
       const { db, sql, end } = await open(stack);
       try {
+        await exercising(["singleton-store"], async () => {
+          const { editor } = await module("singleton.ts");
+          const heading = editor(db, { kind: "system", reason: "test" });
+          expect(await heading.load()).toBeNull();
+          const draft = await heading.save("Initial", null);
+          await heading.publish({ id: draft.id, expectedVersion: draft.version });
+          const published = await heading.load();
+          await expect(Promise.resolve(heading.save("Blocked", published.version))).rejects.toMatchObject({
+            code: "CONFLICT",
+          });
+          await heading.correct("Corrected", published.version);
+          expect(await heading.load()).toMatchObject({ title: "Corrected", status: "published" });
+        });
         await exercising(["json-body"], async () => {
           const { read } = await module("json-body.ts");
           const post = (body: string) => new Request("https://seam.example/", { method: "POST", body });
