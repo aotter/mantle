@@ -206,7 +206,11 @@ export function emitMcp(
         names.add("admin:" + name);
         if (read) reads.push({ name, surface: "admin" });
         const path = `${s.name}.${read ? "get" : "update"}`;
-        Object.assign(files, emitValidation({ views: {}, procedures: { [path]: { input } } }, refuse));
+        // Its own directory: a Procedure may be named `<schema>.get` or `<schema>.update`.
+        for (const [file, source] of Object.entries(
+          emitValidation({ views: {}, procedures: { [path]: { input } } }, refuse),
+        ))
+          files[file.replace("validation/procedures/", "validation/singletons/")] = source;
         const { inputSchema, description } = advertised(input, about);
         const listed = versioned({ name, title: toolTitle(name), description, inputSchema, annotations });
         tools.push({
@@ -222,7 +226,7 @@ export function emitMcp(
             "inputSchema",
             `annotations: ${q(listed.annotations)}`,
             `version: ${q(listed.version)}`,
-            `validate: async raw => (await import("./validation/procedures/${encodeURIComponent(path)}.js")).validate(raw)`,
+            `validate: async raw => (await import("./validation/singletons/${encodeURIComponent(path)}.js")).validate(raw)`,
             `run: async (db,caller${read ? "" : ",input"}) => {const {adapter,singleton${index}}=await import("./admin-bindings.js");return (await import("@aotter/mantle-admin/server/entries")).singletonTool(singleton${index}(),adapter,db,caller${read ? "" : ",input"});}`,
           ],
         });

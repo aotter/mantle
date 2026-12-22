@@ -176,7 +176,10 @@ test("read flags distinguish insert targets, owner reads and translation parents
 });
 
 test("Admin catalogue includes every literal built-in server route", async () => {
-  const report = await describeApp(await fixture());
+  const plan = await fixture();
+  // The singleton route is listed only for an app that has one.
+  Object.assign(Object.values(plan.schemas)[0]!, { singleton: true });
+  const report = await describeApp(plan);
   for (const file of ["index", "entries", "site", "webmcp"]) {
     const source = await readFile(new URL(`../../mantle-admin/src/server/${file}.ts`, import.meta.url), "utf8");
     // Whitespace-tolerant, and never empty: a layout change must not silently drop routes from the check.

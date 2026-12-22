@@ -129,3 +129,40 @@ test("an object-shaped unique index gets a copyable field tuple", async () => {
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.diagnostics[0]?.message).toContain('["title"]');
 });
+
+test("singleton tools resolve shared $defs and leave a same-named Procedure's input check alone", async () => {
+  const input = { type: "object", required: ["note"], properties: { note: { type: "string" } } };
+  const item = { type: "object", required: ["image"], properties: { image: { type: "string" } } };
+  const [base] = sources({
+    schema: {
+      type: "object",
+      $defs: { item },
+      properties: { banners: { type: "array", items: { $ref: "#/$defs/item" } } },
+    },
+  });
+  const procedures = ["settings.get", "settings.update"].map(name =>
+    doc("Procedure", name, {
+      description: name,
+      requires: { auth: { all: ["ctx.admin"] } },
+      input,
+      output: { type: "object" },
+      handler: { ref: name },
+    }),
+  );
+  const text = [base!.text.split("\n---\n")[0], ...procedures].join("\n---\n");
+  const result = await generateFromSources({
+    target: "bun-sqlite",
+    admin: true,
+    sources: { sources: [{ sourceId: "settings.yaml", text }] },
+  });
+  if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
+  const check = async (path: string, raw: unknown) => (await loadGenerated(result.files[path]!)).validate(raw);
+  for (const name of ["settings.get", "settings.update"])
+    expect(await check(`validation/procedures/${name}.ts`, { note: "kept" })).toEqual({ note: "kept" });
+  const update = "validation/singletons/settings.update.ts";
+  const valid = { expectedVersion: null, data: { banners: [{ image: "/a.jpg" }] } };
+  expect(await check(update, valid)).toEqual(valid);
+  await expect(check(update, { expectedVersion: null, data: { banners: [{}] } })).rejects.toMatchObject({
+    code: "INPUT_VALIDATION_FAILED",
+  });
+});

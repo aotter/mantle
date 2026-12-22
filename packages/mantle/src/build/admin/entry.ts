@@ -42,6 +42,8 @@ export function entryChecks(s: PlanSchema, full: boolean): JsonSchema {
 export function singletonTools(s: PlanSchema) {
   if (!s.singleton) return [];
   const writable = !s.schema.readOnly && !Object.values(s.fields).includes("geo");
+  // A `$ref` resolves from the input's root, so shared definitions move there.
+  const { $defs, ...data } = entryChecks(s, false);
   return (writable ? [true, false] : [true]).map(read => {
     const name = mcpToolNameSegment(`${read ? "get" : "update"}_${s.name}`);
     const input: JsonSchema = read
@@ -50,7 +52,8 @@ export function singletonTools(s: PlanSchema) {
           type: "object",
           additionalProperties: false,
           required: ["expectedVersion", "data"],
-          properties: { expectedVersion: { type: ["integer", "null"], minimum: 1 }, data: entryChecks(s, false) },
+          properties: { expectedVersion: { type: ["integer", "null"], minimum: 1 }, data },
+          ...($defs ? { $defs } : {}),
         };
     const description = read
       ? `Read ${s.name}. The entry is null until first save.`

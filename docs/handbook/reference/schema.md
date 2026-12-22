@@ -80,6 +80,7 @@ Admin opens the editor directly. The Schema's `update` grant covers the first sa
 `get_homepage` returns `{ entry: null }` or `{ entry: { id, version, data, … } }`. Pass `{ expectedVersion: null, data: { headline: "Welcome" } }`
 to `update_homepage` for the first save. Use `entry.version` for later edits. After a lost reply, read back before deciding whether to retry. Read-only Schemas omit
 the update tool. Use `lifecycle: publishing` for drafts and the existing publish and unpublish operations.
+A published row has no separate draft. To prepare changes while the current version stays online, use [revisions](../guides/revisions.md).
 
 For translations, keep the singleton as the parent and use a regular [translation child](../concepts/lifecycle-and-locales.md)
 with a unique index on the linking field and locale. Shared fields live on the parent. A translated array is a whole

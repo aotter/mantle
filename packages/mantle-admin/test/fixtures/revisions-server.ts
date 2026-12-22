@@ -37,7 +37,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
   }
   if (url.pathname === "/test/parent" && request.method === "POST") {
     const row = await posts.findById(post.id);
-    await posts.update(post.id, { current_revision: first.id }, { lock: row.version });
+    await posts.update(post.id, { current_revision: first.id }, { lock: row.version, live: true });
     return Response.json({ ok: true });
   }
   if (url.pathname === "/test/uncertain" && request.method === "POST") { uncertain = true; return Response.json({ ok: true }); }
