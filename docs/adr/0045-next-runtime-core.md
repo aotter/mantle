@@ -141,3 +141,33 @@ callbacks. Handler Stores expose only `collection`, `batch`, `views` and `proced
 Store retains its native transaction API. A handler uses `ctx.transaction` to open or join a transaction on interactive
 targets. The caller and transaction binding stay intact. D1 has no interactive transaction. Applications that used
 an undeclared native handle add `spec.db: native` and regenerate.
+
+## Amendment #2299 — Global singleton Schemas
+
+The v2 Schema grammar accepts an optional boolean `spec.singleton`. When true, a table holds zero or one entry across
+all callers. A unique index on a constant enforces this invariant on SQLite, D1 and PostgreSQL, including writes from
+Procedures. The query planner may use this cardinality proof. A declaration with `scope` or `translates` is invalid.
+A translation child remains a separate collection. Scoped uniqueness uses the existing composite `uniqueIndexes`.
+
+Reading an empty table has no side effects. A first save attempts an insert. An update checks the caller's observed
+version atomically under the same row rules as other writes. A concurrent first save cannot overwrite the winner.
+The Store exposes `get` and versioned `update` on the typed collection. Admin presents one editor. Both the first save
+and subsequent edits require the Schema update permission. Admin MCP uses the same write checks and returns only
+an id and version on success. Publishing transitions retain their existing authorization and entry identity.
+
+## Amendment — Editing publishing rows through Store
+
+Supersedes the publishing write restriction in decision 3 and the Store exception to the generic edit policy in ADR-0032.
+Store inserts start as drafts. A version lock protects against stale edits but cannot express intent to publish.
+A Store update therefore edits drafts by default, including in a ref handler, a batch and a system Store. A published
+row accepts an update when the Schema enables `publishing.liveEdits` or the handler explicitly passes `live: true` on
+that write. The latter permits an atomic revision switch without opening the generic Admin form for live edits.
+Neither option permits editing archived rows or deleting published rows. The generated transitions remain separate.
+
+The existing write predicate and lock probe enforce these conditions alongside version and caller rules. A live
+update still cannot clear required publication data. The option grants no authority and must come from reviewed
+application code. Authored SQL Procedures still cannot write publishing Schemas. Native database access remains
+outside Store policy. Use database constraints for invariants that must also hold on native writes.
+
+Migration requires regenerating bindings and reviewing existing published writes. Add `live: true` only to intended
+in-place updates. Unpublish before deleting. Existing operational Schemas are unaffected.

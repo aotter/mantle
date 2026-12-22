@@ -267,7 +267,7 @@ export const handlers: Handlers = {
     if (!next || next.post !== post) throw new ContractError("INPUT_VALIDATION_FAILED", "That revision is not one of this post's revisions.", "procedures/switch-revision");
     if (next.version !== expectedRevisionVersion) throw new ContractError("CONFLICT", "The revision changed since preview. Preview it again before switching.", "procedures/switch-revision", { fields: { kind: "row" } });
     if (![next.title, next.summary, next.body].every(text => text.trim())) throw new ContractError("INPUT_VALIDATION_FAILED", "The revision is incomplete: it needs a title, a summary and a body.", "procedures/switch-revision");
-    const parent = store.collection("posts").update(post, { current_revision: revision }, { lock: expectedVersion });
+    const parent = store.collection("posts").update(post, { current_revision: revision }, { lock: expectedVersion, live: true });
     // A sealed revision is immutable; otherwise the revision CAS and parent CAS commit or roll back together.
     const row = next.sealed ? await parent : (await store.batch([
       store.collection("post_revisions").update(revision, { sealed: true }, { lock: expectedRevisionVersion }),

@@ -48,6 +48,7 @@ export { d1Dialect } from "./d1/dialect.js";
 export { postgresDialect } from "./postgres/dialect.js";
 export { initialStorageSql as sqliteSchema } from "./d1/storage.js";
 export { initialStorageSql as postgresSchema } from "./postgres/storage.js";
+export { adminProperty, entryChecks, singletonTools } from "./admin/entry.js";
 export { collectionOf, isPrimaryCollection, adminIndexColumns } from "./admin/collections.js";
 export { developerConsole } from "./admin/developerConsole.js";
 export { rowPreconditions } from "./admin/procedureFlow.js";

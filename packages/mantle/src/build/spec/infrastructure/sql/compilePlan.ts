@@ -426,6 +426,7 @@ export async function compileLinkedPlan(
       fields: typesOf(m.spec.schema),
       names: Object.fromEntries(Object.keys(props).map(n => [n.toLowerCase(), n])),
       ...(m.spec.searchableFields?.length ? { search: lower(m.spec.searchableFields) } : {}),
+      ...(m.spec.singleton ? { singleton: true } : {}),
       ...(m.spec.uniqueIndexes?.length ? { unique: m.spec.uniqueIndexes.map(lower) } : {}),
       ...(m.spec.indexes?.length ? { indexes: m.spec.indexes.map(cols => cols.map(indexColumn)) } : {}),
     };

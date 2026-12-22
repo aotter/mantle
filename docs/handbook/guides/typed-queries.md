@@ -5,7 +5,8 @@ description: Choose Store for writes and simple lookups; declare internal Views 
 
 | Work | Data path |
 | --- | --- |
-| Writes | Store `insert` / `update` / `delete`, atomic `batch`, supported `transaction`, or declared Procedures |
+| One global document | [Singleton Store](../reference/schema.md#global-singleton) with ID-free `get()` and versioned `update()` |
+| Collection writes | Store `insert` / `update` / `delete`, atomic `batch`, supported `transaction`, or declared Procedures |
 | Id lookup or simple AND filter | Store `findById` / `find` / `first`, inside handlers or an existing application |
 | Joins, aggregates, OR, reusable reads | Internal View: manifest SQL that is reviewable and typed |
 
@@ -79,6 +80,8 @@ export async function readTickets(db: Parameters<typeof store>[0], caller: Calle
 The app supplies a verified Caller and its existing native handle. External input needs boundary validation. Store rows, filters and writes use storage names (`ticketstate`, `created_at`); View aliases use the SQL output names.
 
 ## Store reads and writes
+
+Publishing rows are draft-only for ordinary updates. See [editing live content](../concepts/lifecycle-and-locales.md#editing-live-content) before updating published data through Store.
 
 `find` returns `{ rows, cursor }` (null cursor on the last page), with limits 1–500 and opaque keyset cursors. `where` combines fields with AND; `orderBy` selects a generated indexed column with `id` ties. Most order columns must be NOT NULL; publishing `published_at` supports nulls. For a proved pageable internal View, import `paged/views/<encoded-name>.ts` and call `(db, caller, input, { limit?, cursor? })`. Other internal Views retain their bare row-array function.
 

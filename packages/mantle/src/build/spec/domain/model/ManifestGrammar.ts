@@ -225,6 +225,8 @@ export interface SchemaManifestSpec {
   /** Boolean SQL expressions over this Schema's own columns, enforced by triggers on every insert and update
    *  (ADR-0034). No subqueries. Example: `stock >= 0`. */
   readonly checks?: readonly string[];
+  /** At most one row in this table, across all callers. */
+  readonly singleton?: boolean;
   /** Composite unique-index declarations, e.g. `[[slug, locale]]`. */
   readonly uniqueIndexes?: ReadonlyArray<ReadonlyArray<string>>;
   /** Ordered composite non-unique indexes over top-level scalar fields. */

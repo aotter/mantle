@@ -55,6 +55,8 @@ scope.
    apply its recipe now (`mantle help sign-in-methods`), so acceptance runs with it.
 2. Map the brief to the [four atoms](../concepts/four-atoms.md): Schemas, Views, Procedures, Triggers.
    Decide what each role (`admin`, `user`) does on each surface: Admin, MCP, REST and any visitor pages.
+   For one site-wide document such as a homepage or footer, use a [global singleton](../reference/schema.md#global-singleton).
+   For uniqueness within a tenant or owner, use a regular Schema with a composite unique index.
    Declare links between Schemas on the field that stores the referenced ID, including in history rows.
    For example, use `holdId: { type: string, x-mantle-ref: holds }` for a link to `holds.id`. Leave external IDs
    unlinked. The `Id` suffix alone declares no relationship.

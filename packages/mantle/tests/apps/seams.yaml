@@ -67,3 +67,15 @@ spec:
   handler:
     sql: |
       INSERT INTO notes (title, pinned, tags) VALUES (input.title, input.pinned, input.tags) RETURNING id, title, pinned, tags
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: {name: heading}
+spec:
+  title: Heading
+  singleton: true
+  lifecycle: publishing
+  schema:
+    type: object
+    required: [title]
+    properties: {title: {type: string}}

@@ -352,7 +352,7 @@ function namedTool<T extends { readonly name: string }>(
 
 /** A tool's id in access events and host pins: its manifest target, or the admin tool's own name. */
 const targetId = (tool: Pick<Tool<never>, "target" | "name">): string =>
-  tool.target ? `${tool.target.kind}:${tool.target.name}` : `admin:tool:${tool.name}`;
+  tool.target && tool.target.kind !== "schema" ? `${tool.target.kind}:${tool.target.name}` : `admin:tool:${tool.name}`;
 /** What application `authorize` decides on: the manifest target, or one named after the tool. */
 const authorizeTarget = (tool: Pick<Tool<never>, "target" | "name" | "page">) =>
   tool.target ?? { kind: tool.page ? ("view" as const) : ("procedure" as const), name: tool.name };

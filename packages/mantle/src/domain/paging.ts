@@ -136,7 +136,7 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
         fact = {
           fields,
           names: new Set(fields.keys()),
-          single: false,
+          single: schema.singleton === true,
           unique: true,
           fixed: new Set(),
           sets: new Set(),

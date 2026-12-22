@@ -52,18 +52,21 @@ export function collectionOf(s: PlanSchema, schemas: readonly PlanSchema[]) {
   const children = schemas.filter(c => c.translates?.parent === s.name);
   return {
     name: s.name,
+    ...(s.singleton ? { singleton: true } : {}),
     title: s.title ?? s.name,
     description: s.description ?? null,
     lifecycle: s.publishing ? "publishing" : "operational",
-    parent: s.translates
-      ? { collection: s.translates.parent, parentField: s.translates.on, childField: s.translates.on }
-      : parentField
-        ? {
-            collection: resolveMantleRef(props[parentField])!.schema,
-            parentField: resolveMantleRef(props[parentField])!.field,
-            childField: parentField,
-          }
-        : null,
+    parent: s.singleton
+      ? null
+      : s.translates
+        ? { collection: s.translates.parent, parentField: s.translates.on, childField: s.translates.on }
+        : parentField
+          ? {
+              collection: resolveMantleRef(props[parentField])!.schema,
+              parentField: resolveMantleRef(props[parentField])!.field,
+              childField: parentField,
+            }
+          : null,
     hasTranslations: children.length > 0,
     localized: s.localized === true || !!s.translates,
     translates: s.translates ?? null,
@@ -85,7 +88,10 @@ export function collectionOf(s: PlanSchema, schemas: readonly PlanSchema[]) {
       primaryField: (list["primaryField"] as string | undefined) ?? null,
       columns: (list["columns"] as string[] | undefined) ?? [],
     },
-    nav: navField && navParent ? { standalone: true, parentField: navField, parentCollection: navParent.schema } : null,
+    nav:
+      !s.singleton && navField && navParent
+        ? { standalone: true, parentField: navField, parentCollection: navParent.schema }
+        : null,
   };
 }
 

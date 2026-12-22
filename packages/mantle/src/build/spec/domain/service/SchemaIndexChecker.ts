@@ -92,13 +92,21 @@ export function checkSchemaIndexes(
       const rawComposite = raw[compositeIndex];
       const compositePointer = `/spec/${source}/${compositeIndex}`;
       if (!Array.isArray(rawComposite)) {
+        const fields =
+          rawComposite && typeof rawComposite === "object" && "fields" in rawComposite
+            ? rawComposite.fields
+            : undefined;
+        const hint =
+          Array.isArray(fields) && fields.length && fields.every(field => typeof field === "string")
+            ? ` Replace this item with ${JSON.stringify(fields)}.`
+            : "";
         problems.push({
           category: "shape",
           source,
           pointer: compositePointer,
           value: rawComposite,
           expected: "a non-empty array of field-name strings",
-          message: `Schema.spec.${source}[${compositeIndex}] must be a non-empty array of field-name strings.`,
+          message: `Schema.spec.${source}[${compositeIndex}] must be a non-empty array of field-name strings.${hint}`,
         });
         continue;
       }

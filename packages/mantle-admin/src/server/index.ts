@@ -381,9 +381,11 @@ export function admin<Env, Database, Handlers = never>(
       method: "GET",
       path: "/bootstrap",
       run: async c => {
-        const list = c.url.searchParams.has("collection")
-          ? options.routes?.find(route => route.path === "/entries" && route.method === "GET")
-          : undefined;
+        const collection = c.url.searchParams.get("collection");
+        const list =
+          collection && !metadata.collections.some(item => item.name === collection && item.singleton)
+            ? options.routes?.find(route => route.path === "/entries" && route.method === "GET")
+            : undefined;
         const [user, settings, entries] = await Promise.all([
           me(c),
           site(c),

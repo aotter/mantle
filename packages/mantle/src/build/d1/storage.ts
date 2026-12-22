@@ -92,7 +92,7 @@ function desired(name: string, s: StorageSchema) {
       ),
   ];
   const indexes = indexDefinitions(name, s).map(i => ({
-    sql: `CREATE ${i.unique ? "UNIQUE " : ""}INDEX IF NOT EXISTS ${q(i.name)} ON ${t} (${i.columns.map(q).join(", ")})`,
+    sql: `CREATE ${i.unique ? "UNIQUE " : ""}INDEX IF NOT EXISTS ${q(i.name)} ON ${t} (${"constant" in i ? "(1)" : i.columns.map(q).join(", ")})`,
   }));
 
   const triggers: { sql: string }[] = [];

@@ -1,4 +1,5 @@
 [
+  "singleton-store",
   "transaction-handle",
   "json-body",
   "origin-rule-and-errors",

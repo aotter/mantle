@@ -48,7 +48,7 @@ export function reportEntryInput(form: EntryForm, key: string, status?: InputSta
 
 /** A re-read of the editor payload: a clean form follows it, a dirty one keeps its edits. */
 export function followEntry(form: EntryForm | null, entry: Entry): EntryForm {
-  if (!form || form.base.id !== entry.id || form.base.collection !== entry.collection)
+  if (!form || (form.base.id !== "" && form.base.id !== entry.id) || form.base.collection !== entry.collection)
     return loadEntryForm(entry, form);
   if (!isEntryFormDirty(form))
     return entry.version === form.base.version

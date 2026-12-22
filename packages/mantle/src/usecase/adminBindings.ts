@@ -1,7 +1,6 @@
 import { userReferences } from "../domain/userReferences.js";
 /** Selected application bindings: compiled checks/native SQL; only the app depends on Admin adapters. */
-import { isPrimaryCollection } from "../build/compiler.js";
-import { enumOptions, type JsonSchema } from "../build/compiler.js";
+import { adminProperty, entryChecks, isPrimaryCollection } from "../build/compiler.js";
 import type { GenerateInput } from "../domain/model.js";
 import { databaseImport, isSqlite, literal as q, driverModule } from "../domain/entry.js";
 import { conversions, authLines } from "../domain/input.js";
@@ -10,7 +9,6 @@ import { boundaryType, conversion, cursorKind, SCALAR, serverOwned } from "../do
 import { adminOrder } from "../domain/adminOrder.js";
 import { emitValidation } from "./validation.js";
 
-type Schema = GenerateInput["plan"]["schemas"][string];
 const wire = (fields: readonly (readonly [string, string | undefined])[], sqlite: boolean): string => {
   const columns = fields.flatMap(([name, type]) => conversion(name, type, sqlite));
   const geo = fields
@@ -21,41 +19,6 @@ const wire = (fields: readonly (readonly [string, string | undefined])[], sqlite
     );
   return `(raw:Row):Row=>{const row=${columns.length ? `wireRows([raw],${q(columns)})[0]!` : geo.length ? "{...raw}" : "raw"};${geo.join("")}return row;}`;
 };
-/** Core's titled string choices are enum checks; constrained or general oneOf remains refused. */
-function adminProperty(property: JsonSchema): JsonSchema {
-  const choices = enumOptions(property);
-  if (
-    !property.oneOf ||
-    property.enum ||
-    !choices ||
-    !property.oneOf.every(branch =>
-      Object.entries(branch).every(
-        ([key, value]) => key === "const" || key === "title" || (key === "type" && value === "string"),
-      ),
-    ) ||
-    new Set(choices.map(c => c.value)).size !== choices.length
-  )
-    return property;
-  const { oneOf, ...base } = property;
-  return { ...base, enum: choices.map(c => c.value) };
-}
-function checks(s: Schema, full: boolean): JsonSchema {
-  const properties = Object.fromEntries(
-    Object.entries(s.schema.properties ?? {})
-      .filter(([name]) => name.toLowerCase() !== s.scope && s.fields[name.toLowerCase()] !== "geo")
-      .map(([name, property]) => [name, adminProperty(property)]),
-  );
-  return {
-    ...s.schema,
-    properties,
-    required: full
-      ? (s.schema.required ?? []).filter(
-          name => Object.hasOwn(properties, name) && !(s.userScopes ?? []).some(u => u.column === name.toLowerCase()),
-        )
-      : [],
-    additionalProperties: false,
-  };
-}
 const allowed = (requires: Parameters<typeof authLines>[0], path: string) => {
   const lines = authLines(requires, path);
   return lines.length
@@ -174,7 +137,7 @@ export function emitAdminBindings(
     );
     // Experimental geo collections remain readable; edits require a declared Procedure.
     const validators = emitValidation(
-      { views: {}, procedures: { full: { input: checks(s, true) }, partial: { input: checks(s, false) } } },
+      { views: {}, procedures: { full: { input: entryChecks(s, true) }, partial: { input: entryChecks(s, false) } } },
       (path, message) => refuse(schemaPath + "/" + path, message),
     );
     for (const mode of ["full", "partial"]) {
@@ -232,7 +195,7 @@ export function emitAdminBindings(
       continue;
     }
     const defaults = Object.fromEntries(
-      Object.entries(checks(s, true).properties ?? {}).flatMap(([key, p]) =>
+      Object.entries(entryChecks(s, true).properties ?? {}).flatMap(([key, p]) =>
         p.default !== undefined ? [[key, p.default]] : [],
       ),
     );
@@ -245,7 +208,10 @@ export function emitAdminBindings(
       ${sqlite ? "" : "native:nativeText,"}
       ${s.publishing ? `transition:async(db,caller,verb,id,expectedVersion)=>{const run=await ({publish:()=>import("./procedures/${encodeURIComponent(s.name + ".publish")}.js"),unpublish:()=>import("./procedures/${encodeURIComponent(s.name + ".unpublish")}.js"),archive:()=>import("./procedures/${encodeURIComponent(s.name + ".archive")}.js")})[verb]();const version=wireRows([{version:expectedVersion}],[["version","int"]])[0]!.version;return run.default(db,caller,{id,expectedVersion:version} as Parameters<typeof run.default>[2]);},` : ""}
     }`;
-    schemas.push(schemaCode);
+    if (s.singleton) {
+      imports.push(`export function singleton${n}(): EntrySchema<Database>{return ${schemaCode};}`);
+      schemas.push(`singleton${n}()`);
+    } else schemas.push(schemaCode);
     files[`admin/entries-${encodeURIComponent(s.name)}.ts`] =
       `import {invalid} from "@aotter/mantle/internal/surface";\nimport {wireRows,type Row} from "@aotter/mantle/contracts";\nimport type {EntryPageQuery} from "@aotter/mantle-admin/server/entries";\nimport {entriesQuery,scalarNumber,nativeText} from "@aotter/mantle-admin/server/native";\nconst fail=(message:string):never=>invalid(message,${q(schemaPath)});\nconst number=(raw:string,integer:boolean)=>scalarNumber(raw,integer,${q(schemaPath)});\nimport * as D from "@aotter/mantle/internal/dialect/${sqlite ? "sqlite" : "postgres"}";\nexport const names=${q(names)} as const;\nfunction encode(column:string,value:unknown):unknown{if(value==null)return value;switch(column){${[
         ...writable,
@@ -423,6 +389,7 @@ export function emitAdminBindings(
         ),
       ),
   ];
+  if (Object.values(plan.schemas).some(s => s.singleton)) imports.push("export {adapter};");
   files["admin-bindings.ts"] =
     `${imports.filter(Boolean).join("\n")}\nexport function adminBindings${refs ? "<const H extends Handlers>(options:{handlers:H & Record<Exclude<keyof H,keyof Handlers>,never>})" : "(_options?:{handlers?:Handlers})"}{\nreturn {metadata:{...bootstrap,accessTargets:()=>import("./access-targets.js"),userFields:${q(plan.access?.userFields ?? {})} as const,allows:(target:import("@aotter/mantle/contracts").Target,caller:Caller)=>{switch(target.kind+":"+target.name){${metadataGuards.join("")}default:return target.kind==="schema";}}},adapter,schemas:[${schemas.join(",\n")}] satisfies readonly EntrySchema<Database>[],views:[${adminViews.join(",")}],developerViews:[${views.map((_, n) => `view${n}`).join(",")}],operations:[${operations.join(",\n")}] satisfies readonly Operation<Database,${refs ? "Handlers" : "never"}>[]};\n}\n`;
   return files;

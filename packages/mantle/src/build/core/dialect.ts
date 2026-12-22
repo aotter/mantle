@@ -17,6 +17,8 @@ export interface StorageSchema extends SqlSchemaDef {
   readonly transitionChecks?: readonly SqlTransitionCheck[];
   /** Fields `search` matches. */
   readonly search?: readonly string[];
+  /** At most one row in this table, across all callers. */
+  readonly singleton?: boolean;
   /** Unique constraints; on a scoped Schema the scope column is added. */
   readonly unique?: readonly (readonly string[])[];
   /** Ordered composite non-unique indexes. */

@@ -98,10 +98,32 @@ export function entriesQueryOptions(args: EntriesQueryArgs) {
   );
 }
 
-export function entryEditorQueryOptions(collectionName: string, entryId: string) {
+export function entryEditorQueryOptions(collectionName: string, entryId: string | null) {
   return {
     queryKey: ["entry-editor", collectionName, entryId] as const,
-    queryFn: async () => composeEntry(await api.get<EntryDocument>(entryApiPath(collectionName, entryId))),
+    queryFn: async (): Promise<EntryEditorPayload> => {
+      if (entryId !== null) return composeEntry(await api.get<EntryDocument>(entryApiPath(collectionName, entryId)));
+      const result = await api.get<
+        EntryEditorPayload | { collection: EntryDocument["collection"]; entry: null; defaults: Record<string, unknown> }
+      >(`/collections/${encodeURIComponent(collectionName)}/singleton`);
+      if (result.entry !== null) return result;
+      // An unsaved form lives only in this query. Neither the temporary id nor version is sent to the server.
+      return {
+        collection: result.collection,
+        entry: {
+          collection: collectionName,
+          id: "",
+          version: 0,
+          updated_at: 0,
+          status: result.collection.lifecycle === "publishing" ? "draft" : null,
+          locale: null,
+          data: result.defaults,
+        },
+        related: [],
+        parentEntryId: null,
+        parentEntryTitle: null,
+      };
+    },
   };
 }
 
