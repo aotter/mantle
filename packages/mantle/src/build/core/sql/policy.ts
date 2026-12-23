@@ -46,7 +46,6 @@ export type PolicyOpts = {
   /** add `AND version = ?` (the version checked by the publishing lifecycle) to a row op's WHERE */
   lockVersion?: boolean;
   /** skip `refs` (see CompileContext) */
-  uncheckedRefs?: true;
   /** records every relation position the pass printed a wrapper for (the probe checks it is complete) */
   seen?: Set<RelationPosition>;
   /** what the dialect spells itself */
@@ -284,7 +283,7 @@ function refs(
   child: (column: string) => N,
   set = false,
 ): N | undefined {
-  if (c.mode === "trusted" || c.uncheckedRefs) return undefined;
+  if (c.mode === "trusted") return undefined;
   const qualify = (v: any): any =>
     Array.isArray(v)
       ? v.map(qualify)

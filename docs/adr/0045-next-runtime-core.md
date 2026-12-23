@@ -171,3 +171,22 @@ outside Store policy. Use database constraints for invariants that must also hol
 
 Migration requires regenerating bindings and reviewing existing published writes. Add `live: true` only to intended
 in-place updates. Unpublish before deleting. Existing operational Schemas are unaffected.
+
+## Amendment — Admin writes through Store (#2333)
+
+Admin printed its own INSERT, UPDATE and DELETE templates beside the Store's and rewrote the publishing lifecycle in
+JavaScript, so a rule added to one writer could be missing from the other (#2323). This is the second definition that
+decision 4 rejects. A generic Admin write (REST, the MCP App, WebMCP and the singleton tools) now ends in the generated
+Store: `insert`, `update` or `delete` on the Schema's collection.
+
+The split is by responsibility, and the Store gains no Admin option:
+
+- Admin keeps what surrounds a write: form defaults, read-only fields, validation of the merged entry, authorization,
+  response shape and the compiled read queries, with their parent merge, paging, search and lock projection.
+- The Store decides whether the row may be written: scope, visibility, version, scoped references, declared locks, the
+  publishing lifecycle and the columns publication requires, all in the write's own predicate.
+- `publishingLock` defines the lifecycle lock once. The Store renders its predicate from it, and the generator prints it
+  into Admin's bindings for `entry.locks`, which is a hint and never the check.
+
+Admin reads stay compiled. They need joins, search and cursors that the Store does not offer. If a future Admin write
+needs something the Store lacks, decide first whether every Store caller should have it.

@@ -1,15 +1,7 @@
 import { modeOf } from "@aotter/mantle/internal/user-fields";
 /** Selected generated native adapters: constants and compiled predicates, never a manifest interpreter. */
 import { ContractError, isAdmin, deny, type Caller, type Row } from "@aotter/mantle/contracts";
-import {
-  binds,
-  bound,
-  type LockProbe,
-  type Recipe,
-  type Step,
-  type Bound,
-  type Values,
-} from "@aotter/mantle/internal/binds";
+import { binds, type Recipe, type Values } from "@aotter/mantle/internal/binds";
 import { query as readQuery } from "@aotter/mantle/internal/validation";
 import {
   checkPageLimit,
@@ -217,42 +209,12 @@ export const exactVersion = (value: unknown): value is number | string =>
     value.length <= 19 &&
     /^(?:0|[1-9]\d*)$/.test(value) &&
     BigInt(value) <= 9223372036854775807n);
-/** Per `x-mantle-ref` field to a scoped Schema, Core's check of a written value: each hole token takes a written field's value or a bind. */
-export type RefChecks = Readonly<
-  Record<
-    string,
-    { readonly sql: string; readonly holes: readonly (readonly [token: string, value: string | Recipe])[] }
-  >
->;
-/** Constant procedure fragments and recipes are printed by Core; the app supplies only checked values. */
+/** Constant read fragments and recipes are printed by Core; writes go through the generated Store. */
 export interface NativeEntryMode {
   readonly projection: string;
   readonly from: string;
   readonly policy: string;
   readonly binds: readonly Recipe[];
-  readonly fields: Readonly<
-    Record<string, { readonly column: string; readonly insert: string; readonly update?: string }>
-  >;
-  readonly create: {
-    readonly prefix: string;
-    readonly between: string;
-    readonly suffix: string;
-    readonly binds: readonly Recipe[];
-    readonly columns: readonly string[];
-    readonly values: readonly string[];
-    readonly returning: string;
-    readonly refs?: RefChecks;
-  };
-  readonly patch: {
-    readonly prefix: string;
-    readonly binds: readonly Recipe[];
-    readonly sets: readonly string[];
-    readonly where: string;
-    readonly returning: string;
-    readonly refs?: RefChecks;
-    readonly lock?: LockProbe;
-  };
-  readonly remove: Step;
   /** Schema locks (#1822), caller mode only: `projection` outputs, per verb, the name of a lock that holds for the row, or NULL. */
   readonly locks?: {
     readonly projection: string;
@@ -274,7 +236,7 @@ export interface EntryLocks {
 const heldLocks = new WeakMap<Row, EntryLocks>();
 /** The locks a lock-reading `nativeEntryGet` or `nativeEntryPage` found on this row; undefined when the Schema has none or none were read. */
 export const entryLocks = (row: Row): EntryLocks | undefined => heldLocks.get(row);
-const withLocks = (spec: NativeEntryProcedures, m: NativeEntryMode, rows: Row[]): Row[] => {
+const withLocks = (spec: NativeCollection, m: NativeEntryMode, rows: Row[]): Row[] => {
   if (!spec.caller.locks) return rows;
   for (const row of rows) {
     const l = m.locks,
@@ -288,22 +250,11 @@ const withLocks = (spec: NativeEntryProcedures, m: NativeEntryMode, rows: Row[])
   }
   return rows;
 };
-export interface NativeEntryProcedures {
-  readonly userScopes?: readonly {
-    readonly column: string;
-    readonly field: string;
-    readonly type: "string" | "number";
-  }[];
+export interface NativeCollection {
   readonly path: string;
   readonly marker: string;
-  readonly scoped?: boolean;
   readonly caller: NativeEntryMode;
   readonly trusted: NativeEntryMode;
-}
-export interface NativeProcedureAdapter<Database> extends NativeAdapter<Database> {
-  readonly procedure: (db: Database, steps: readonly Bound[], path: string) => Promise<Row[][]>;
-}
-export interface NativeCollection extends NativeEntryProcedures {
   readonly id: string;
   readonly cursorAliases: readonly [
     { readonly name: string; readonly sql: string },
@@ -357,127 +308,6 @@ export async function nativeEntryGet<Database>(
       ),
     )[0] ?? null
   );
-}
-/** A write admits only writable fields; inserts fill the caller's scope values. */
-export function nativeEntryData(
-  spec: NativeEntryProcedures,
-  values: Values,
-  caller: Caller,
-  verb: "create" | "patch",
-  data: Row,
-): Row {
-  const m = modeOf(caller) === "trusted" ? spec.trusted : spec.caller;
-  if (verb === "create" && spec.scoped && caller.kind === "anonymous")
-    throw new ContractError("UNAUTHENTICATED", "A scoped insert requires an authenticated caller.", spec.path);
-  if (verb === "create" && spec.userScopes?.length) data = values.scopeInsert!(spec.userScopes, caller, data) as Row;
-  for (const [field, value] of Object.entries(data)) {
-    if (!Object.hasOwn(m.fields, field) || value === undefined)
-      invalid("Unknown writable field or missing value.", spec.path);
-    if (verb === "patch" && !m.fields[field]!.update)
-      throw new ContractError("AUTH_DENIED", "The scoped column is never writable through SET.", spec.path);
-  }
-  return data;
-}
-export async function nativeEntryProcedure<Database>(
-  spec: NativeEntryProcedures,
-  adapter: NativeProcedureAdapter<Database>,
-  db: Database,
-  caller: Caller,
-  verb: "create",
-  data: Row,
-  id?: string,
-  version?: number | string,
-): Promise<Row>;
-export async function nativeEntryProcedure<Database>(
-  spec: NativeEntryProcedures,
-  adapter: NativeProcedureAdapter<Database>,
-  db: Database,
-  caller: Caller,
-  verb: "patch",
-  data: Row,
-  id: string,
-  version: number | string,
-): Promise<Row>;
-export async function nativeEntryProcedure<Database>(
-  spec: NativeEntryProcedures,
-  adapter: NativeProcedureAdapter<Database>,
-  db: Database,
-  caller: Caller,
-  verb: "remove",
-  data: Row,
-  id: string,
-  version: number | string,
-): Promise<void>;
-export async function nativeEntryProcedure<Database>(
-  spec: NativeEntryProcedures,
-  adapter: NativeProcedureAdapter<Database>,
-  db: Database,
-  caller: Caller,
-  verb: "create" | "patch" | "remove",
-  data: Row,
-  id?: string,
-  version?: number | string,
-): Promise<Row | void> {
-  const m = selectMode(spec, caller, adapter.values),
-    context = { id, version };
-  if (verb !== "create" && (typeof id !== "string" || !id || !exactVersion(version)))
-    invalid("An id and exact version are required.", spec.path);
-  if (verb !== "remove") data = nativeEntryData(spec, adapter.values, caller, verb, data);
-  if (!adapter.sqlite) {
-    nativeText(context);
-    nativeText(data);
-  }
-  if (verb === "remove") {
-    await adapter.procedure(db, bound(adapter.values, [m.remove], caller, context), spec.path);
-    return;
-  }
-  const present = Object.entries(data).map(([field, value]) => {
-    return { field, fragment: m.fields[field]!, value };
-  });
-  const c = verb === "create" ? m.create : m.patch;
-  const values = binds(adapter.values, c.binds, caller, context),
-    params = new Map<string, string>();
-  const fragments = present.map(({ field, fragment, value }) => {
-    values.push(value);
-    params.set(field, adapter.param(values.length));
-    return (verb === "create" ? fragment.insert : fragment.update!).replaceAll(
-      spec.marker,
-      adapter.param(values.length),
-    );
-  });
-  // A non-null reference to a scoped Schema names a row the caller sees, in the child's partition; else no row is written (CONFLICT).
-  const checks = present
-    .filter(({ field, value }) => value !== null && c.refs?.[field])
-    .map(({ field }) =>
-      c.refs![field]!.holes.reduce((sql, [token, hole]) => {
-        const text =
-          typeof hole === "string"
-            ? params.has(hole)
-              ? m.fields[hole]!.insert.replaceAll(spec.marker, params.get(hole)!)
-              : "NULL"
-            : (values.push(...binds(adapter.values, [hole], caller, context)), adapter.param(values.length));
-        return sql.replaceAll(token, () => text);
-      }, c.refs![field]!.sql),
-    );
-  const sql =
-    verb === "create"
-      ? m.create.prefix +
-        [...m.create.columns, ...present.map(({ fragment }) => fragment.column)].join(", ") +
-        (checks.length ? ") SELECT " : m.create.between) +
-        [...m.create.values, ...fragments].join(", ") +
-        (checks.length ? " WHERE " + checks.join(" AND ") : m.create.suffix) +
-        m.create.returning
-      : m.patch.prefix +
-        [...m.patch.sets, ...fragments].join(", ") +
-        m.patch.where +
-        checks.map(check => " AND " + check).join("") +
-        m.patch.returning;
-  const lock =
-    verb === "patch" && m.patch.lock
-      ? { lock: { ...m.patch.lock, binds: binds(adapter.values, m.patch.lock.binds, caller, context) } }
-      : {};
-  const result = await adapter.procedure(db, [{ sql, binds: values, row: true, ...lock }], spec.path);
-  return result[0]![0]!;
 }
 /** Fixed indexed keyset templates bind values; identifiers and Core policy come only from the compiled whitelist. */
 /** `locks`: also read each row's Schema locks (`entryLocks`), one CASE per verb per row. */

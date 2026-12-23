@@ -1,7 +1,8 @@
 import { sdkFixtureCaller as fixtureCaller } from "../../../mantle/tests/apps/fixtures.js";
 import assert from "node:assert/strict";
 import { admin as adminFunction } from "../../src/server/index.js";
-import { nativeEntryGet, nativeEntryPage, nativeEntryProcedure } from "../../src/server/native.js";
+import { nativeEntryGet, nativeEntryPage } from "../../src/server/native.js";
+import { entryWrite } from "../../../mantle/tests/apps/admin-write.js";
 import { entries } from "../../src/server/entries.js";
 import { ContractError } from "@aotter/mantle/contracts";
 export const admin = fixtureCaller({
@@ -67,9 +68,8 @@ export async function verifyAdminBindings(bindings: any, handle: any, reads: () 
     notes = specs.find((schema: any) => schema.name === "notes");
   let providers = 0;
   const create = (caller: typeof admin, title: string) =>
-    nativeEntryProcedure(
-      notes.binding,
-      adapter,
+    entryWrite(
+      notes,
       handle,
       caller,
       "create",

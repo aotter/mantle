@@ -2,23 +2,13 @@ import { sdkFixtureCaller as fixtureCaller } from "../../../mantle/tests/apps/fi
 import { test, expect } from "bun:test";
 import { admin as adminFunction, type Route, type Metadata } from "../../src/server/index.js";
 import { entries, type EntrySchema } from "../../src/server/entries.js";
-import { ContractError, type Caller, type Target } from "@aotter/mantle/contracts";
-import type { NativeCollection, NativeProcedureAdapter } from "../../src/server/native.js";
+import { ContractError, type Caller, type Row, type Target } from "@aotter/mantle/contracts";
+import type { NativeCollection, NativeAdapter } from "../../src/server/native.js";
 const mode = {
   projection: "id, version, title",
   from: "FROM fixture",
   policy: "",
   binds: [],
-  fields: { title: { column: "title", insert: "@value", update: "title=@value" } },
-  create: { prefix: "create(", between: ")(", suffix: ")", columns: [], values: [], binds: [], returning: "" },
-  patch: {
-    prefix: "patch ",
-    sets: [],
-    where: "",
-    returning: "",
-    binds: [{ k: "input" as const, name: "id" }, { k: "version" as const }],
-  },
-  remove: { sql: "remove", binds: [{ k: "input" as const, name: "id" }, { k: "version" as const }], row: true },
 };
 const compiled: NativeCollection = {
   path: "admin/entries",
@@ -34,7 +24,7 @@ const compiled: NativeCollection = {
   trusted: mode,
   statistics: { time: "created_at", subtype: "NULL", rowsAlias: { name: "_statistics", sql: "_statistics" } },
 };
-const unused: NativeProcedureAdapter<{}> = {
+const unused: NativeAdapter<{}> = {
   sqlite: true,
   values: {},
   param: n => "?" + n,
@@ -42,10 +32,19 @@ const unused: NativeProcedureAdapter<{}> = {
   read: () => {
     throw Error("unexpected read");
   },
-  procedure: async () => {
-    throw Error("unexpected write");
-  },
 };
+/** A Schema whose generated Store must not be reached. */
+const noWrites: EntrySchema["store"] = async () => {
+  throw Error("unexpected write");
+};
+/** A generated Store whose every write runs `write` with the lock and the values. */
+const storeOf =
+  (write: (lock: unknown, values: Row) => Row): EntrySchema["store"] =>
+  async () => ({
+    insert: async values => write(undefined, values),
+    update: async (_id, values, { lock }) => write(lock, values),
+    delete: async (_id, { lock }) => void write(lock, {}),
+  });
 const admin: Caller = fixtureCaller({
   kind: "user",
   subject: "a",
@@ -177,18 +176,18 @@ test("generated Procedure callbacks retain native OCC locks, reject system field
     validate: d => d,
     values: d => d,
     row: r => r,
+    store: storeOf((given, values) => {
+      writes++;
+      lock = given;
+      return { ...row, ...values, version: "9007199254740994" };
+    }),
   };
 
-  const adapter: NativeProcedureAdapter<{}> = {
+  const adapter: NativeAdapter<{}> = {
     ...unused,
     read: () => {
       reads++;
       return [row];
-    },
-    procedure: async (_db, steps) => {
-      writes++;
-      lock = steps[0]!.binds[1];
-      return [[{ ...row, title: steps[0]!.binds[2], version: "9007199254740994" }]];
     },
   };
   const f = fixture(entries([schema], adapter));
@@ -231,16 +230,13 @@ test("a read-only Schema refuses generic writes with 403, not a version conflict
     validate: d => d,
     values: d => d,
     row: r => r,
+    store: storeOf(() => (writes++, row)),
   };
-  const adapter: NativeProcedureAdapter<{}> = {
+  const adapter: NativeAdapter<{}> = {
     ...unused,
     read: () => {
       reads++;
       return [row];
-    },
-    procedure: async () => {
-      writes++;
-      return [[row]];
     },
   };
   const f = fixture(entries([schema], adapter));
@@ -274,10 +270,11 @@ test("creation statistics validates primary collection and presets before storag
     defaults: {},
     query: () => ({ input: {}, order: "id:asc" }),
     row: r => r,
+    store: noWrites,
     values: d => d,
     validate: d => d,
   };
-  const adapter: NativeProcedureAdapter<{}> = {
+  const adapter: NativeAdapter<{}> = {
     ...unused,
     read: (_db, _sql, values) => {
       const [from, to, bucketMs] = values.map(value => Number(value) / 1000);
@@ -380,8 +377,9 @@ test("collection CSV preserves system timestamps as UTC ISO strings instead of U
       validate: d => d,
       values: d => d,
       row: r => r,
+      store: noWrites,
     };
-    const adapter: NativeProcedureAdapter<{}> = {
+    const adapter: NativeAdapter<{}> = {
       ...unused,
       read: () => [{ id: "a", version: 1, title: "Hello", updated_at: timestamp }],
     };
@@ -425,6 +423,7 @@ test("Admin target authorization covers Views, Procedures and every generic entr
     validate: d => d,
     values: d => d,
     row: r => r,
+    store: noWrites,
   };
   const routes: readonly [string, string, object | undefined, Target][] = [
     ["/views/recent", "GET", undefined, { kind: "view", name: "recent" }],
@@ -457,17 +456,14 @@ test("Admin target authorization covers Views, Procedures and every generic entr
           sql = 0,
           handlers = 0,
           authorizations = 0;
-        const adapter: NativeProcedureAdapter<{}> = {
+        const adapter: NativeAdapter<{}> = {
           ...unused,
           read: () => {
             sql++;
             return [row];
           },
-          procedure: async () => {
-            sql++;
-            return [[row]];
-          },
         };
+        const written = { ...schema, store: storeOf(() => (sql++, row)) };
         const view = {
           name: "recent",
           allows: () => true,
@@ -493,7 +489,7 @@ test("Admin target authorization covers Views, Procedures and every generic entr
           },
           caller: () => admin,
           developerViews: [view],
-          routes: entries([schema], adapter),
+          routes: entries([written], adapter),
           ...(authorize
             ? {
                 authorize: (t: Target, c: Caller) => {
@@ -707,13 +703,14 @@ test("entry editor and translation badges do not query denied related collection
     validate: d => d,
     values: d => d,
     row: r => r,
+    store: noWrites,
   };
   const hidden = {
     ...schema,
     name: "hidden",
     descriptor: { name: "hidden", localized: true, translates: { parent: "posts", on: "id" } },
   };
-  const adapter: NativeProcedureAdapter<{}> = {
+  const adapter: NativeAdapter<{}> = {
     ...unused,
     read: () => {
       reads++;
@@ -750,6 +747,7 @@ test("a 429 from authorize keeps its status and retryAfter on Admin routes; list
     validate: d => d,
     values: d => d,
     row: r => r,
+    store: noWrites,
   });
   const view = (name: string): any => ({
     name,
@@ -824,6 +822,7 @@ test("an entry read is authorized once by its route; a committed write whose rea
     validate: d => d,
     values: d => d,
     row: r => r,
+    store: storeOf(() => (writes++, { ...row, title: "B", version: 2 })),
   };
   let writes = 0,
     reads = 0;
@@ -839,7 +838,6 @@ test("an entry read is authorized once by its route; a committed write whose rea
       routes: entries([schema], {
         ...unused,
         read: () => (reads++, [row]),
-        procedure: async () => (writes++, [[{ ...row, title: "B", version: 2 }]]),
       }),
       authorize: async target => {
         seen.push(`${target.name}:${target.action}`);
@@ -1002,7 +1000,7 @@ test("reference titles resolve as the caller with one query per referenced colle
     name: "customers",
     descriptor: { name: "customers", schema: { properties: { name: { type: "string" } }, required: ["name"] } },
   };
-  const adapter = (found: object[]): NativeProcedureAdapter<{}> => ({
+  const adapter = (found: object[]): NativeAdapter<{}> => ({
     ...unused,
     read: (_db, _sql, values) => {
       const customersRead = values.some(value => value === "c1");

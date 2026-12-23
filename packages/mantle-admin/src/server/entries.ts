@@ -1,4 +1,4 @@
-/** Selected Admin entry transport over generated native Views and Procedures. No schema or SQL interpreter. */
+/** Selected Admin entry transport: generated native reads, writes through the generated Store. No schema or SQL interpreter. */
 import { ContractError, type Target, type Row, type Caller } from "@aotter/mantle/contracts";
 import { csv } from "./csv.js";
 import { json, type Context, type Route } from "./index.js";
@@ -8,10 +8,9 @@ import {
   type EntryLocks,
   nativeEntryGet,
   nativeEntryPage,
-  nativeEntryProcedure,
   nativeStatistics,
   type NativeCollection,
-  type NativeProcedureAdapter,
+  type NativeAdapter,
 } from "./native.js";
 export type EntryScalar = string | number | boolean;
 /** Validated parameters select generated native pages; this is not a generic Store query. */
@@ -25,6 +24,15 @@ export interface EntryPageQuery {
     readonly search?: string;
   };
 }
+/** What Admin needs of a generated Store collection. Visibility, version, references, locks and the publishing lifecycle are the Store's checks. */
+export interface EntryStore {
+  insert(values: Row): PromiseLike<Row>;
+  update(id: string, set: Row, options: { readonly lock: number | string }): PromiseLike<Row>;
+  delete(id: string, options: { readonly lock: number | string }): PromiseLike<void>;
+}
+export interface SingletonEntryStore {
+  update(values: Row, options: { readonly lock: number | string | null }): PromiseLike<Row>;
+}
 export interface EntrySchema<Database = unknown> {
   readonly binding: NativeCollection;
   readonly transition?: (
@@ -37,6 +45,10 @@ export interface EntrySchema<Database = unknown> {
   readonly name: string;
   readonly descriptor: Record<string, unknown>;
   readonly publishing: boolean;
+  /** A publishing Schema's implicit lock per verb, printed from the Store's own definition: the statuses it leaves `open`. */
+  readonly publishingLocks?: Readonly<
+    Record<"update" | "delete", { readonly name: string; readonly open: readonly string[]; readonly message: string }>
+  >;
   /** `spec.publishing.liveEdits` (#1822): a generic patch edits a published entry in place. */
   readonly liveEdits?: boolean;
   readonly primary?: boolean;
@@ -49,6 +61,8 @@ export interface EntrySchema<Database = unknown> {
   readonly native?: (value: unknown) => void;
   readonly validate: (data: Row, full: boolean) => Row;
   readonly values: (data: Row, patch?: boolean) => Row;
+  /** The only path of a generic write. */
+  readonly store: (db: Database, caller: Caller) => Promise<EntryStore | SingletonEntryStore>;
   readonly row: (row: Row) => Row;
 }
 const fail = (message: string): never => {
@@ -77,34 +91,18 @@ const native = new Set([
 ]);
 const ms = (value: unknown) =>
   typeof value === "number" ? value / 1000 : value == null ? null : Date.parse(String(value));
-/**
- * The publishing rules as implicit locks (#1822), named `publishing` (a declared lock's name has no dot, so cannot clash): a generic
- * patch edits drafts only (with `liveEdits`, published rows too; an archived row never), and a published entry is unpublished
- * before deletion. They bind data writes only, never transitions. Shown in `entry.locks`, after a declared lock on the same verb.
- */
-const PUBLISHING = "publishing",
-  DRAFTS_ONLY = "Only drafts may be edited.",
-  UNPUBLISH_FIRST = "Published entries must be unpublished before deletion.";
-const implicitLock = (
-  schema: EntrySchema<any>,
-  verb: "update" | "delete",
-  message = verb === "update" ? DRAFTS_ONLY : UNPUBLISH_FIRST,
-) =>
-  new ContractError("CONFLICT", message, "admin/entries", {
-    fields: { kind: "lock", schema: schema.name, verb, lock: PUBLISHING, message },
-  });
-/** Whether a generic patch may edit this row: a draft, or a published row under `liveEdits` (an archived one is never live). */
-const editable = <Database>(schema: EntrySchema<Database>, row: Row) =>
-  !schema.publishing || row.status === "draft" || (!!schema.liveEdits && row.status === "published");
-/** A row's locks, or undefined when none apply or the read did not evaluate the declared ones (it cannot claim none hold). */
+/** A row's locks, or undefined when none apply or the read did not evaluate the declared ones (it cannot claim none hold). Hints only: the Store's write decides. */
 const locksOf = <Database>(schema: EntrySchema<Database>, raw: Row): EntryLocks | undefined => {
-  const declared = entryLocks(raw);
-  if (!schema.publishing || (schema.binding.caller.locks && !declared)) return declared;
-  return {
-    update: declared?.update || (!editable(schema, raw) && { lock: PUBLISHING, message: DRAFTS_ONLY }),
-    delete: declared?.delete || (raw.status === "published" && { lock: PUBLISHING, message: UNPUBLISH_FIRST }),
+  const declared = entryLocks(raw),
+    implicit = schema.publishingLocks;
+  if (!implicit || (schema.binding.caller.locks && !declared)) return declared;
+  const held = (verb: "update" | "delete") => {
+    const { name, open, message } = implicit[verb];
+    return declared?.[verb] || (!open.includes(String(raw.status)) && { lock: name, message });
   };
+  return { update: held("update"), delete: held("delete") };
 };
+const rounded = (value: unknown) => Number.isInteger(value) && !Number.isSafeInteger(value);
 const entry = <Database>(schema: EntrySchema<Database>, raw: Row) => {
   const row = schema.row(raw),
     { id, status, version, created_at: _c, updated_at, author_id: _a, published_at: _p, ...data } = row,
@@ -137,30 +135,16 @@ const writable = <Database>(schema: EntrySchema<Database>, create = false) => {
     );
 };
 
-async function createRow<DB>(
-  schema: EntrySchema<DB>,
-  adapter: NativeProcedureAdapter<DB>,
-  db: DB,
-  caller: Caller,
-  raw: Row,
-) {
+async function createRow<DB>(schema: EntrySchema<DB>, db: DB, caller: Caller, raw: Row) {
   writable(schema, true);
   const data = Object.fromEntries(Object.entries(dataOf(raw)).filter(([, v]) => v !== null)),
     values = { ...schema.defaults, ...data };
   schema.native?.(values);
   const checked = schema.values(schema.validate(values, !schema.publishing));
-  return nativeEntryProcedure(schema.binding, adapter, db, caller, "create", checked);
+  const store = await schema.store(db, caller);
+  return "insert" in store ? store.insert(checked) : store.update(checked, { lock: null });
 }
-async function patchRow<DB>(
-  schema: EntrySchema<DB>,
-  adapter: NativeProcedureAdapter<DB>,
-  db: DB,
-  caller: Caller,
-  row: Row,
-  patch: Row,
-  lock: unknown,
-) {
-  if (!editable(schema, row)) throw implicitLock(schema, "update");
+async function patchRow<DB>(schema: EntrySchema<DB>, db: DB, caller: Caller, row: Row, patch: Row, lock: unknown) {
   // Translation reads merge the parent's fields into data; an unchanged echo of one is a no-op, a changed one still fails as unknown.
   const existing = entry(schema, row).data,
     data = Object.fromEntries(
@@ -174,7 +158,7 @@ async function patchRow<DB>(
   const version = lockOf(row, lock);
   if (!Object.keys(data).length) return row;
   // a live edit keeps the row publishable: the merged row passes publish's checks (OCC pins it to the row read here)
-  if (schema.publishing && row.status === "published")
+  if (schema.liveEdits && row.status === "published")
     schema.validate(
       {
         ...Object.fromEntries(Object.entries(existing).filter(([key]) => Object.hasOwn(schema.fields, key))),
@@ -182,18 +166,13 @@ async function patchRow<DB>(
       },
       true,
     );
-  return nativeEntryProcedure(
-    schema.binding,
-    adapter,
-    db,
-    caller,
-    "patch",
-    schema.values(data, true),
-    String(row.id),
-    version,
-  );
+  const values = schema.values(data, true),
+    store = await schema.store(db, caller);
+  return "insert" in store
+    ? store.update(String(row.id), values, { lock: version })
+    : store.update(values, { lock: version });
 }
-async function singletonRow<DB>(schema: EntrySchema<DB>, adapter: NativeProcedureAdapter<DB>, db: DB, caller: Caller) {
+async function singletonRow<DB>(schema: EntrySchema<DB>, adapter: NativeAdapter<DB>, db: DB, caller: Caller) {
   if (!schema.descriptor.singleton) throw missing();
   const query = schema.query(new URLSearchParams({ limit: "1" }));
   if (!query) throw missing();
@@ -204,7 +183,7 @@ async function singletonRow<DB>(schema: EntrySchema<DB>, adapter: NativeProcedur
  * Writes return a receipt only, since a write grant need not include read access. */
 export async function singletonTool<DB>(
   schema: EntrySchema<DB>,
-  adapter: NativeProcedureAdapter<DB>,
+  adapter: NativeAdapter<DB>,
   db: DB,
   caller: Caller,
   input?: Row,
@@ -215,7 +194,7 @@ export async function singletonTool<DB>(
     return { entry: row ? entry(schema, row) : null };
   }
   let saved: Row;
-  if (input.expectedVersion === null) saved = await createRow(schema, adapter, db, caller, input);
+  if (input.expectedVersion === null) saved = await createRow(schema, db, caller, input);
   else {
     writable(schema);
     if (!exactVersion(input.expectedVersion)) fail("expectedVersion must be null or a version.");
@@ -223,14 +202,14 @@ export async function singletonTool<DB>(
     schema.native?.(patch);
     const row = await singletonRow(schema, adapter, db, caller);
     if (!row) throw conflict("The entry changed; reload it before writing.");
-    saved = await patchRow(schema, adapter, db, caller, row, patch, input.expectedVersion);
+    saved = await patchRow(schema, db, caller, row, patch, input.expectedVersion);
   }
   const { id, version } = entry(schema, saved);
   return { id, version };
 }
 export function entries<Env, DB>(
   schemas: readonly EntrySchema<DB>[],
-  adapter: NativeProcedureAdapter<DB>,
+  adapter: NativeAdapter<DB>,
 ): readonly Route<Env, DB>[] {
   const collections = Object.fromEntries(schemas.map(schema => [schema.name, schema.binding]));
   const schemaOf = (name: unknown) => {
@@ -374,12 +353,14 @@ export function entries<Env, DB>(
         parentEntryTitle: null,
         related: [],
       };
-    // a written row (RETURNING) carries no locks: re-read it for them (#1822)
+    // a written row (RETURNING) carries no locks (#1822), and SQLite hands an int8 past 2^53 back rounded: re-read it for those
     if (written)
       return (async () =>
         editor(
           schema,
-          schema.binding.caller.locks && !entryLocks(row) ? await current(schema, ctx, String(row.id)) : row,
+          (schema.binding.caller.locks && !entryLocks(row)) || Object.values(row).some(rounded)
+            ? await current(schema, ctx, String(row.id))
+            : row,
           ctx,
         ))().catch(() => ({
         collection: schema.descriptor,
@@ -602,7 +583,7 @@ export function entries<Env, DB>(
       run: async ctx => {
         const raw = await json(ctx),
           schema = schemaOf(raw.collection);
-        const row = await createRow(schema, adapter, ctx.db, ctx.caller, raw);
+        const row = await createRow(schema, ctx.db, ctx.caller, raw);
         return editor(schema, row, ctx, true);
       },
     },
@@ -618,7 +599,7 @@ export function entries<Env, DB>(
         schema.native?.(patch);
         if (!exactVersion(lock)) fail("expectedVersion is required.");
         const row = await current(schema, ctx, ctx.params.id!);
-        const patched = await patchRow(schema, adapter, ctx.db, ctx.caller, row, patch, lock);
+        const patched = await patchRow(schema, ctx.db, ctx.caller, row, patch, lock);
         // RETURNING has only the child's columns; re-read so the response keeps the merged parent fields.
         return editor(
           schema,
@@ -636,21 +617,11 @@ export function entries<Env, DB>(
       path: "/entries/{id}",
       run: async ctx => {
         const schema = schemaOf(ctx.url.searchParams.get("collection"));
-        if (schema.descriptor.singleton)
-          throw new ContractError("AUTH_DENIED", "A singleton cannot be deleted.", "admin/entries");
         writable(schema);
-        const row = await current(schema, ctx, ctx.params.id!);
-        if (schema.publishing && row.status === "published") throw implicitLock(schema, "delete");
-        await nativeEntryProcedure(
-          schema.binding,
-          adapter,
-          ctx.db,
-          ctx.caller,
-          "remove",
-          {},
-          ctx.params.id!,
-          lockOf(row),
-        );
+        const store = await schema.store(ctx.db, ctx.caller);
+        if (!("delete" in store))
+          throw new ContractError("AUTH_DENIED", "A singleton cannot be deleted.", "admin/entries");
+        await store.delete(ctx.params.id!, { lock: lockOf(await current(schema, ctx, ctx.params.id!)) });
         return { affected: 1 };
       },
     },

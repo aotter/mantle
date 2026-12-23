@@ -50,6 +50,7 @@ Security witnesses: `user-fields.test.ts` (scope, restrict inheritance, empty va
 | `packages/mantle-admin/tests/native/server.test.ts` | Admin session/origin/body limits before DB, absent `/x/*` extension routes, scoped operations/preview/metadata and authorize on every route. |
 | `packages/mantle-admin/tests/native/mcp-app-loader.test.ts` | The default Admin App loader reads `/admin/mcp-app.html` through `env.ASSETS` or a Bun file; `html` overrides keep working. |
 | `packages/mantle-admin/tests/native/shell.test.ts` | Shell anti-framing/cache/nosniff headers, path/traversal/missing-file confinement, and `mcp-app.html` as a file (never the client-route fallback). |
+| `packages/mantle-admin/tests/native/write-contract.test.ts` | One scenario table through Admin REST, the singleton MCP handler and the Store on SQLite, both PostgreSQL drivers and local D1: same refusal, same stored row (#2323, #2333). |
 | `packages/mantle-ui/test/components.test.tsx` | Rendered interaction state/actions, diagnostics, diffs, host labels and uncertainty acknowledgement. |
 | `packages/mantle-ui/test/controller.test.ts` | Pinned row/version review, conflict/uncertain outcomes, no retries, cancellation, immutable state and input rebasing. |
 | `packages/mantle-ui/test/fields.test.tsx` | Accessible declared fields, typed options/nulls, host rendering, localization/fallback and native value presentation. |

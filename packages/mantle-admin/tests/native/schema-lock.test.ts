@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { admin as createAdmin } from "../../src/server/index.js";
 import { entries } from "../../src/server/entries.js";
-import { nativeEntryProcedure } from "../../src/server/native.js";
+import { entryWrite } from "../../../mantle/tests/apps/admin-write.js";
 import { authenticatedAs as userCaller } from "@aotter/mantle/testing";
 import { generateAdmin, writeAdminFixture } from "./generated-fixture.js";
 
@@ -103,9 +103,8 @@ for (const target of ["bun-sqlite", "bun-postgres"] as const) {
         // the maintenance escape hatch: an explicit system write
         const revisions = bindings.schemas.find((s: any) => s.name === "post_revisions");
         expect(
-          await nativeEntryProcedure(
-            revisions.binding,
-            bindings.adapter,
+          await entryWrite(
+            revisions,
             db,
             { kind: "system", reason: "fixture" },
             "patch",
