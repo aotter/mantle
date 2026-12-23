@@ -1104,7 +1104,7 @@ INSERT INTO ordered(id,version,created_at,updated_at,ownerid,kind,rank,label,at)
           version: patch.result.version,
           input: { label: "foreign" },
         }),
-      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 2 });
+      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 3 }); // and the read that names a lock
       expect(
         await post({
           kind: "write",
@@ -1115,7 +1115,7 @@ INSERT INTO ordered(id,version,created_at,updated_at,ownerid,kind,rank,label,at)
           version: create.result.version,
           input: { label: "stale" },
         }),
-      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 2 });
+      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 3 });
       expect(
         await post({
           kind: "write",
