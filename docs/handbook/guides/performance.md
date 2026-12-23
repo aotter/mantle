@@ -17,22 +17,23 @@ targets and rules below are what stay fixed.
   UNVERIFIED role or surface as it is, with what it needs, and leave it out of
   the pass. For a background job with no user-facing entry, first verify its
   [triggered effects](agent-workflow-acceptance.md#check-data-rules-where-they-hold)
-  on disposable data. Stop when no surface or job qualifies.
+  on disposable data.
+- **SDK-only changes.** After functional tests pass, apply the table below to the
+  changed code. Measure through the functions the host calls on an isolated database.
 - **On request.** When a user reports a slow page, slow first request or slow
   query or late job, run only the part that covers it, then check the others it could affect.
 
 ## Choose what to run
 
-Decide from the manifests, the service entry and the changed files, not from
-guesses about future use. Run every part whose condition holds; record each
-skipped part with its reason.
+Use the manifests, entry points and changed files. Run each applicable check
+and explain each skip. If none apply, report SKIPPED.
 
 | Run | When the application or change has | Skip when |
 |---|---|---|
 | Front end | Pages a browser opens directly that the application authors: public pages, member pages, a custom frontend, Admin customisations | The only browser UI is SDK-built Admin, unchanged; MCP and REST alone have no page to measure |
 | Cold start | A deployed Worker or service entry: always for a new application; for a change, any added or moved import in the entry, its startup graph, a page's or an MCP App entry's first-load code | The change touched no import, entry, page or MCP App bundle |
-| Backend reads | Views, or Store reads in handlers, whose rows grow with data: lists, search, paging, joins, aggregates, totals, reports | Only id lookups and small, bounded configuration tables |
-| Backend writes | Procedures or Store writes that run often or concurrently: stock, counters, approvals, checkout, imports | Rare single-row administrative writes |
+| Backend reads | Views or Store reads over growing tables, including lists, joins, aggregates and composite-key lookups | Only id lookups and small, bounded configuration tables |
+| Backend writes | Procedures or Store writes that run often or concurrently: stock, counters, approvals, checkout, imports | Rare single-row administrative writes without contention |
 | [Triggered work](#triggered-work) | A scheduled job, a database-event Trigger or a Schema transition check | HTTP and MCP bindings alone use the read and write checks above |
 
 A change in one part can move another: an added index slows writes, a shared
@@ -117,8 +118,7 @@ fast at a realistic volume, and no hot path scans a table that grows.
   Seed with SQL straight into that database, setting the
   native columns as [reserved entry columns](../reference/schema.md#reserved-entry-columns)
   describes: it is test data, not an application write. Seed the database the
-  app's local dev server uses, not the one a test harness creates and throws
-  away, and generate the rows inside the database in one short statement rather
+  measured code uses. Generate the rows inside the database in one short statement rather
   than sending a long list of values: local D1 refuses a single statement over
   about 100 KB. [Seed in bulk](../reference/schema.md#seed-in-bulk) shows both.
 - **Load:** call every View and Procedure through the same callers and surfaces
@@ -181,7 +181,7 @@ and an acceptable backlog before running.
   Report what is left instead.
 - Work locally. Deploying or measuring a deployment follows the
   [deploy guide](../cloudflare/deploy-and-operate.md) and needs the user's authorization.
-- After any repair, rerun the [local HTTP checks](local-testing.md).
+- After a repair, rerun the [local HTTP checks](local-testing.md) or the SDK-only functional tests as applicable.
   A repair that changes what a user sees or can do is no longer only a
   performance change: re-run acceptance for the scope the
   [re-verification rule](agent-workflow-acceptance.md#re-verify-what-a-repair-touches)

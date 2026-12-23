@@ -23,8 +23,8 @@ its docs one topic at a time.
    and measure without stopping. Read `mantle help agent-workflow-acceptance` for independent acceptance, including
    actual Admin browser workflows and MCP writes with a lost reply. For an MCP App, read `mantle help mcp-apps`
    and test the same task without a renderer. For protected remote MCP, read `mantle help oauth` and connect from
-   a clean host with only the MCP URL. Use `mantle help performance` for measurement. Never report done without them;
-   end with what each found and changed, and each layer as CONVERGED, BLOCKED or UNVERIFIED.
+   a clean host with only the MCP URL. Use `mantle help performance` to assess every change, including SDK-only work.
+   Before reporting done, give the results, reasons for skips and each layer's CONVERGED, BLOCKED or UNVERIFIED verdict.
 4. **Sign-in is the app's choice.** A `mantle init` app signs in with email and password, which needs Workers Paid,
    proves no address and has no self-service reset. When the brief needs proven addresses (an invite or member list
    by email), has users with GitHub or company accounts, or must run on Workers Free, offer the other Better Auth
