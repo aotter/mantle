@@ -110,6 +110,18 @@ export async function verifyWriteContract(
       schema: live => (live ? "posts" : "pages"),
       write: name => async (id, set, lock) => await collection(name).update(id, set, { lock }),
     },
+    "Store batch": {
+      schema: live => (live ? "posts" : "pages"),
+      write: name => (id, set, lock) => {
+        const app = store(db, admin);
+        return app.batch([app.collection(name).update(id, set, { lock })]);
+      },
+    },
+    "system Store": {
+      schema: live => (live ? "posts" : "pages"),
+      write: name => async (id, set, lock) =>
+        await store(db, { kind: "system", reason: "test" }).collection(name).update(id, set, { lock }),
+    },
     "singleton MCP": {
       schema: () => "home",
       write: name => (_id, data, expectedVersion) =>
@@ -205,6 +217,15 @@ export async function verifyWriteContract(
     (await ask(at("posts", legacy.id), "PATCH", { data: { title: "Filled" }, expectedVersion: 3 })).data.title,
     "Filled",
   );
+
+  // Input boundaries check more than the Store does: a format such as minLength, and the version before the data.
+  const short = await row("posts", "published"),
+    admins = writers["Admin REST"]!.write("posts"),
+    stores = writers.Store!.write("posts");
+  assert.deepEqual(await outcome(() => admins(short.id, { title: "x" }, 2)), invalid);
+  assert.deepEqual(await outcome(() => admins(short.id, { title: null }, 1)), stale);
+  assert.deepEqual(await outcome(() => stores(short.id, { title: null }, 1)), invalid);
+  assert.deepEqual(await outcome(() => stores(short.id, { title: "x" }, 2)), {});
 
   // authored values keep their type through the Store, a scalar of a mixed (JSON) field included
   const values = {

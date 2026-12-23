@@ -8,7 +8,7 @@ import { generateAdmin, writeAdminFixture } from "./generated-fixture.js";
 import { verifyWriteContract, writeContractManifest } from "./write-contract-scenarios.js";
 
 const apps = resolve(import.meta.dir, "../../../mantle/tests/apps"),
-  result = { ok: true, checks: 28 };
+  result = { ok: true, checks: 44 };
 for (const target of ["bun-sqlite", "bun-postgres", "cloudflare-postgres"] as const) {
   const url = process.env.MANTLE_NEXT_BUN_PG_URL,
     sqlite = target === "bun-sqlite";

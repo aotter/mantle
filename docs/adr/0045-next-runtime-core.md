@@ -188,5 +188,11 @@ The split is by responsibility, and the Store gains no Admin option:
 - `publishingLock` defines the lifecycle lock once. The Store renders its predicate from it, and the generator prints it
   into Admin's bindings for `entry.locks`, which is a hint and never the check.
 
+Differences that remain are intended. Admin checks the whole merged entry and formats such as `minLength`; a Store write
+checks only the publication columns it clears, so rows older than a new `required` stay writable by server code. When an
+edit is both stale and invalid, Admin answers `CONFLICT` and the Store `INPUT_VALIDATION_FAILED`; neither writes.
+Database constraints for publication data are deferred: they would refuse existing rows and incomplete drafts, and
+native SQL remains the application's.
+
 Admin reads stay compiled. They need joins, search and cursors that the Store does not offer. If a future Admin write
 needs something the Store lacks, decide first whether every Store caller should have it.
