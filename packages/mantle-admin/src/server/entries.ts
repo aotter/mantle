@@ -157,6 +157,8 @@ async function patchRow<DB>(schema: EntrySchema<DB>, db: DB, caller: Caller, row
   schema.validate(data, false);
   const version = lockOf(row, lock);
   if (!Object.keys(data).length) return row;
+  // the Store answers with the new version as a number; refuse one it cannot represent before anything is written
+  if (!Number.isSafeInteger(Number(version) + 1)) throw conflict("The entry's version is past the supported range.");
   // a live edit keeps the row publishable: the merged row passes publish's checks (OCC pins it to the row read here)
   if (schema.liveEdits && row.status === "published")
     schema.validate(

@@ -579,12 +579,12 @@ collections refuse generic creates, edits, deletes and transitions with 403 `AUT
 ("This record is read-only; use its operations.") before any read or write, while
 their declared Procedures can still run.
 
-Writes use compiler-printed native Procedure frames, bind recipes and only the
-supplied field fragments. They do not update omitted columns or run a schema
+Writes go through the generated Store with only the supplied fields, so Admin and
+your handlers share its row rules. They do not update omitted columns or run a schema
 interpreter. PATCH retains its visible-row read and exact OCC check; the mutation
 returns its row. Missing/excluded rows are 404; stale locks or failed state guards
-are 409 (a [lock](../reference/schema.md#locks) that holds is `kind: "lock"`). Safe versions are numbers; exact native int64 strings can be bound
-without rounding, while unsafe numbers are rejected. The console keeps versions
+are 409 (a [lock](../reference/schema.md#locks) that holds is `kind: "lock"`). Safe versions are numbers; exact native int64 strings are accepted
+without rounding, while unsafe numbers are rejected. A PATCH whose new version would pass 2^53 is a 409 before it writes. The console keeps versions
 outside its supported safe range read-only rather than casting them to numbers.
 Full cross-target int64 output parity remains incomplete; bare driver values
 are unchanged.

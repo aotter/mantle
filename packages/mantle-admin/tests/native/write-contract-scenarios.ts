@@ -14,10 +14,11 @@ const schema = (name: string, extra: object = {}) =>
       publishing: { liveEdits: true },
       schema: {
         type: "object",
-        required: ["title"],
+        required: ["title", "score"],
         properties: {
           title: { type: "string", nullable: true, minLength: 2 },
           body: { type: "string" },
+          score: { type: "integer", nullable: true, readOnly: true, default: 0 },
           mixed: { type: ["string", "integer"] },
           meta: { type: "object" },
           day: { type: "string", format: "date" },
@@ -218,6 +219,20 @@ export async function verifyWriteContract(
     "Filled",
   );
 
+  // the same for a server-maintained field, which no editor can fill: it does not block an edit
+  const served = await row("posts", "published");
+  await exec(`UPDATE posts SET score = NULL WHERE id = '${served.id}'`);
+  assert.equal((await ask(at("posts", served.id), "PATCH", { data: body, expectedVersion: 2 })).data.body, "y");
+
+  // a version the Store cannot return is refused before the write, not after it
+  const last = await row("posts", "draft");
+  await exec(`UPDATE posts SET version = 9007199254740991 WHERE id = '${last.id}'`);
+  assert.deepEqual(
+    await outcome(() => ask(at("posts", last.id), "PATCH", { data: body, expectedVersion: 9007199254740991 })),
+    stale,
+  );
+  assert.equal((await read("posts", last.id)).body, "body");
+
   // Input boundaries check more than the Store does: a format such as minLength, and the version before the data.
   const short = await row("posts", "published"),
     admins = writers["Admin REST"]!.write("posts"),
@@ -237,7 +252,7 @@ export async function verifyWriteContract(
   };
   for (const mixed of ["text", "7", 7]) {
     const created = await ask("/entries", "POST", { collection: "posts", data: { title: "Types", mixed, ...values } }),
-      typed = { ...values, dueAt: "2026-01-02T03:04:05.678000Z", title: "Types", mixed };
+      typed = { ...values, dueAt: "2026-01-02T03:04:05.678000Z", title: "Types", score: 0, mixed };
     assert.deepEqual(created.data, typed);
     const patched = await ask(at("posts", created.id), "PATCH", {
       data: { mixed: "changed", done: false, meta: {} },

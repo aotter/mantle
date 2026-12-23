@@ -156,7 +156,7 @@ test("site info carries no extension or navGroups fields", async () => {
 test("generated Procedure callbacks retain native OCC locks, reject system fields and reuse RETURNING row", async () => {
   const row = {
     id: "a",
-    version: "9007199254740993",
+    version: "9007199254740989",
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     title: "old",
@@ -179,7 +179,7 @@ test("generated Procedure callbacks retain native OCC locks, reject system field
     store: storeOf((given, values) => {
       writes++;
       lock = given;
-      return { ...row, ...values, version: "9007199254740994" };
+      return { ...row, ...values, version: "9007199254740990" };
     }),
   };
 
@@ -209,6 +209,11 @@ test("generated Procedure callbacks retain native OCC locks, reject system field
       )
     )?.status,
   ).toBe(409);
+  expect(writes).toBe(1);
+  // the Store cannot answer with a version past 2^53: refused before the write
+  row.version = "9007199254740993";
+  const past = JSON.stringify({ expectedVersion: row.version, data: { title: "new" } });
+  expect((await f.ask("/entries/a?collection=posts", "PATCH", past))?.status).toBe(409);
   expect(writes).toBe(1);
   expect((await f.ask("/entries", "POST", JSON.stringify({ collection: "posts", data: { version: 1 } })))?.status).toBe(
     400,

@@ -56,7 +56,8 @@ move, and never booting 0.2 against a 0.1.x database.
   upgrade: bindings from an earlier version have no `store`, so Admin could not save.
   - A live edit in Admin or a singleton's MCP tool can no longer clear a required `nullable` field of a published row
     (#2323). It is refused with `INPUT_VALIDATION_FAILED`, and publishing a draft with such a field empty names the field
-    instead of answering `CONFLICT`. A published row that already lost one stays editable in Admin once the save fills it.
+    instead of answering `CONFLICT`. A published row that already lost one stays editable in Admin once the save fills it;
+    an empty `readOnly` field, which no editor can fill, does not block the save.
   - The `publishing` lock has one message per case on every surface: "Only drafts may be edited. Unpublish or restore the
     entry first.", "Restore the archived entry before editing." or "Unpublish before deleting this entry." Match on
     `kind` and `lock`, not on the text.
