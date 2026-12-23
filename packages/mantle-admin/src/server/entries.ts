@@ -155,6 +155,8 @@ async function patchRow<DB>(schema: EntrySchema<DB>, db: DB, caller: Caller, row
       ),
     );
   schema.validate(data, false);
+  // validate skips nulls, so a null under an undeclared key is refused here
+  for (const key of Object.keys(data)) if (!Object.hasOwn(schema.fields, key)) fail(`Unknown field '${key}'.`);
   const version = lockOf(row, lock);
   if (!Object.keys(data).length) return row;
   // the Store answers with the new version as a number; refuse one it cannot represent before anything is written
@@ -342,35 +344,30 @@ export function entries<Env, DB>(
    * authorized as that read by its route, so it is not asked again (#2126: a second answer, such as a 429, would hide it).
    */
   const editor = async (schema: EntrySchema<DB>, row: Row, ctx: Context<Env, DB>, written = false): Promise<any> => {
-    const inherited = descriptor(schema).translates?.parent;
-    if (
-      ctx.authorize &&
-      ((written && !(await ctx.authorize({ kind: "schema", name: schema.name, action: "read" }))) ||
-        (inherited && !(await ctx.authorize({ kind: "schema", name: inherited, action: "read" }))))
-    )
-      return {
+    const inherited = descriptor(schema).translates?.parent,
+      receipt = {
         collection: schema.descriptor,
         entry: { id: row.id, version: row.version },
         parentEntryId: null,
         parentEntryTitle: null,
         related: [],
       };
-    // a written row (RETURNING) carries no locks (#1822), and SQLite hands an int8 past 2^53 back rounded: re-read it for those
-    if (written)
-      return (async () =>
-        editor(
-          schema,
-          (schema.binding.caller.locks && !entryLocks(row)) || Object.values(row).some(rounded)
-            ? await current(schema, ctx, String(row.id))
-            : row,
-          ctx,
-        ))().catch(() => ({
-        collection: schema.descriptor,
-        entry: entry(schema, row),
-        parentEntryId: null,
-        parentEntryTitle: null,
-        related: [],
-      }));
+    if (
+      ctx.authorize &&
+      ((written && !(await ctx.authorize({ kind: "schema", name: schema.name, action: "read" }))) ||
+        (inherited && !(await ctx.authorize({ kind: "schema", name: inherited, action: "read" }))))
+    )
+      return receipt;
+    // a written row (RETURNING) carries no locks (#1822), and SQLite hands an int8 past 2^53 back rounded: re-read it for
+    // those; without an exact row, a receipt
+    if (written) {
+      let exact = Object.values(row).some(rounded) ? undefined : row;
+      return (async () => {
+        if (!exact || (schema.binding.caller.locks && !entryLocks(exact)))
+          exact = await current(schema, ctx, String(row.id));
+        return editor(schema, exact, ctx);
+      })().catch(() => (exact ? { ...receipt, entry: entry(schema, exact) } : receipt));
+    }
     const d = descriptor(schema),
       e = entry(schema, row),
       up = d.parent;

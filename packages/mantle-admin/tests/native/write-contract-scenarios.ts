@@ -58,6 +58,20 @@ export const writeContractManifest = [
     at: { type: "string", format: "date-time" },
     mixed: { type: ["string", "integer"] },
   }),
+  JSON.stringify({
+    apiVersion: "cms.mantle.aotter.net/v2",
+    kind: "Schema",
+    metadata: { name: "leases" },
+    spec: {
+      title: "Leases",
+      lifecycle: "operational",
+      ttl: { field: "expiresAt", expireAfterSeconds: 0 },
+      schema: {
+        type: "object",
+        properties: { n: { type: "integer" }, expiresAt: { type: "string", format: "date-time" } },
+      },
+    },
+  }),
 ].join("\n---\n");
 
 type Outcome = { code?: string; fields?: Record<string, unknown> };
@@ -85,7 +99,7 @@ export async function verifyWriteContract(
       {},
     ))!;
     const result: any = await response.json();
-    if (response.status !== 200) throw result.error;
+    if (response.status !== 200) throw { ...result.error, status: response.status };
     return result.entry ?? result;
   };
   const outcome = async (run: () => unknown): Promise<Outcome> => {
@@ -164,7 +178,7 @@ export async function verifyWriteContract(
     [
       "clear a required field without liveEdits",
       "published",
-      { body: null },
+      { title: null },
       locked("update", DRAFTS),
       { live: false },
     ],
@@ -286,6 +300,42 @@ export async function verifyWriteContract(
   await exec(`UPDATE tasks SET n = 9007199254740993 WHERE id = '${added.id}'`);
   const big = await ask(at("tasks", added.id), "PATCH", { data: { label: "big" }, expectedVersion: 2 });
   assert.equal(big.data.n, "9007199254740993");
+
+  // nor when the write itself hides the row from the re-read that recovers the exact value
+  const exact = "9007199254740993",
+    lease = await ask("/entries", "POST", {
+      collection: "leases",
+      data: { n: 1, expiresAt: "2099-01-01T00:00:00Z" },
+    });
+  await exec(`UPDATE leases SET n = ${exact} WHERE id = '${lease.id}'`);
+  const expired = await ask(at("leases", lease.id), "PATCH", {
+    data: { expiresAt: "2000-01-01T00:00:00Z" },
+    expectedVersion: 1,
+  });
+  assert.deepEqual([expired.id, Number(expired.version)], [lease.id, 2]);
+  if (expired.data) assert.equal(expired.data.n, exact);
+  // shown again, the stored value is still exact
+  const other = await ask("/entries", "POST", { collection: "leases", data: { expiresAt: "2099-01-01T00:00:00Z" } });
+  await exec(
+    `UPDATE leases SET expiresat = (SELECT expiresat FROM leases WHERE id = '${other.id}') WHERE version = 2 AND n = ${exact}`,
+  );
+  assert.equal((await ask(at("leases", lease.id), "GET")).data.n, exact);
+
+  // an undeclared key is refused whatever its value, alone or beside a valid edit
+  for (const [name, edit] of [
+    ["clients", { name: "edited" }],
+    ["posts", { body: "edited" }],
+  ] as const) {
+    const { id } = name === "posts" ? await row(name, "draft") : client,
+      before = await read(name, id);
+    for (const data of [{ typo: null }, { ...edit, typo: null }, { typo: 1 }, { constructor: null }]) {
+      await assert.rejects(ask(at(name, id), "PATCH", { data, expectedVersion: 1 }), {
+        status: 400,
+        code: "INPUT_VALIDATION_FAILED",
+      });
+      assert.deepEqual(await read(name, id), before);
+    }
+  }
 
   // a table column the Schema does not declare stays out of a write's response, as it does out of a read's
   await exec("ALTER TABLE posts ADD COLUMN dropped text DEFAULT 'secret'");
