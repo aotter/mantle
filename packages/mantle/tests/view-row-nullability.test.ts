@@ -142,7 +142,7 @@ spec:
     await writeGenerated(dir, { ...files, "native-admin.ts": native }, false);
     db.exec(generated.files["schema.sql"]!);
     const { adminBindings } = await import(join(dir, "admin-bindings.ts")),
-      { nativeEntryProcedure } = await import(join(dir, "native-admin.ts"));
+      { entryWrite } = await import("./apps/admin-write.js");
     const bindings = adminBindings(),
       carts = bindings.schemas[0];
     const admin = sdkFixtureCaller({
@@ -157,14 +157,7 @@ spec:
     });
     // Admin's POST /entries: defaults under the client's data, the full validator, then the readOnly field pinned to its default
     const create = (data: Record<string, unknown>) =>
-      nativeEntryProcedure(
-        carts.binding,
-        bindings.adapter,
-        db,
-        admin,
-        "create",
-        carts.values(carts.validate({ ...carts.defaults, ...data }, true)),
-      );
+      entryWrite(carts, db, admin, "create", carts.values(carts.validate({ ...carts.defaults, ...data }, true)));
     expect(Number((await create({ name: "omitted" })).total)).toBe(0);
     expect(Number((await create({ name: "forged", total: 99 })).total)).toBe(0);
     const app = await import(join(dir, "generated.ts")),

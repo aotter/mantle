@@ -11,6 +11,7 @@ import { mkdtemp, rm, readFile, writeFile, open } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { generateFromSources } from "../src/infrastructure/generateAuth.js";
 import { writeGenerated } from "./apps/link.js";
+import { entryWrite } from "./apps/admin-write.js";
 import { encodeDate, encodeTimestamptz } from "../src/kernel/scalars.js";
 import { encodeCursor } from "../src/kernel/paging.js";
 const source = {
@@ -886,8 +887,8 @@ admin(b.metadata,b.views,b.operations,{db:()=>null!,caller:()=>({kind:'anonymous
       await writeBindings(dir, result.files);
       await writeFile(
         join(dir, "worker.ts"),
-        `import {adminBindings,statisticsView} from './admin-bindings.js';import {nativeEntryGet,nativeEntryPage,nativeEntryProcedure} from './native-admin.js';import {fixtureCaller} from '${resolve(import.meta.dir, "apps/fixtures.ts")}';import {authenticatedAs as userCaller} from '@aotter/mantle/testing';
-export default{async fetch(request:Request,env:{DB:any}){if(new URL(request.url).pathname==='/health')return new Response('ready');let calls=0;const db={prepare(sql:string){calls++;return env.DB.prepare(sql);},batch:env.DB.batch.bind(env.DB)};try{const args:any=await request.json(),bindings=adminBindings(),caller=fixtureCaller(args.caller,userCaller);let result;if(args.kind==='validation'){const schema=bindings.schemas.find(s=>s.name===args.name)!;result=schema.validate(args.input,args.full);}else if(args.kind==='write'){const s=bindings.schemas.find(s=>s.name===args.name)!;if(args.verb==='create')result=await nativeEntryProcedure(s.binding,bindings.adapter,db,caller,"create",s.values(s.validate(args.input,false)));else if(args.verb==='patch')result=await nativeEntryProcedure(s.binding,bindings.adapter,db,caller,"patch",s.values(s.validate(args.input,false)),args.id,args.version);else result=await nativeEntryProcedure(s.binding,bindings.adapter,db,caller,"remove",{},args.id,args.version);}else if(args.kind==='entries'){const schema=bindings.schemas.find(s=>s.name===args.name)!,q=schema.query(new URLSearchParams(args.params));result=q?await nativeEntryPage(schema.binding,bindings.adapter,()=>db,caller,q):{rows:[],cursor:null};}else if(args.kind==='statistics')result=await statisticsView(db,caller,args.name,args.input);else{const view=bindings.views.find(v=>v.name===args.name)!,{input,...paging}=view.query(new URLSearchParams(args.params));result=await view.page(db,caller,input as never,paging);}return Response.json({result,calls});}catch(error){return Response.json({error:{code:(error as any).code,message:String(error)},calls},{status:400});}}};`,
+        `import {adminBindings,statisticsView} from './admin-bindings.js';import {nativeEntryPage} from './native-admin.js';import {entryWrite} from '${resolve(import.meta.dir, "apps/admin-write.ts")}';import {fixtureCaller} from '${resolve(import.meta.dir, "apps/fixtures.ts")}';import {authenticatedAs as userCaller} from '@aotter/mantle/testing';
+export default{async fetch(request:Request,env:{DB:any}){if(new URL(request.url).pathname==='/health')return new Response('ready');let calls=0;const db={prepare(sql:string){calls++;return env.DB.prepare(sql);},batch:env.DB.batch.bind(env.DB)};try{const args:any=await request.json(),bindings=adminBindings(),caller=fixtureCaller(args.caller,userCaller);let result;if(args.kind==='validation'){const schema=bindings.schemas.find(s=>s.name===args.name)!;result=schema.validate(args.input,args.full);}else if(args.kind==='write'){const s=bindings.schemas.find(s=>s.name===args.name)!;if(args.verb==='create')result=await entryWrite(s, db,caller,"create",s.values(s.validate(args.input,false)));else if(args.verb==='patch')result=await entryWrite(s, db,caller,"patch",s.values(s.validate(args.input,false)),args.id,args.version);else result=await entryWrite(s, db,caller,"remove",{},args.id,args.version);}else if(args.kind==='entries'){const schema=bindings.schemas.find(s=>s.name===args.name)!,q=schema.query(new URLSearchParams(args.params));result=q?await nativeEntryPage(schema.binding,bindings.adapter,()=>db,caller,q):{rows:[],cursor:null};}else if(args.kind==='statistics')result=await statisticsView(db,caller,args.name,args.input);else{const view=bindings.views.find(v=>v.name===args.name)!,{input,...paging}=view.query(new URLSearchParams(args.params));result=await view.page(db,caller,input as never,paging);}return Response.json({result,calls});}catch(error){return Response.json({error:{code:(error as any).code,message:String(error)},calls},{status:400});}}};`,
       );
       const config = join(state, "wrangler.json"),
         persist = join(state, "state"),
@@ -1103,7 +1104,7 @@ INSERT INTO ordered(id,version,created_at,updated_at,ownerid,kind,rank,label,at)
           version: patch.result.version,
           input: { label: "foreign" },
         }),
-      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 2 });
+      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 3 }); // and the read that names a lock
       expect(
         await post({
           kind: "write",
@@ -1114,7 +1115,7 @@ INSERT INTO ordered(id,version,created_at,updated_at,ownerid,kind,rank,label,at)
           version: create.result.version,
           input: { label: "stale" },
         }),
-      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 2 });
+      ).toMatchObject({ error: { code: "CONFLICT" }, calls: 3 });
       expect(
         await post({
           kind: "write",
@@ -1582,7 +1583,7 @@ for (const pg of [false, true, "postgresjs"] as const)
             false,
           ),
         );
-        const created = await native.nativeEntryProcedure(schema.binding, adapter, traced, a, "create", values);
+        const created = await entryWrite(schema, traced, a, "create", values);
         expect(calls).toBe(1);
         expect(created.id).toBeString();
         expect(created.status).toBe("draft");
@@ -1591,9 +1592,8 @@ for (const pg of [false, true, "postgresjs"] as const)
         expect(created.expiry).toBe("2099-01-01T00:00:00.000001Z");
         expect(created.ownerId).toBeUndefined();
         expect(created.ownerid).toBeUndefined();
-        const updated = await native.nativeEntryProcedure(
-          schema.binding,
-          adapter,
+        const updated = await entryWrite(
+          schema,
           traced,
           a,
           "patch",
@@ -1607,43 +1607,16 @@ for (const pg of [false, true, "postgresjs"] as const)
         expect(sqls[1]).not.toMatch(/SET[^]*\bdata\s*=/);
         expect(sqls[1]).not.toMatch(/\bCASE\b/);
         await expect(
-          native.nativeEntryProcedure(
-            schema.binding,
-            adapter,
-            traced,
-            a,
-            "patch",
-            { label: "stale" },
-            created.id,
-            created.version,
-          ),
+          entryWrite(schema, traced, a, "patch", { label: "stale" }, created.id, created.version),
         ).rejects.toMatchObject({ code: "CONFLICT" });
-        expect(calls).toBe(3);
+        expect(calls).toBe(4); // a refused publishing write reads once more, to name a lock
         await expect(
-          native.nativeEntryProcedure(
-            schema.binding,
-            adapter,
-            traced,
-            b,
-            "patch",
-            { label: "foreign" },
-            created.id,
-            updated.version,
-          ),
+          entryWrite(schema, traced, b, "patch", { label: "foreign" }, created.id, updated.version),
         ).rejects.toMatchObject({ code: "CONFLICT" });
-        expect(calls).toBe(4);
+        expect(calls).toBe(6);
         const before = calls;
         await expect(
-          native.nativeEntryProcedure(
-            schema.binding,
-            adapter,
-            traced,
-            a,
-            "patch",
-            { ownerid: "B" },
-            created.id,
-            updated.version,
-          ),
+          entryWrite(schema, traced, a, "patch", { ownerid: "B" }, created.id, updated.version),
         ).rejects.toMatchObject({ code: "INPUT_VALIDATION_FAILED" });
         expect(calls).toBe(before);
         expect(await native.nativeEntryGet(schema.binding, adapter, traced, b, created.id)).toBeNull();
@@ -1655,17 +1628,8 @@ for (const pg of [false, true, "postgresjs"] as const)
         await schema.transition(traced, a, "unpublish", created.id, Number(unpublishVersion));
         const current = await native.nativeEntryGet(schema.binding, adapter, traced, a, created.id),
           deleteBefore = calls;
-        await native.nativeEntryProcedure(
-          schema.binding,
-          adapter,
-          traced,
-          a,
-          "remove",
-          {},
-          created.id,
-          current.version,
-        );
-        expect(calls).toBe(deleteBefore + 1);
+        await entryWrite(schema, traced, a, "remove", {}, created.id, current.version);
+        expect(calls).toBe(deleteBefore + (pg ? 1 : 2)); // bun:sqlite counts a DELETE through changes()
         expect(await native.nativeEntryGet(schema.binding, adapter, traced, a, created.id)).toBeNull();
       } finally {
         if (pg) {
@@ -1784,9 +1748,8 @@ for (const pg of [false, true])
           emptySchema = bindings.schemas.find((s: any) => s.name === "emptydraft"),
           search = bindings.schemas.find((s: any) => s.name === "records"),
           adapter = bindings.adapter;
-        const created = await native.nativeEntryProcedure(
-          emptySchema.binding,
-          adapter,
+        const created = await entryWrite(
+          emptySchema,
           db,
           caller("A"),
           "create",
@@ -1799,9 +1762,8 @@ for (const pg of [false, true])
           ["A", "Alpha %_"],
           ["B", "Alpha %_"],
         ])
-          await native.nativeEntryProcedure(
-            search.binding,
-            adapter,
+          await entryWrite(
+            search,
             db,
             caller(owner!),
             "create",
@@ -1839,9 +1801,8 @@ for (const pg of [false, true])
           ).rejects.toMatchObject({ code: "INPUT_VALIDATION_FAILED" });
         expect(providers).toBe(0);
         const aliasSchema = bindings.schemas.find((s: any) => s.name === "_rows");
-        await native.nativeEntryProcedure(
-          aliasSchema.binding,
-          adapter,
+        await entryWrite(
+          aliasSchema,
           db,
           caller("A"),
           "create",
@@ -1945,18 +1906,16 @@ for (const pg of [false, true])
         expect((await native.nativeEntryGet(s.binding, b.adapter, db, caller("A"), row.id)).ownerid).toBe(
           "public value",
         );
-        const created = await native.nativeEntryProcedure(
-          s.binding,
-          b.adapter,
+        const created = await entryWrite(
+          s,
           db,
           caller("A"),
           "create",
           s.values(s.validate({ ownerId: "second public value", label: "generated" }, true)),
         );
         expect(created.ownerid).toBe("second public value");
-        const updated = await native.nativeEntryProcedure(
-          s.binding,
-          b.adapter,
+        const updated = await entryWrite(
+          s,
           db,
           caller("A"),
           "patch",
@@ -2264,8 +2223,7 @@ test("native Admin enforces field scope and { all: true } variants for entries, 
       adapter = bindings.adapter;
     db.exec(result.files["schema.sql"]!);
     const sys = { kind: "system", reason: "seed" } as const;
-    const create = (c: any, input: any) =>
-      native.nativeEntryProcedure(s.binding, adapter, db, c, "create", s.values(s.validate(input, true)));
+    const create = (c: any, input: any) => entryWrite(s, db, c, "create", s.values(s.validate(input, true)));
     const a = await create(sys, { ownerId: "TW", label: "same", kind: "a" }),
       b = await create(sys, { ownerId: "JP", label: "same", kind: "a" });
     const identity = (id: string, role: string, region: unknown = "TW") =>
@@ -2295,38 +2253,14 @@ test("native Admin enforces field scope and { all: true } variants for entries, 
     await expect(create(scoped, { ownerId: "JP", label: "foreign", kind: "a" })).rejects.toMatchObject({
       code: "AUTH_DENIED",
     });
-    await expect(
-      native.nativeEntryProcedure(s.binding, adapter, db, escaped, "patch", { ownerid: "JP" }, a.id, a.version),
-    ).rejects.toMatchObject({ code: "AUTH_DENIED" });
+    await expect(entryWrite(s, db, escaped, "patch", { ownerid: "JP" }, a.id, a.version)).rejects.toMatchObject({
+      code: "INPUT_VALIDATION_FAILED",
+    });
     // The scope term's parameter keeps its own bind in patch statements (shared AST nodes are never renumbered twice).
-    expect(
-      (
-        await native.nativeEntryProcedure(
-          s.binding,
-          adapter,
-          db,
-          scoped,
-          "patch",
-          { label: "renamed" },
-          a.id,
-          a.version,
-        )
-      ).label,
-    ).toBe("renamed");
-    expect(
-      (
-        await native.nativeEntryProcedure(
-          s.binding,
-          adapter,
-          db,
-          escaped,
-          "patch",
-          { label: "again" },
-          a.id,
-          Number(a.version) + 1,
-        )
-      ).label,
-    ).toBe("again");
+    expect((await entryWrite(s, db, scoped, "patch", { label: "renamed" }, a.id, a.version)).label).toBe("renamed");
+    expect((await entryWrite(s, db, escaped, "patch", { label: "again" }, a.id, Number(a.version) + 1)).label).toBe(
+      "again",
+    );
     expect(result.files["admin-bindings.ts"]).not.toContain('"adminRole"');
   } finally {
     db.close();
@@ -2426,8 +2360,6 @@ test("Store, Admin native and the Admin create route refuse the same forbidden w
             body: JSON.stringify({ collection: "records", data }),
           }),
         } as any);
-      expect(s.binding.userScopes).toEqual([{ column: "ownerid", field: "region", type: "string" }]);
-      expect(s.binding.caller.fields.ownerid.update).toBeUndefined();
       for (const [caller, data] of [
         [member, { ownerId: "JP", label: "foreign", kind: "a" }],
         [absent, { ownerId: "TW", label: "missing", kind: "a" }],
@@ -2435,7 +2367,7 @@ test("Store, Admin native and the Admin create route refuse the same forbidden w
         const values = s.values(data),
           codes = await Promise.all([
             code(() => store(db, caller).collection("records").insert(values)),
-            code(() => native.nativeEntryProcedure(s.binding, adapter, db, caller, "create", values)),
+            code(() => entryWrite(s, db, caller, "create", values)),
             code(() => route(caller, data)),
           ]);
         expect(codes).toEqual(["AUTH_DENIED", "AUTH_DENIED", "AUTH_DENIED"]);

@@ -35,10 +35,12 @@ const manifest = [
 `,
   ),
 ].join("---\n");
-const DRAFTS = "Only drafts may be edited.",
-  UNPUBLISH = "Published entries must be unpublished before deletion.";
-const D = { lock: "publishing", message: "Only drafts may be edited." },
-  U = { lock: "publishing", message: "Published entries must be unpublished before deletion." };
+const DRAFTS = "Only drafts may be edited. Unpublish or restore the entry first.",
+  RESTORE = "Restore the archived entry before editing.",
+  UNPUBLISH = "Unpublish before deleting this entry.";
+const D = { lock: "publishing", message: DRAFTS },
+  A = { lock: "publishing", message: RESTORE },
+  U = { lock: "publishing", message: UNPUBLISH };
 const implicit = (collection: string, verb: string, message: string) => ({
   status: 409,
   code: "CONFLICT",
@@ -125,11 +127,11 @@ for (const target of ["bun-sqlite", "bun-postgres"] as const) {
           code: "INPUT_VALIDATION_FAILED",
         });
         expect(await ask(at("posts", edited), "DELETE")).toMatchObject(implicit("posts", "delete", UNPUBLISH));
-        // an archived post is not live: it stays draft-only, liveEdits or not
+        // an archived post is not live: liveEdits does not open it
         // each verb names its own lock: a declared delete lock on an archived post is not "unpublish first"
         const archived = await move("posts", await create("posts", { title: "old", body: "keep" }), "archive");
-        expect(archived.locks).toEqual({ update: D, delete: { lock: "kept", message: "Kept posts stay." } });
-        expect(await patch("posts", archived, { body: "x" })).toMatchObject(implicit("posts", "update", DRAFTS));
+        expect(archived.locks).toEqual({ update: A, delete: { lock: "kept", message: "Kept posts stay." } });
+        expect(await patch("posts", archived, { body: "x" })).toMatchObject(implicit("posts", "update", RESTORE));
         // a declared lock still applies, and binds transitions too
         const frozen = await patch("posts", edited, { title: "frozen" });
         expect(frozen.locks).toEqual({ update: { lock: "frozen", message: "This post is frozen." }, delete: U });

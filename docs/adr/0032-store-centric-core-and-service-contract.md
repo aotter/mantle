@@ -57,8 +57,9 @@ Every entry read and write goes through `MantleStore` / `CallerStore` over the r
 > Admin payload's `entry.locks` shows them before the edit. The implicit lock binds data writes only, never the publish,
 > unpublish and archive transitions; deleting a published row still requires unpublishing, with or without `liveEdits`; declared
 > locks apply on top. No write clears data `publish` requires from a published row. Admin's live edit validates the whole
-> merged row as `publish` does (the form shows the whole entry; its OCC pins the row it read) and refuses with
-> `INPUT_VALIDATION_FAILED`. A Store update (`store(db, caller)`, `ctx.store`, any caller, system included, as `publish` checks
+> merged row against the Schema, where a null counts as missing (the form shows the whole entry; its OCC pins the row it
+> read), and refuses with `INPUT_VALIDATION_FAILED`. That is stricter than the generated `publish`, which requires only that
+> the columns are not null: constraints such as `minLength` belong to input boundaries. A Store update (`store(db, caller)`, `ctx.store`, any caller, system included, as `publish` checks
 > system callers too) that sets a required column to NULL (a geo field is its two columns) carries `status <> 'published'` in
 > its WHERE, its probe answering `INPUT_VALIDATION_FAILED` naming the declared fields; columns it leaves alone are not re-checked,
 > so a field added to `required` later does not freeze rows published before it. A SQL Procedure cannot write a publishing

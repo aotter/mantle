@@ -24,8 +24,6 @@ export interface CompileContext {
   readonly lockVersion?: boolean;
   /** Records every relation position the policy printed a wrapper for (the position probe checks it is complete). */
   readonly seen?: Set<RelationPosition>;
-  /** Admin's generic writes print one WHERE for every field set: they add each written field's reference check themselves (adminEntries). */
-  readonly uncheckedRefs?: true;
 }
 
 /** Check every statement of a program with the dialect, then inject policy. A refused IR is `INPUT_VALIDATION_FAILED`. */
@@ -55,7 +53,6 @@ export function compileProgram(stmts: readonly SqlNode[], ctx: CompileContext): 
     mode: ctx.mode,
     lockVersion: ctx.lockVersion,
     seen: ctx.seen,
-    uncheckedRefs: ctx.uncheckedRefs,
     lower: ctx.dialect.lowering,
     nativeOrder: ctx.dialect.nativeOrder,
   };

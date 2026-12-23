@@ -1,17 +1,15 @@
-/** Selected Admin queries/procedures: Core checks, rewrites and prints every native fragment at generation. */
-import { enumOptions, protectedColumns, type RuntimePlan, type SqlNode } from "../build/compiler.js";
+/** Selected Admin queries (writes go through the generated Store): Core checks, rewrites and prints every native fragment at generation. */
+import { enumOptions, type RuntimePlan, type SqlNode } from "../build/compiler.js";
 import type { MantleDialect } from "../build/compiler.js";
 import { parsePgSql } from "../build/compiler.js";
 import { compileProgram } from "../build/compiler.js";
 import { adminOrder } from "../domain/adminOrder.js";
-import { declaredType, SCALAR, serverOwned } from "../domain/columns.js";
-import { printExpression, wireScalars, wireReturning } from "../domain/wireScalars.js";
+import { declaredType, SCALAR } from "../domain/columns.js";
+import { printExpression, wireScalars } from "../domain/wireScalars.js";
 import { recipesOf } from "../domain/recipes.js";
 import type { Dialect } from "../kernel/dialect/common.js";
 import type { GenerateDiagnostic } from "../domain/model.js";
-import { lockCondition, refChecks } from "../build/compiler.js";
-import { renderTerm, type Term } from "../kernel/store-rules.js";
-import type { Recipe } from "../kernel/binds.js";
+import { lockCondition } from "../build/compiler.js";
 
 type Schema = RuntimePlan["schemas"][string];
 const ref = (...names: string[]): SqlNode => ({ ColumnRef: { fields: names.map(sval => ({ String: { sval } })) } });
@@ -90,33 +88,13 @@ export async function adminEntries(
         Object.values(n).forEach(lockReads);
       };
       lockReads(s.locks);
-      const ctx = (kind: "view" | "procedure", trusted: boolean, inputs: Record<string, string>) => ({
+      const ctx = (trusted: boolean) => ({
         dialect,
         schemas,
-        inputs,
-        kind,
+        inputs: {},
+        kind: "view" as const,
         mode: trusted ? ("trusted" as const) : ("admin" as const),
-        uncheckedRefs: true as const,
       });
-      /**
-       * A caller's write of an `x-mantle-ref` to a scoped Schema (Core's `refChecks`), the Store's check: per field, a predicate the
-       * native route adds only when that field is written non-null. Hole `token` takes a written field's value (`string`) or a bind.
-       */
-      const refs = (child: (column: string, hole: (value: string | Recipe) => string) => string) =>
-        Object.fromEntries(
-          refChecks(s, plan.schemas)
-            .filter(r => writable.includes(r.column))
-            .map(r => {
-              const holes: [token: string, value: string | Recipe][] = [],
-                hole = (value: string | Recipe) => {
-                  const token = wire.param(marker + 1 + holes.length);
-                  holes.push([token, value]);
-                  return token;
-                };
-              const sql = `EXISTS (SELECT 1 FROM ${wire.ident(r.table)} _mantle_ref WHERE ${[`_mantle_ref.${wire.ident(r.field)} = ${hole(r.column)}`, ...r.same.map(([parent, column]) => `_mantle_ref.${wire.ident(parent)} = ${child(column, hole)}`), ...r.terms.map(t => renderTerm(wire, t as Term, "_mantle_ref.", hole))].join(" AND ")})`;
-              return [r.column, { sql, holes }];
-            }),
-        );
       const select = `SELECT ${columns.map(c => `${wire.ident(s.name)}.${wire.ident(c)}`).join(",")} FROM ${wire.ident(s.name)}`;
       const base = await parse(select);
       const project = (ast: SqlNode, names: readonly string[], keys: readonly string[]) => {
@@ -228,7 +206,7 @@ export async function adminEntries(
       }
       const modes = await Promise.all(
         [false, true].map(async trusted => {
-          const [compiled] = compileProgram(base, ctx("view", trusted, {}));
+          const [compiled] = compileProgram(base, ctx(trusted));
           if (!compiled) throw Error("Missing compiled collection View.");
           // Keep the compiler's verified policy, but share the physical SELECT template at requests.
           const baseInner = compiled.ast.SelectStmt.fromClause[0].RangeSubselect.subquery.SelectStmt,
@@ -244,7 +222,7 @@ export async function adminEntries(
               alias = "_mantle_merge";
             const [pc] = compileProgram(
               await parse(`SELECT id FROM ${wire.ident(parent.name)} ORDER BY created_at DESC,id DESC LIMIT 1`),
-              ctx("view", trusted, {}),
+              ctx(trusted),
             );
             if (!pc) throw Error("Missing compiled parent View.");
             const renumber = (n: SqlNode) => {
@@ -306,109 +284,6 @@ export async function adminEntries(
               targetList: [{ ResTarget: { val: { A_Const: { ival: { ival: 1 } } } } }],
             },
           }).replace(/^SELECT 1/, "");
-          // Core compiles all writable fields once; request-time work selects only generated fragments.
-          const inputs = { ...Object.fromEntries(writable.map(f => [f, s.fields[f]!])), id: "text" };
-          const returning = columns.map(wire.ident).join(",");
-          const insertAst = writable.length
-            ? (
-                await parse(
-                  `INSERT INTO ${wire.ident(s.name)} (${writable.map(wire.ident).join(",")}) VALUES (${writable.map(f => `input.${wire.ident(f)}`).join(",")}) RETURNING ${returning}`,
-                )
-              )[0]!
-            : {
-                InsertStmt: {
-                  relation: { RangeVar: { relname: s.name, mantle: "table", inh: true, relpersistence: "p" } }.RangeVar,
-                  cols: [],
-                  selectStmt: { SelectStmt: { valuesLists: [{ List: { items: [] } }] } },
-                  returningClause: { exprs: columns.map(f => ({ ResTarget: { val: ref(f) } })) },
-                },
-              };
-          const updateFields = writable.filter(field => !protectedColumns(s).includes(field));
-          const updateAst = (
-            await parse(
-              `UPDATE ${wire.ident(s.name)} SET ${updateFields.length ? updateFields.map(f => `${wire.ident(f)}=input.${wire.ident(f)}`).join(",") : "id=input.id"} WHERE id=input.id RETURNING ${returning}`,
-            )
-          )[0]!;
-          if (!updateFields.length) updateAst.UpdateStmt.targetList = [];
-          const deleteAst = (await parse(`DELETE FROM ${wire.ident(s.name)} WHERE id=input.id RETURNING id`))[0]!;
-          const write = (ast: SqlNode) => {
-            const [c] = compileProgram([ast], {
-              ...ctx("procedure", trusted || !!(s.userScopes?.length && ast.InsertStmt), inputs),
-              lockVersion: true,
-            });
-            if (!c || c.kind !== "row") throw Error("Admin writes must affect exactly one row.");
-            const fixed = c.binds.filter(b => !(b.k === "input" && writable.includes(String(b.name)))),
-              rewritten = wireReturning(c.ast, plan.schemas, wire, true);
-            const rewrite = (n: SqlNode) => {
-              if (n.ParamRef) {
-                const b = c.binds[n.ParamRef.number - 1]!;
-                if (b.k === "input" && writable.includes(String(b.name))) {
-                  delete n.ParamRef;
-                  n.Raw = { parts: [wire.cast(markerText, String(b.type))] };
-                  return;
-                }
-                n.ParamRef.number = fixed.indexOf(b) + 1;
-              }
-              for (const v of Object.values(n))
-                if (v && typeof v === "object") Array.isArray(v) ? v.forEach(rewrite) : rewrite(v);
-            };
-            rewrite(rewritten);
-            // #1822: the probe the native route reads when a locked patch or delete changes no row
-            const verb = c.verb === "update" || c.verb === "delete" ? c.verb : undefined,
-              locks = Object.fromEntries(
-                (s.locks ?? []).filter(l => verb && l.on.includes(verb)).map(l => [l.name, l.message]),
-              );
-            return {
-              ast: rewritten,
-              binds: recipesOf({ binds: fixed }, ["id"], message => {
-                throw Error(message);
-              }),
-              ...(c.probe && verb
-                ? {
-                    lock: {
-                      sql: print(c.probe.ast),
-                      binds: recipesOf(c.probe, ["id"], message => {
-                        throw Error(message);
-                      }),
-                      schema: s.name,
-                      verb,
-                      locks,
-                    },
-                  }
-                : {}),
-            };
-          };
-          const create = write(insertAst),
-            patch = write(updateAst),
-            remove = write(deleteAst),
-            entryFields: Record<string, unknown> = Object.create(null);
-          const insert = create.ast.InsertStmt,
-            update = patch.ast.UpdateStmt;
-          for (const [i, field] of writable.entries())
-            entryFields[field] = {
-              column: wire.ident(field),
-              insert: expr(
-                insert.selectStmt.SelectStmt.fromClause[0].RangeSubselect.subquery.SelectStmt.valuesLists[0].List.items[
-                  i
-                ],
-              ),
-              ...(!protectedColumns(s).includes(field) && !serverOwned(s.schema, field)
-                ? {
-                    update:
-                      wire.ident(field) + " = " + expr(update.targetList[updateFields.indexOf(field)].ResTarget.val),
-                  }
-                : {}),
-            };
-          const returnSQL = (ast: SqlNode) =>
-            " RETURNING " +
-            ast.returningClause.exprs
-              .map(
-                (t: SqlNode) => expr(t.ResTarget.val) + (t.ResTarget.name ? " AS " + wire.ident(t.ResTarget.name) : ""),
-              )
-              .join(",");
-          // the partition of a new row is the scope value written; a patch never SETs it, so it is the row's own
-          const created = trusted ? {} : refs((column, hole) => hole(column)),
-            patched = trusted ? {} : refs(column => wire.ident(s.name) + "." + wire.ident(column));
           return {
             projection,
             from,
@@ -426,43 +301,11 @@ export async function adminEntries(
             binds: recipesOf(compiled, [], message => {
               throw Error(message);
             }),
-            fields: entryFields,
-            create: {
-              ...(Object.keys(created).length ? { refs: created } : {}),
-              prefix: print(create.ast).slice(0, print(create.ast).indexOf(" (")) + " (",
-              between: ") VALUES (",
-              suffix: ")",
-              binds: create.binds,
-              columns: insert.cols.slice(writable.length).map((t: SqlNode) => wire.ident(t.ResTarget.name)),
-              values: insert.selectStmt.SelectStmt.targetList
-                .slice(writable.length ? 1 : 0)
-                .map((t: SqlNode) => expr(t.ResTarget.val)),
-              returning: returnSQL(insert),
-            },
-            patch: {
-              ...(Object.keys(patched).length ? { refs: patched } : {}),
-              ...(patch.lock ? { lock: patch.lock } : {}),
-              prefix: print(patch.ast).slice(0, print(patch.ast).indexOf(" SET ")) + " SET ",
-              binds: patch.binds,
-              sets: update.targetList
-                .slice(updateFields.length)
-                .map((t: SqlNode) => wire.ident(t.ResTarget.name) + " = " + expr(t.ResTarget.val)),
-              where: " WHERE " + expr(update.whereClause),
-              returning: returnSQL(update),
-            },
-            remove: {
-              sql: print(remove.ast),
-              binds: remove.binds,
-              row: true,
-              ...(remove.lock ? { lock: remove.lock } : {}),
-            },
           };
         }),
       );
       result[s.name] = {
-        ...(s.userScopes?.length ? { userScopes: s.userScopes } : {}),
         cursorAliases,
-        scoped: !!s.scope,
         path: "schemas/" + s.name + "/admin",
         marker: markerText,
         id: wire.ident(s.name) + "." + wire.ident("id"),

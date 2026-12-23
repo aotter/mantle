@@ -8,6 +8,7 @@ import { modeOf, checkFresh } from "./caller-mode.js";
 import { binds as evaluate, encode, type Bound, type Recipe } from "./binds.js";
 import { ContractError, type Caller, type Row } from "./contracts.js";
 import type { Dialect } from "./dialect/common.js";
+import { publishingLock } from "./publishing.js";
 import { condition } from "./where.js";
 
 import { decodeCursor, encodeCursor } from "./paging.js";
@@ -564,18 +565,8 @@ export function createStore<
       const locks = trusted ? [] : (f.lock ?? []).filter(l => l.on.includes(verb));
       // Status changes have their own generated Procedures. Only data writes carry this implicit lock.
       if (f.pub) {
-        const allowLive = f.liveEdits || live === true;
-        locks.push({
-          name: "publishing",
-          on: [verb],
-          sql: verb === "delete" ? "status = 'published'" : allowLive ? "status = 'archived'" : "status <> 'draft'",
-          message:
-            verb === "delete"
-              ? "Unpublish before deleting this entry."
-              : allowLive
-                ? "Restore the archived entry before editing."
-                : "Only drafts may be edited. Unpublish or restore the entry first.",
-        });
+        const { name, open, message } = publishingLock(verb, f.liveEdits || live === true);
+        locks.push({ name, on: [verb], sql: `status NOT IN (${open.map(s => `'${s}'`).join(", ")})`, message });
       }
       const required = fields.length ? `${d.ident("status")} <> 'published'` : undefined;
       if (!locks.length && !required) return { terms: [] };

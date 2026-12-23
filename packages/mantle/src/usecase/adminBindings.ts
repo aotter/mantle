@@ -1,5 +1,5 @@
 import { userReferences } from "../domain/userReferences.js";
-/** Selected application bindings: compiled checks/native SQL; only the app depends on Admin adapters. */
+/** Selected application bindings: compiled checks and native reads, writes through the generated Store; only the app depends on Admin adapters. */
 import { adminProperty, entryChecks, isPrimaryCollection } from "../build/compiler.js";
 import type { GenerateInput } from "../domain/model.js";
 import { databaseImport, isSqlite, literal as q, driverModule } from "../domain/entry.js";
@@ -8,6 +8,7 @@ import { recipesOf } from "../domain/recipes.js";
 import { boundaryType, conversion, cursorKind, SCALAR, serverOwned } from "../domain/columns.js";
 import { adminOrder } from "../domain/adminOrder.js";
 import { emitValidation } from "./validation.js";
+import { publishingLock } from "../kernel/publishing.js";
 
 const wire = (fields: readonly (readonly [string, string | undefined])[], sqlite: boolean): string => {
   const columns = fields.flatMap(([name, type]) => conversion(name, type, sqlite));
@@ -110,9 +111,13 @@ export function emitAdminBindings(
   imports.push(
     'import {nativePage,nativeStatistics,nativeText} from "@aotter/mantle-admin/server/native";',
     `import * as D from "@aotter/mantle/internal/dialect/${sqlite ? "sqlite" : "postgres"}";`,
-    `import {read,procedure} from "${driverModule(target)}";`,
-    `const adapter={read,procedure,values:${sqlite ? (user.used ? "{...D,...USER_VALUES}" : "D") : `{...D,${user.used ? "...USER_VALUES," : ""}timestamp:(v:Parameters<typeof D.timestamp>[0])=>{if(typeof v==="string"&&/^0000-/.test(v.trim()))invalid("PostgreSQL timestamps require a nonzero year.","admin/input");return D.timestamp(v);},date:(v:string)=>{if(/^0000-/.test(v.trim()))invalid("PostgreSQL dates require a nonzero year.","admin/input");return D.date(v);}}`},param:D.param,escapeLike:D.escapeLike,sqlite:${sqlite}} as const;`,
+    `import {read} from "${driverModule(target)}";`,
+    `const adapter={read,values:${sqlite ? (user.used ? "{...D,...USER_VALUES}" : "D") : `{...D,${user.used ? "...USER_VALUES," : ""}timestamp:(v:Parameters<typeof D.timestamp>[0])=>{if(typeof v==="string"&&/^0000-/.test(v.trim()))invalid("PostgreSQL timestamps require a nonzero year.","admin/input");return D.timestamp(v);},date:(v:string)=>{if(/^0000-/.test(v.trim()))invalid("PostgreSQL dates require a nonzero year.","admin/input");return D.date(v);}}`},param:D.param,escapeLike:D.escapeLike,sqlite:${sqlite}} as const;`,
   );
+  if (Object.keys(plan.schemas).length)
+    imports.push(
+      `const entryStore=async(db:Database,caller:Caller)=>(await import("./generated.js")).store(db,caller${refs ? ",{handlers:{}} as never" : ""});`,
+    );
   const schemas: string[] = [],
     views: string[] = [],
     adminViews: string[] = [],
@@ -182,16 +187,29 @@ export function emitAdminBindings(
     const inherited = parent
       ? Object.keys(parent.fields).filter(f => f !== parent.scope && !Object.hasOwn(s.fields, f))
       : [];
-    const rowNames = { ...(parent ? parent.names : {}), ...s.names };
+    const rowNames = {
+      ...Object.fromEntries([...declared, ...inherited].map(f => [f, s.names[f] ?? parent?.names[f] ?? f])),
+      ...Object.fromEntries(
+        [
+          "id",
+          "version",
+          "created_at",
+          "updated_at",
+          "author_id",
+          ...(s.publishing ? ["status", "published_at"] : []),
+        ].map(f => [f, f]),
+      ),
+    };
     const rowFields = [
       ...declared.map(f => [f, s.fields[f]] as const),
       ...inherited.map(f => [f, parent && parent.fields[f]] as const),
       ...["version"].map(f => [f, "integer"] as const),
     ];
-    const named = `(raw:Row):Row=>{const row=row${n}(raw);return Object.fromEntries(Object.entries(row).map(([key,value])=>[Object.hasOwn(fieldNames${n},key)?fieldNames${n}[key as keyof typeof fieldNames${n}]:key,value]));}`;
+    // The Store returns every table column (RETURNING *): one the Schema does not declare is dropped here.
+    const named = `(raw:Row):Row=>{const row=row${n}(raw);return Object.fromEntries(Object.entries(row).flatMap(([key,value])=>Object.hasOwn(fieldNames${n},key)?[[fieldNames${n}[key as keyof typeof fieldNames${n}],value]]:[]));}`;
     const entrySpec = `entrySpecs[${q(s.name)}]`;
     if (!input.adminEntries?.[s.name]) {
-      refuse(schemaPath, "Missing compiler-authorized entry queries and Procedures.");
+      refuse(schemaPath, "Missing compiler-authorized entry queries.");
       continue;
     }
     const defaults = Object.fromEntries(
@@ -199,12 +217,17 @@ export function emitAdminBindings(
         p.default !== undefined ? [[key, p.default]] : [],
       ),
     );
+    // A null counts as missing on a publishing Schema, except one an editor cannot fill: a server-maintained field stays as stored.
+    const keptNulls = (s.schema.required ?? []).filter(f => !s.publishing || Object.hasOwn(server, f.toLowerCase())),
+      keepNull = keptNulls.length
+        ? `||${s.publishing ? "full&&" : ""}(${q(keptNulls)} as readonly string[]).includes(key)`
+        : "";
     const primary = isPrimaryCollection(s, Object.values(plan.schemas));
     const schemaCode = `{
-      name:${q(s.name)},primary:${primary},descriptor:allCollections[${q(s.name)}],publishing:${!!s.publishing},${s.liveEdits ? "liveEdits:true," : ""}readOnly:${s.schema.readOnly === true || declared.some(f => s.fields[f] === "geo")},fields:names${n},defaults:${q(defaults)},
+      name:${q(s.name)},primary:${primary},descriptor:allCollections[${q(s.name)}],publishing:${!!s.publishing},${s.publishing ? `publishingLocks:${q({ update: publishingLock("update", !!s.liveEdits), delete: publishingLock("delete", false) })},` : ""}${s.liveEdits ? "liveEdits:true," : ""}readOnly:${s.schema.readOnly === true || declared.some(f => s.fields[f] === "geo")},fields:names${n},defaults:${q(defaults)},
       binding:${entrySpec},
-      query:query${n},validate:(data,full)=>{const checked=Object.fromEntries(Object.entries(data).filter(([key,v])=>v!==null||${s.publishing ? "full&&" : ""}(${q(s.schema.required ?? [])} as readonly string[]).includes(key)));(full?full${n}:partial${n})(checked);${sqlite ? "" : "nativeText(data);"}${yearZero}return data;},
-      values:values${n},row:${named},
+      query:query${n},validate:(data,full)=>{const checked=Object.fromEntries(Object.entries(data).filter(([${keepNull ? "key" : ""},v])=>v!==null${keepNull}));(full?full${n}:partial${n})(checked);${sqlite ? "" : "nativeText(data);"}${yearZero}return data;},
+      values:values${n},row:${named},store:async(db,caller)=>(await entryStore(db,caller)).collection(${q(s.name)}),
       ${sqlite ? "" : "native:nativeText,"}
       ${s.publishing ? `transition:async(db,caller,verb,id,expectedVersion)=>{const run=await ({publish:()=>import("./procedures/${encodeURIComponent(s.name + ".publish")}.js"),unpublish:()=>import("./procedures/${encodeURIComponent(s.name + ".unpublish")}.js"),archive:()=>import("./procedures/${encodeURIComponent(s.name + ".archive")}.js")})[verb]();const version=wireRows([{version:expectedVersion}],[["version","int"]])[0]!.version;return run.default(db,caller,{id,expectedVersion:version} as Parameters<typeof run.default>[2]);},` : ""}
     }`;
@@ -212,6 +235,10 @@ export function emitAdminBindings(
       imports.push(`export function singleton${n}(): EntrySchema<Database>{return ${schemaCode};}`);
       schemas.push(`singleton${n}()`);
     } else schemas.push(schemaCode);
+    // A mixed-type field is JSON whose value may be a scalar, which the Store tells from text only by its object type.
+    const json = writable.filter(f => s.fields[f] === "json"),
+      scalarJson = (value: string) =>
+        json.length ? `${q(json)}.includes(column)&&${value}!==null?{toJSON:()=>${value}}:${value}` : value;
     files[`admin/entries-${encodeURIComponent(s.name)}.ts`] =
       `import {invalid} from "@aotter/mantle/internal/surface";\nimport {wireRows,type Row} from "@aotter/mantle/contracts";\nimport type {EntryPageQuery} from "@aotter/mantle-admin/server/entries";\nimport {entriesQuery,scalarNumber,nativeText} from "@aotter/mantle-admin/server/native";\nconst fail=(message:string):never=>invalid(message,${q(schemaPath)});\nconst number=(raw:string,integer:boolean)=>scalarNumber(raw,integer,${q(schemaPath)});\nimport * as D from "@aotter/mantle/internal/dialect/${sqlite ? "sqlite" : "postgres"}";\nexport const names=${q(names)} as const;\nfunction encode(column:string,value:unknown):unknown{if(value==null)return value;switch(column){${[
         ...writable,
@@ -221,15 +248,13 @@ export function emitAdminBindings(
           const type = s.fields[f] ?? "timestamptz";
           return type === "date" || type === "timestamptz"
             ? `case ${q(f)}:return D.${type === "date" ? "date" : "timestamp"}(value as string);`
-            : type === "json"
-              ? `case ${q(f)}:return JSON.stringify(value);`
-              : sqlite && type === "bool"
-                ? `case ${q(f)}:return Number(value);`
-                : "";
+            : sqlite && type === "bool"
+              ? `case ${q(f)}:return Number(value);`
+              : "";
         })
         .join(
           "",
-        )}default:return value;}}\nconst server:Row=${q(server)};\n// Server-maintained (readOnly) fields: create stores their default, an edit drops them (the console echoes whole records).\nexport const values=(data:Row,patch=false):Row=>Object.fromEntries(Object.entries(data).flatMap(([key,value])=>{const column=names[key as keyof typeof names];return Object.hasOwn(server,column)?patch?[]:[[column,encode(column,server[column])]]:[[column,encode(column,value)]];}));\nexport const row=${wire(rowFields, sqlite)};\nfunction coerce(name:string,raw:string):{column:string;value:string|number|boolean}{${sqlite ? "" : "nativeText(raw);" + (temporal.length ? "if(" + q(temporal) + '.includes(name)&&/^0000-/.test(raw.trim()))fail("PostgreSQL dates require a nonzero year.");' : "")}switch(name){${coercers.join("")}default:return fail("Unknown scalar filter field.");}}\nimport {validate as checkFilter} from "../validation/admin/${encodeURIComponent(s.name)}-partial.js";\nfunction field(name:string,raw:string){const f=coerce(name,raw);if(Object.hasOwn(names,name))checkFilter({[name]:f.value});return {...f,value:encode(f.column,f.value) as string|number|boolean};}\nexport const query=(params:URLSearchParams):EntryPageQuery|null=>entriesQuery(params,{path:${q(schemaPath)},orderFields:${q(orderNames)},publishing:${!!s.publishing},sqlite:${sqlite},field});\n`;
+        )}default:return value;}}\nconst server:Row=${q(server)};\n// The Store's column values. Server-maintained (readOnly) fields: create stores their default, an edit drops them (the console echoes whole records).\nexport const values=(data:Row,patch=false):Row=>Object.fromEntries(Object.entries(data).flatMap(([key,value])=>{const column=names[key as keyof typeof names];return Object.hasOwn(server,column)?patch?[]:[[column,${scalarJson("server[column]")}]]:[[column,${scalarJson("value")}]];}));\nexport const row=${wire(rowFields, sqlite)};\nfunction coerce(name:string,raw:string):{column:string;value:string|number|boolean}{${sqlite ? "" : "nativeText(raw);" + (temporal.length ? "if(" + q(temporal) + '.includes(name)&&/^0000-/.test(raw.trim()))fail("PostgreSQL dates require a nonzero year.");' : "")}switch(name){${coercers.join("")}default:return fail("Unknown scalar filter field.");}}\nimport {validate as checkFilter} from "../validation/admin/${encodeURIComponent(s.name)}-partial.js";\nfunction field(name:string,raw:string){const f=coerce(name,raw);if(Object.hasOwn(names,name))checkFilter({[name]:f.value});return {...f,value:encode(f.column,f.value) as string|number|boolean};}\nexport const query=(params:URLSearchParams):EntryPageQuery|null=>entriesQuery(params,{path:${q(schemaPath)},orderFields:${q(orderNames)},publishing:${!!s.publishing},sqlite:${sqlite},field});\n`;
     imports.push(`const fieldNames${n}=${q(rowNames)} as const;`);
     imports.push(
       `import {names as names${n},row as row${n},query as query${n},values as values${n}} from "./admin/entries-${encodeURIComponent(s.name)}.js";`,

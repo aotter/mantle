@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { admin as createAdmin } from "../../src/server/index.js";
 import { entries } from "../../src/server/entries.js";
-import { nativeEntryProcedure } from "../../src/server/native.js";
+import { entryWrite } from "../../../mantle/tests/apps/admin-write.js";
 import { authenticatedAs as userCaller } from "@aotter/mantle/testing";
 import { generateAdmin, writeAdminFixture } from "./generated-fixture.js";
 
@@ -138,14 +138,11 @@ for (const target of ["bun-sqlite", "bun-postgres"] as const) {
 
         // trusted: unchecked, like the other row rules
         const contacts = bindings.schemas.find((s: any) => s.name === "contacts");
-        await nativeEntryProcedure(
-          contacts.binding,
-          bindings.adapter,
-          db,
-          { kind: "system", reason: "fixture" },
-          "create",
-          { rep: "B", name: "trusted", client_id: "does-not-exist" },
-        );
+        await entryWrite(contacts, db, { kind: "system", reason: "fixture" }, "create", {
+          rep: "B",
+          name: "trusted",
+          client_id: "does-not-exist",
+        });
         const rows = async (sql: string) => [...(await (pg ? db.unsafe(sql) : Promise.resolve(db.query(sql).all())))];
         expect(
           await rows(
