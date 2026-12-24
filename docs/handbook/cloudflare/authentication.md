@@ -30,19 +30,18 @@ installed, it is `node_modules/@aotter/mantle/docs/examples/app-shell/src/auth.t
   empty `env`, so it must not throw: fall back to placeholders for `secret` and origin there.
 - Sign-in: `emailAndPassword: { enabled: true, minPasswordLength: 12 }`, served to Admin as the `email-password` method
   ([Choose how users sign in](sign-in-methods.md#email-and-password) has its limits).
-- The admins: `ADMIN_USER_IDS` (comma-separated user ids) becomes the admin plugin's `adminUserIds`
-  ([the first admin](sign-in-methods.md#the-first-admin)). Apps whose sign-in proves the address can instead promote
-  one by email with the bootstrap helper ([Identity helpers](#identity-helpers)).
-- `createAuth(env)` is the same module's second export: it checks its two secrets are set and returns
-  `betterAuth(authOptions(env))`. The Worker's `authLoader(() => import("./auth.js").then(m => m.createAuth(env)))`
-  ([service composition](service-entry.md)) is what calls it.
+- The shell reserves `ADMIN_EMAIL` and uses the optional `ADMIN_PASSWORD` secret for
+  [first sign-in](sign-in-methods.md#the-first-admin). The resulting admin has a stored role.
+- `createAuth(env)` checks the required auth secret and origin and adds the first sign-in hook at runtime.
+  The Worker's `authLoader(() => import("./auth.js").then(m => m.createAuth(env)))`
+  ([service composition](service-entry.md)) calls it.
 
 The application owns Better Auth and its optional plugins. Schema generation reads plain options without constructing
 Better Auth; apply `schema.sql` during deployment, never at boot. OAuth resource
 rows are created on first OAuth use from runtime configuration; they require no
 resource deployment step.
 
-OSS uses `admin({adminRoles: ["admin"], adminUserIds, ac, roles: {admin: ac.newRole(defaultStatements), user: ac.newRole({user: [], session: []})}})`.
+OSS uses `admin({adminRoles: ["admin"], ac, roles: {admin: ac.newRole(defaultStatements), user: ac.newRole({user: [], session: []})}})`.
 Mantle reads the official admin plugin’s `adminRoles` when auth loads (default `["admin"]`); it has no role setting of its own. `Caller.role` preserves comma-separated roles and `Caller.admin` carries the layer. A caller holding any configured admin role, or listed in `adminUserIds`, is an admin; a member’s role names never grant privilege. Publishing, Admin and `/mcp/admin` read this layer. Better Auth still checks permissions for its identity API calls.
 
 `@aotter/mantle/auth/hardening` supplies optional helpers:

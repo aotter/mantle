@@ -139,7 +139,7 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
     assert.equal(applied.status, 0, applied.stdout + applied.stderr);
   }
   const [devCmd, devArgs] = wranglerCommand(["dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", "0", "--persist-to", state, "--test-scheduled",
-    "--var", `PUBLIC_ORIGIN:${origin}`, "--var", `ADMIN_EMAIL:${owner}` /* email-otp apps */, "--var", "BETTER_AUTH_SECRET:local-smoke-secret-0123456789abcdef", ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])]);
+    "--var", `PUBLIC_ORIGIN:${origin}`, "--var", `ADMIN_EMAIL:${owner}`, "--var", `ADMIN_PASSWORD:smoke-password-${owner}`, "--var", "BETTER_AUTH_SECRET:local-smoke-secret-0123456789abcdef", ...Object.entries(vars).flatMap(([name, value]) => ["--var", `${name}:${value}`])]);
   const wrangler = spawn(devCmd, devArgs,
   // its own process group: a parent wrapper does not pass a signal on to wrangler and workerd
   { cwd: appDir, env: { ...env, CI: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: true });
@@ -170,9 +170,7 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
   };
   /**
    * Sign in and return the cookie header. Asks the app which method it serves (GET /api/auth/methods):
-   * - email-password: creates the account on first use (password derived from the email), then signs in. The owner is
-   *   made an admin by setting its role in the database, a test-only shortcut: a deployment names its admins in
-   *   ADMIN_USER_IDS.
+   * - email-password: the owner's first sign-in creates the admin. Other members sign up normally.
    * - email-otp: requests a code, reads it from the wrangler log (ConsoleEmailSender), signs in. ADMIN_EMAIL (set above)
    *   names the owner.
    */
@@ -182,9 +180,10 @@ export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.rando
     const ip = nextIp();
     if (methods.includes("email-password")) {
       const password = `smoke-password-${email}`;
-      const created = await call("POST", "/api/auth/sign-up/email", { body: { email, password, name: email.split("@")[0] }, ip });
-      assert.ok(created.status === 200 || created.status === 422, `sign-up ${email}: ${created.status} ${JSON.stringify(created.body)}`);
-      if (created.status === 200 && email === owner) await sql(`UPDATE "user" SET role = 'admin' WHERE email = '${owner}'`);
+      if (email !== owner) {
+        const created = await call("POST", "/api/auth/sign-up/email", { body: { email, password, name: email.split("@")[0] }, ip });
+        assert.ok(created.status === 200 || created.status === 422, `sign-up ${email}: ${created.status}`);
+      }
       const signed = await call("POST", "/api/auth/sign-in/email", { body: { email, password }, ip });
       assert.equal(signed.status, 200, JSON.stringify(signed.body));
       return signed.headers.getSetCookie().map(c => c.split(";")[0]).join("; ");

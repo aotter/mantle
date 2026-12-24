@@ -13,9 +13,9 @@ pnpm install
 # add manifests/*.yaml (mantle help four-atoms; patterns: mantle help examples)
 pnpm generate          # writes generated/ and lists any `handler: { ref }` to implement in src/handlers.ts
 pnpm types && pnpm check       # each builds once (see Which steps build)
-cp .dev.vars.example .dev.vars
+cp .dev.vars.example .dev.vars  # set the auth secret, ADMIN_EMAIL and a unique ADMIN_PASSWORD
 pnpm db:init                   # optional seed.sql for static reference data, then pnpm db:seed (see Seed data)
-pnpm dev                       # builds, rebuilds on change; create your account at /admin/sign-in (see Sign-in)
+pnpm dev                       # builds, rebuilds on change; sign in at /admin/sign-in (see Sign-in)
 pnpm smoke                     # builds; runs smoke.mjs, which you write on smoke-kit.mjs (init does not create it)
 pnpm accept                    # builds; prints a signed-in URL per role for fresh evaluators (see Independent acceptance)
 pnpm test                      # Admin MCP App check of the last build: needs Chrome (npx playwright-core install chromium, or MANTLE_TEST_CHROMIUM=<executable>)
@@ -71,7 +71,7 @@ on one version.
 | `src/sign-in.ts` | Member sign-in page at `/sign-in` (email and password: sign in, create an account or change the password, then back to `?return=`) and `signInRedirect(request)` for pages that need a signed-in visitor. Unstyled; delete it if the app has no member pages. |
 | `src/schedule.ts` | Cron work. Add the cron to `wrangler.jsonc` `triggers.crons`. |
 | `src/signup.ts` | `allowSignUp(env, email)`: who may create an account (allow-all by default). `auth.ts` calls it before Better Auth creates a user. Passwords prove no address, so an email allowlist here needs a sign-in method that does (see Sign-in). |
-| `src/auth.ts` | Better Auth options. Two roles only: `admin` (the admin layer) and `user`. Email and password by default; `ADMIN_USER_IDS` names the admins. |
+| `src/auth.ts` | Better Auth options. Two roles only: `admin` (the admin layer) and `user`. Email and password by default; the first admin signs in with the setup credentials. |
 | `smoke.mjs` | Your acceptance steps on `smoke-kit.mjs` (fresh local D1, a signed-in session per user, REST/MCP/Admin calls). |
 | `public/` | Optional static files. `mantle bundle` copies them into `dist/client`: `public/assets/*` is served at `/assets/*` by the edge without running the Worker; other files (for example `public/favicon.ico`) go through the Worker, which serves them from `ASSETS`. `public/admin` is reserved. Cloudflare's default is `Cache-Control: max-age=0, must-revalidate` with an ETag; for content-hashed files add a `public/_headers` rule with `max-age=86400, immutable` (a day, because the edge sends the rule on its 404 for a missing file too); `mantle bundle` appends Admin's `/admin/assets/*` rule, and with browser entries in `src/client/` the `/assets/client/h/*` rule for their content-hashed copies, to the copy in `dist/client` unless the file has one for that path. `wrangler dev` rebuilds on changes under `src` and `generated` only: after editing `public/`, save a file in `src` or restart it. |
 | `accept.mjs` | Independent acceptance setup: one URL per role that carries its session, plus a minimal MCP client. Add a fixtures module for realistic data. |
@@ -116,16 +116,12 @@ sender. Know its limits before you deploy:
 - **No self-service reset.** A forgotten password needs an email sender (`sendResetPassword`); until you add one, an admin
   sets a new one with Better Auth's admin `setUserPassword`. A signed-in member changes their own on `/sign-in`.
 
-**The first admin.** Nobody is an admin until you name them. Create your account at `/admin/sign-in`, read its `id`
-from `/api/auth/get-session`, then set it in `wrangler.jsonc` and deploy (locally: put it in `.dev.vars` and restart
-`pnpm dev`):
-
-```jsonc
-"vars": { "ADMIN_USER_IDS": "your-user-id" }   // comma-separated; Better Auth's admin plugin `adminUserIds`
-```
-
-Run `pnpm types` after editing `vars`. Admins named here stay admins whatever their role says; more admins can be granted
-in Admin (**More → Members**).
+**The first admin.** On an empty database set `ADMIN_EMAIL` and a unique initial `ADMIN_PASSWORD` (12–128 characters)
+in ignored `.dev.vars`. In production use a Worker secret for the password. Choose **Sign in** at `/admin/sign-in`.
+Change the password when prompted or in the account menu, verify the new one and remove `ADMIN_PASSWORD`
+from `secrets.required` in `wrangler.jsonc` and the secret store. Run `pnpm types` after the edit.
+Public registration cannot claim the reserved email. Setup runs once and never changes existing accounts.
+See `mantle help cloudflare/sign-in-methods` for deployment and other sign-in methods.
 
 **Other methods.** Email codes, magic links, GitHub and other OAuth providers, and passkeys are Better Auth plugins
 Mantle's Admin already renders: `mantle help cloudflare/sign-in-methods` has each one, with the files to change.
@@ -134,8 +130,7 @@ Mantle's Admin already renders: `mantle help cloudflare/sign-in-methods` has eac
 
 - Better Auth allows 3 sign-in or sign-up requests per 10 seconds per client IP. `smoke-kit.mjs` signs each user in
   from its own `cf-connecting-ip`; when testing by hand, wait a few seconds or vary that header.
-- `smoke-kit.mjs` makes `owner@example.test` an admin by setting its role in the local database, a shortcut for tests
-  only; an app names its admins in `ADMIN_USER_IDS` (see Sign-in).
+- `smoke-kit.mjs` signs the owner in with local test credentials, exercising the real first sign-in.
 - More administrators: in Admin, **More → Members** grants Admin to an existing member. `docs/handbook/cloudflare/authentication.md` (Identity helpers) has the same operations as an API.
 - Admin HTTP routes are listed in `docs/handbook/guides/native-admin.md`.
 

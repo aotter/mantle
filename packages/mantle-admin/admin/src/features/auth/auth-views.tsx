@@ -40,6 +40,7 @@ export function safeReturnPath(raw: string | null | undefined): string {
 
 // The signed OAuth query lives in the kit, which a service's own sign-in page uses too.
 import { signedOAuthQuery } from "@aotter/mantle-ui/kit";
+import { ChangePassword } from "./change-password";
 import { AUTH_BASE } from "../../lib/auth";
 export { signedOAuthQuery };
 
@@ -608,6 +609,7 @@ function EmailPasswordSection({
   onSignedIn: (next: string) => void;
 }): React.ReactElement {
   const { language } = usePreferences();
+  const [next, setNext] = React.useState<string | null>(null);
   const [mode, setMode] = React.useState<"sign-in" | "sign-up">("sign-in");
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -654,7 +656,9 @@ function EmailPasswordSection({
           return;
         }
         const data = (await res.json()) as { url?: string };
-        onSignedIn(data.url ?? returnTo);
+        setPassword("");
+        if (res.headers.get("X-Mantle-Initial-Password") === "1") setNext(data.url ?? returnTo);
+        else onSignedIn(data.url ?? returnTo);
       } catch {
         setError(t(language, "auth.signIn.requestFailed"));
       } finally {
@@ -662,6 +666,8 @@ function EmailPasswordSection({
       }
     })();
   };
+
+  if (next !== null) return <ChangePassword initial onClose={() => onSignedIn(next)} />;
 
   return (
     <div className={SECTION_DIVIDED}>

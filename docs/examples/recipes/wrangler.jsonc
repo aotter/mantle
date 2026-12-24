@@ -9,6 +9,7 @@
   ],
   "secrets": {
     "required": [
+      "ADMIN_PASSWORD",
       "BETTER_AUTH_SECRET",
       "PUBLIC_ORIGIN"
     ]
@@ -39,7 +40,7 @@
     }
   ],
   "vars": {
-    "ADMIN_USER_IDS": "",
+    "ADMIN_EMAIL": "",
     "MEDIA_PUBLIC_BASE": "https://media.example.com",
     "MEDIA_S3_ENDPOINT": "https://mantle-app-media.ACCOUNT_ID.r2.cloudflarestorage.com"
   },

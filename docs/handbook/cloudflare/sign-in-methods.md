@@ -1,5 +1,5 @@
 ---
-description: "How users sign in to a `mantle init` app: email and password by default, the first admin by user id, the limits that come with passwords, and recipes for email codes, GitHub and other Better Auth methods."
+description: "How users sign in to a `mantle init` app: email and password by default, first admin setup, the limits that come with passwords, and recipes for email codes, GitHub and other Better Auth methods."
 ---
 # Choose how users sign in
 
@@ -17,7 +17,7 @@ with a password cannot later sign in with GitHub on the same address (Better Aut
 | What it costs | Workers Paid, from $5 a month ([pricing](https://developers.cloudflare.com/workers/platform/pricing/)); only an admin can reset a password | A sender; Cloudflare's own needs your domain on Cloudflare | Every user needs a GitHub account |
 | If it is misconfigured | On Workers Free, sign-up and sign-in fail on the CPU limit under load (error 1102) | No code arrives: nobody signs in, the admin included | GitHub refuses the callback or the secret: nobody signs in |
 
-Every method names its admins the same way, by user id ([the first admin](#the-first-admin)).
+Set up [the first admin](#the-first-admin) for the method you choose before opening registration.
 
 **For production, consider GitHub sign-in or email codes.** With them the application never holds a password, so a
 copied database or log leaks none, and the address is proven: GitHub checks it and can require two-factor sign-in.
@@ -81,30 +81,36 @@ await fetch("/api/auth/admin/set-user-password", { method: "POST", headers: { "c
   body: JSON.stringify({ userId: "<id>", newPassword: "<temporary password>" }) });
 ```
 
-Locally, `pnpm smoke` and `pnpm accept` sign each user up and in with a password; the smoke kit makes
-`owner@example.test` an admin by setting its role in the local database, a shortcut for tests only.
+Locally, `pnpm smoke` and `pnpm accept` exercise the same first sign-in on a fresh database with test credentials.
 
 Verified on `wrangler dev --local`: sign-up, sign-in, change, create-user and set-user-password. The CPU figures are
 from a deployed Worker on Workers Free and Paid (Better Auth 1.7.14).
 
 ## The first admin
 
-Nobody is an admin until you name them. `src/auth.ts` passes `ADMIN_USER_IDS` (comma-separated user ids) to Better
-Auth's admin plugin as `adminUserIds`, so an account's id, not an address someone could type, makes it an admin. Right
-after the first deploy:
+For the default password shell, configure these values before serving a **fresh database**.
 
-1. Sign up (or sign in) on `/admin/sign-in`. Admin says the account has no access yet.
-2. Open `/api/auth/get-session` in the same browser and copy `user.id`.
-3. Set it in `wrangler.jsonc`, run `pnpm types`, and deploy again:
+1. Set `ADMIN_EMAIL` in Wrangler vars and `ADMIN_PASSWORD` in the Worker secret store. For local development set both
+   in the ignored `.dev.vars`. Use a unique random initial password (12–128 characters). Never put it in source,
+   Wrangler vars, logs or chat. The email is reserved even if the secret is absent.
+2. At `/admin/sign-in`, choose **Sign in**, using those credentials. The shell creates one admin through Better Auth.
+   A public sign-up cannot claim the reserved email. This proves knowledge of the secret, not ownership of the mailbox.
+3. Change the initial password when prompted or use **Account → Change password**. This signs out other sessions
+   and revokes OAuth grants. Sign in with the new password to verify it, then remove `ADMIN_PASSWORD`
+   from `secrets.required` in `wrangler.jsonc` and from the secret store. Run `pnpm types` after the config change.
+   Wrangler reads the initial password from `.dev.vars` only while its name is declared.
+   Removing the secret alone does not rotate the stored password. Removing `ADMIN_EMAIL` releases the reservation.
+4. Grant additional admins via **More → Members**. Confirm the person's identity first. Invitations require email delivery.
 
-   ```jsonc
-   "vars": { "ADMIN_USER_IDS": "<user.id>" }
-   ```
+The app's `src/auth.ts` reserves a single durable claim in Better Auth's database-backed verification store before
+creating the account. A repeat sign-in, redeploy or changed secret never resets a password or promotes an existing user.
+Keep the verification data across deployments. If setup stops after reservation, inspect the account and database
+before recovery. A second bootstrap is deliberately blocked. Use the existing admin or trusted operator recovery
+for an established installation. Existing applications own their auth configuration.
 
-Locally, put `ADMIN_USER_IDS=<user.id>` in `.dev.vars` and restart `pnpm dev`. Admins named here stay admins whatever
-their stored role says; remove an id and deploy to take it away. More admins: the person signs up, you confirm with them
-that they made that account (with passwords a matching address proves nothing), then **More → Members** grants Admin,
-or add their id here. **More → Administrators** invitations need a method that sends email.
+When replacing password sign-in entirely, remove the password setup hook, reserved-address check and required `ADMIN_PASSWORD` binding too.
+For email OTP follow the verified-email example below. For an OAuth-only app, explicitly configure Better Auth's
+`adminUserIds` with a trusted account id after confirming the identity. Never grant access based on an unverified address.
 
 ## Email one-time code
 
@@ -149,8 +155,8 @@ The sender, wired as in [transactional email](../guides/email.md):
 - **Another provider's HTTP API**, called from your `EmailSender`: the domain need not be on Cloudflare; the provider's
   domain rules apply, and its API key is one more secret.
 
-`pnpm smoke` and `pnpm accept` read the code from the dev log. The first admin is still named in `ADMIN_USER_IDS`;
-club-events instead promotes `ADMIN_EMAIL`'s first sign-in with `d1BootstrapAdmin`, which a proven address allows
+`pnpm smoke` and `pnpm accept` read the code from the dev log. Follow `club-events` to promote the first verified
+`ADMIN_EMAIL` sign-in with `d1BootstrapAdmin`
 ([Identity helpers](authentication.md#identity-helpers)).
 
 Verified: the dev-log code with `pnpm smoke` and `pnpm accept`; no production sender was exercised.
@@ -206,7 +212,7 @@ Create the production one at the deploy, once the origin is settled
 ([step 6](deploy-and-operate.md#before-the-first-deploy)). To try the GitHub button locally, create a second one for
 `http://127.0.0.1:8787` and put its values in `.dev.vars`; the production secret never goes there.
 
-**The first admin** signs in with GitHub, then follows [the first admin](#the-first-admin) from step 2.
+For [the first admin](#the-first-admin), use the OAuth-only setup if you disable passwords.
 
 > **Verification status:** the GitHub social-provider recipe has not yet been exercised end to end against a real
 > GitHub OAuth App. Verified locally: everything short of GitHub's own redirect and callback.
@@ -223,5 +229,5 @@ Better Auth's plugins add the rest; each needs its plugin in `src/auth.ts` and i
 | Any OAuth 2.0 / OIDC provider | `genericOAuth` plugin | `{ kind: "oauth2", providerId: "<id>" }` | The provider's app |
 | Passkeys | `@better-auth/passkey` | `{ kind: "passkey" }`, rendered by your `SignIn` slot | Another method to create the account first |
 
-Admins are named in `ADMIN_USER_IDS` whichever methods the app serves. [Authentication](authentication.md) has the
+[Authentication](authentication.md) has the
 `auth.ts` contract these changes keep.

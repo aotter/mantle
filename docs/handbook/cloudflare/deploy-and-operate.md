@@ -62,13 +62,11 @@ for the deploy.
    | Every method | `BETTER_AUTH_SECRET` (a new random value, never the local one), `PUBLIC_ORIGIN` |
    | Email code | The sender's: an API key for a provider; Cloudflare Email Service uses a `send_email` binding and a sender address in `wrangler.jsonc` instead ([email](../guides/email.md)) |
    | GitHub | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` from the production OAuth App |
-   | Email and password | None more |
+   | Email and password | First setup only, `ADMIN_PASSWORD` secret and `ADMIN_EMAIL` in vars |
 
 8. **Deploy, when the user asks.** `pnpm exec wrangler deploy --dry-run` builds and lists the bindings without
-   uploading; `pnpm exec wrangler deploy` builds and uploads. The user then signs in, and their user id goes into
-   `ADMIN_USER_IDS` (a `wrangler.jsonc` var, not a secret) for a second deploy
-   ([the first admin](sign-in-methods.md#the-first-admin)). Then verify the checklist below on the
-   deployed host.
+   uploading; `pnpm exec wrangler deploy` builds and uploads. The user signs in and changes the initial password
+   ([the first admin](sign-in-methods.md#the-first-admin)). Remove the setup secret and verify the checklist below.
 
 ### Deploy to Cloudflare buttons for examples
 
@@ -76,7 +74,7 @@ When an example or template offers a "Deploy to Cloudflare" button (or any autom
 
 - **Self-contained subdirectory.** A monorepo subdirectory used as the deploy root must be self-contained, with its own `wrangler.jsonc`, `package.json`, and lockfile/dependencies rather than workspace-only references.
 - **D1 migrations target the binding name.** Run schema installation and D1 migrations against the Worker's binding name (`DB`) rather than a guessed database name, because automated provisioning may create a database with a different name.
-- **Secrets and `PUBLIC_ORIGIN` require an explicit configuration step.** Any secret listed in `secrets.required` blocks `wrangler deploy` until set (either before deploy or during the button's secret prompt). Because a new `workers.dev` origin is only known after the first upload, a one-click template must either leave `PUBLIC_ORIGIN` out of `secrets.required` for the initial upload and require setting `PUBLIC_ORIGIN` (plus redeploying) as a second step, or collect the target origin up front. In every case, configure `BETTER_AUTH_SECRET`, `PUBLIC_ORIGIN`, the first admin (`ADMIN_USER_IDS`, or `ADMIN_EMAIL` in the templates that sign in by email code), plus the chosen sign-in method's secrets and production email/sign-in delivery before relying on authentication.
+- **Secrets and `PUBLIC_ORIGIN` require an explicit configuration step.** Any secret listed in `secrets.required` blocks `wrangler deploy` until set (either before deploy or during the button's secret prompt). Because a new `workers.dev` origin is only known after the first upload, a one-click template must either leave `PUBLIC_ORIGIN` out of `secrets.required` for the initial upload and require setting `PUBLIC_ORIGIN` (plus redeploying) as a second step, or collect the target origin up front. In every case, configure `BETTER_AUTH_SECRET`, `PUBLIC_ORIGIN`, the first admin ([method-specific setup](sign-in-methods.md#the-first-admin)), plus the chosen sign-in method's secrets and production email/sign-in delivery before relying on authentication.
 
 ## Production checklist
 
@@ -84,7 +82,7 @@ When an example or template offers a "Deploy to Cloudflare" button (or any autom
    the new code, tightening ones after it is live ([install and change schemas](#install-and-change-schemas)).
 2. Secrets live in the host's secret store, never in source, chat or logs: the auth secret, the trusted HTTPS
    `PUBLIC_ORIGIN` and what the chosen [sign-in method](sign-in-methods.md) needs
-   ([authentication](authentication.md)). The admin exists: its user id is in `ADMIN_USER_IDS`.
+   ([authentication](authentication.md)). Confirm the first admin can sign in after setup.
 3. Admin assets are served Worker-first ([Workers assets and secrets](service-entry.md#workers-assets-and-secrets)) and
    both [public-fetch flags](#public-fetch-routing) stay in every environment.
 4. After deploying, verify on the deployed host: admin sign-in gets role `admin`, a member is denied Admin, public and

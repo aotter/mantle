@@ -41,15 +41,13 @@ publication with your data before upgrading. Production latency and existing app
 
 **Breaking:**
 
-- `mantle init` signs in with email and password, and names admins by user id (#2320). The app shell's `src/auth.ts` turns on
-  Better Auth's `emailAndPassword` and passes `ADMIN_USER_IDS` (a `wrangler.jsonc` var, comma-separated user ids) to
-  the admin plugin as `adminUserIds`; `src/service.ts` serves the new `{ kind: "email-password" }` method, which Admin's
-  sign-in page renders (sign in and create an account; `signUp: false` hides sign-up). Before → after: email code
-  printed in the dev log, `ADMIN_EMAIL`'s first verified sign-in promoted by `d1BootstrapAdmin` → email and password,
-  admins in `ADMIN_USER_IDS`. Passwords need Workers Paid (75–100 ms of CPU per hash), prove no address and have no
-  self-service reset ([Choose how users sign in](../cloudflare/sign-in-methods.md)). An existing app keeps its own
-  `src/auth.ts` and is unaffected; to switch, apply the shell's changes and name its admins in `ADMIN_USER_IDS`.
-  `docs/examples/club-events` and the Deploy to Cloudflare templates keep email codes.
+- `mantle init` defaults to email and password (#2320, #2338). Email code and verified-email promotion →
+  [first sign-in](../cloudflare/sign-in-methods.md#the-first-admin) with `ADMIN_EMAIL` and the `ADMIN_PASSWORD`
+  Worker secret. Use **Sign in**, change the password and remove the setup secret. No user id or second deploy
+  to grant access. Admin offers **Change password** when the host advertises `email-password`.
+  Passwords need Workers Paid, prove no address and have no self-service reset without a sender.
+  Existing apps keep their own `src/auth.ts`. Preserve existing grants when migrating, as setup never promotes
+  an existing account. `club-events` and the Deploy to Cloudflare templates keep email codes.
 - describe's erasure plan publishes each `ignore` entry as an edge, like `follow` (#2316, #2321).
   `ignore: { field: reason }` → `ignore: [{ field, schema, column, partition?, reason }]`, sorted by field. A plan with
   `ignore` gets a new `planHash`, so a host re-reads describe and re-pins; retargeting an ignored reference now changes
