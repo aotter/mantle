@@ -41,7 +41,7 @@ publication with your data before upgrading. Production latency and existing app
 
 **Breaking:**
 
-- `mantle init` defaults to email and password (#2320). Email code and verified-email promotion →
+- `mantle init` defaults to email and password (#2320, #2338). Email code and verified-email promotion →
   [first sign-in](../cloudflare/sign-in-methods.md#the-first-admin) with `ADMIN_EMAIL` and the `ADMIN_PASSWORD`
   Worker secret. Use **Sign in**, change the password and remove the setup secret. No user id or second deploy
   to grant access. Admin offers **Change password** when the host advertises `email-password`.
