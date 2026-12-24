@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronsUpDown, LogOut, Settings, Unplug } from "lucide-react";
+import { ChevronsUpDown, KeyRound, LogOut, Settings, Unplug } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@aotter/mantle-ui/kit";
 import {
@@ -13,6 +13,9 @@ import {
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@aotter/mantle-ui/kit";
 import { usePreferences } from "@/app/preferences";
 import { t } from "@/app/i18n";
+import { useQuery } from "@tanstack/react-query";
+import { authMethodsQueryOptions } from "@/lib/queries";
+import { ChangePassword } from "@/features/auth/change-password";
 import { signOut } from "@/lib/auth";
 import { initialsFor } from "@/lib/initials";
 import { isAdminPreview } from "@/app/frame-policy";
@@ -25,6 +28,8 @@ export interface NavUserProps {
 
 export function NavUser({ login, image, role }: NavUserProps): React.ReactElement {
   const { language } = usePreferences();
+  const [changing, setChanging] = React.useState(false);
+  const methods = useQuery({ ...authMethodsQueryOptions(), enabled: !isAdminPreview() });
   const initials = initialsFor(login);
   const design = isAdminPreview() && window.__MANTLE_ADMIN_PREVIEW__?.mode === "design";
   const name = design ? t(language, "preview.designTitle") : (login ?? t(language, "common.signedIn"));
@@ -72,6 +77,12 @@ export function NavUser({ login, image, role }: NavUserProps): React.ReactElemen
                     {t(language, "oauth.connectedApps")}
                   </a>
                 </DropdownMenuItem>
+                {methods.data?.some(method => method.kind === "email-password") && (
+                  <DropdownMenuItem onSelect={() => setChanging(true)}>
+                    <KeyRound aria-hidden />
+                    {t(language, "password.change")}
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem variant="destructive" onSelect={() => signOut()}>
                   <LogOut aria-hidden />
                   {t(language, "common.signOut")}
@@ -80,6 +91,7 @@ export function NavUser({ login, image, role }: NavUserProps): React.ReactElemen
             ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
+        {changing && <ChangePassword onClose={() => setChanging(false)} />}
       </SidebarMenuItem>
     </SidebarMenu>
   );

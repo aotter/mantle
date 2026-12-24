@@ -24,7 +24,18 @@ const has = (html, name, attributes, text) =>
 const cached = (response, expected, what) => assert.equal(response.headers.get("cache-control"), expected, `${what}: Cache-Control`);
 
 await smoke(async ({ origin, owner, call, signIn, step }) => {
+  const initial = `smoke-password-${owner}`;
+  const login = (password, ip) => call("POST", "/api/auth/sign-in/email", { body: { email: owner, password }, ip });
+  const reserved = await call("POST", "/api/auth/sign-up/email", {
+    body: { email: owner.toUpperCase(), name: "Owner", password: initial }, ip: "192.0.2.1",
+  });
+  assert.equal(reserved.status, 403);
+  assert.equal((await login("wrong-password", "192.0.2.2")).status, 401);
+  const first = await login(initial, "192.0.2.3");
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("X-Mantle-Initial-Password"), "1");
   const admin = await signIn(owner);
+  step("the reserved email cannot sign up and the initial password creates the first admin");
   const create = async (collection, data) => {
     const created = await call("POST", "/admin/api/entries", { cookie: admin, body: { collection, data } });
     assert.equal(created.status, 200, JSON.stringify(created.body));
@@ -348,4 +359,16 @@ await smoke(async ({ origin, owner, call, signIn, step }) => {
   assert.deepEqual(await mine(member), [], "an unpublished recipe leaves the member's list");
   for (const path of ["/en/recipes/scallion-pancake", "/fr/recipes/scallion-pancake", "/fr/recipes/scallion-pancake.md"]) assert.equal((await call("GET", path)).status, 404, path);
   step("unsave removes it; unpublishing a recipe hides it from the saved list, both locales and the Markdown");
+  const newPassword = "changed-local-password";
+  const changed = await call("POST", "/api/auth/change-password", {
+    cookie: admin, body: { currentPassword: initial, newPassword, revokeOtherSessions: true },
+  });
+  assert.equal(changed.status, 200);
+  assert.equal((await login(initial, "192.0.2.4")).status, 401);
+  const again = await login(newPassword, "192.0.2.5");
+  assert.equal(again.status, 200);
+  assert.equal(again.headers.get("X-Mantle-Initial-Password"), null);
+  const oldCookie = first.headers.getSetCookie().map(value => value.split(";")[0]).join("; ");
+  assert.equal((await call("GET", "/admin/api/me", { cookie: oldCookie })).status, 401);
+  step("changing the password retires the initial secret and signs out other sessions");
 });

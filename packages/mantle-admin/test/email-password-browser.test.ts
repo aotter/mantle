@@ -21,6 +21,8 @@ export default defineAdmin({}, {});
   );
   await buildAdmin({ entry, outDir: dist });
   const posts: { path: string; body: Record<string, unknown> }[] = [];
+  let initial = true;
+  let passwordMethod = true;
   let signedIn = false,
     signUp: boolean | undefined;
   const server = createServer(async (request, response) => {
@@ -37,12 +39,20 @@ export default defineAdmin({}, {});
       posts.push({ path: url.pathname, body });
     }
     if (url.pathname === "/api/auth/methods")
-      return json(200, { methods: [{ kind: "email-password", ...(signUp === undefined ? {} : { signUp }) }] });
+      return json(200, {
+        methods: passwordMethod
+          ? [{ kind: "email-password", ...(signUp === undefined ? {} : { signUp }) }]
+          : [{ kind: "email-otp" }],
+      });
     if (url.pathname === "/api/auth/sign-in/email") {
       if (body.password !== "correct horse battery") return json(401, { code: "INVALID_EMAIL_OR_PASSWORD" });
       signedIn = true;
+      if (initial) response.setHeader("X-Mantle-Initial-Password", "1");
+      initial = false;
       return json(200, body.oauth_query ? { url: "/admin/from-oauth" } : { redirect: false });
     }
+    if (url.pathname === "/api/auth/change-password")
+      return body.currentPassword === "correct horse battery" ? json(200, {}) : json(400, {});
     if (url.pathname === "/api/auth/sign-up/email")
       return body.email === "taken@example.test" ? json(422, { code: "USER_ALREADY_EXISTS" }) : json(200, {});
     if (url.pathname === "/admin/api/me")
@@ -110,11 +120,40 @@ export default defineAdmin({}, {});
     await page.getByText("Wrong email or password, or this account is blocked.").waitFor();
     await password.fill("correct horse battery");
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText(/Replace your initial password/).waitFor();
+    await dialog.getByRole("button", { name: "Change later" }).click();
     await page.waitForURL(url => !url.pathname.endsWith("/sign-in"));
     expect(posts.at(-1)).toEqual({
       path: "/api/auth/sign-in/email",
       body: { email: "person@example.test", password: "correct horse battery" },
     });
+
+    const menu = page.getByRole("button", { name: /fixture/i }).last();
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Change password" }).click();
+    const submit = dialog.getByRole("button", { name: "Change password" });
+    await dialog.getByLabel("Current password").fill("wrong password!");
+    await dialog.getByLabel("New password").fill("new password for this test");
+    await submit.click();
+    await dialog.getByRole("alert").waitFor();
+    await dialog.getByLabel("Current password").fill("correct horse battery");
+    await submit.click();
+    await dialog.waitFor({ state: "hidden" });
+    expect(posts.at(-1)).toEqual({
+      path: "/api/auth/change-password",
+      body: {
+        currentPassword: "correct horse battery",
+        newPassword: "new password for this test",
+        revokeOtherSessions: true,
+      },
+    });
+    passwordMethod = false;
+    await page.reload();
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Sign out" }).waitFor();
+    expect(await page.getByRole("menuitem", { name: "Change password" }).count()).toBe(0);
+    passwordMethod = true;
 
     // an MCP connector's sign-in sends its authorization along and continues to Better Auth's URL
     signedIn = false;

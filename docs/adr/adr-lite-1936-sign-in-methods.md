@@ -1,8 +1,7 @@
 # ADR-lite: Sign-in methods beyond email OTP
 
-**Status:** Accepted (revision 4: email and password by default, [below](#amendment-revision-4-2026-12-21-email-and-password-by-default)), issue #1936. Builds on ADR-0014 (Better Auth owns sign-in) and keeps the app shell
-passwordless by default. Revision 3 records the final scope: Core and Admin provide seams only. Admin ships no passkey
-sign-in experience; applications build their own on the seams.
+**Status:** Accepted (revision 5), issue #1936. Builds on ADR-0014. Later amendments supersede earlier defaults.
+Better Auth owns sign-in. Applications build passkey experiences on the existing seams.
 
 ## Decision
 
@@ -66,3 +65,17 @@ Constraints recorded, and stated in the handbook ("Choose how users sign in"):
 Acceptance: an Admin browser test signs in, signs up, continues an OAuth authorization and hides sign-up when told to;
 the `recipes` example's smoke runs on the password shell and `club-events` on email codes. The Deploy to Cloudflare
 templates pin a published release and keep email codes until they move to one with this method.
+
+## Amendment (revision 5, 2026-12-24) — first admin and password rotation
+
+The owner chose one first sign-in at the normal endpoint in place of the revision 4 id lookup and redeploy.
+The default shell reserves `ADMIN_EMAIL` against sign-up. On an exact credential match, a server-only call to
+Better Auth creates a new administrator. No existing user is promoted. The application claims initialization once
+using Better Auth's database-backed reservation before creation. A partial failure requires operator recovery.
+This favors a closed setup over silently granting access again. The initial secret cannot reset credentials.
+Remove it after rotating the password. The SDK still honors applications that configure `adminUserIds`.
+
+The shell marks the first successful response with `X-Mantle-Initial-Password: 1` to suggest rotation.
+Admin offers password changes only for the advertised password method, preserves the sign-in continuation and
+requests revocation of other sessions. OTP and OAuth hosts need no password setup. The recipes smoke and Admin
+browser tests cover these boundaries. No new CLI command, schema or auth endpoint.

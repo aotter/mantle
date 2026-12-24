@@ -9,6 +9,9 @@ Markdown, `llms.txt` and the sitemap from the generated `web()`.
 The Admin UI uses the built-in publishing forms, translations and media, configured through the manifest; no custom
 Admin entry is needed. See [Purchasing](../purchasing/README.md) for a custom Admin page using typed hooks and shared components.
 
+For a fresh password deployment follow [first admin setup](../../handbook/cloudflare/sign-in-methods.md#the-first-admin).
+The smoke test uses local setup credentials, rotates the password and checks that the old session and password stop working.
+
 ## Capabilities shown
 
 - Publishing lifecycle (draft → publish): `lifecycle: publishing` on both Schemas in `manifests/recipes.yaml`;

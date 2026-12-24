@@ -29,7 +29,7 @@ its docs one topic at a time.
    proves no address and has no self-service reset. When the brief needs proven addresses (an invite or member list
    by email), has users with GitHub or company accounts, or must run on Workers Free, offer the other Better Auth
    methods: email code, magic link, GitHub or another OAuth provider, passkeys. `mantle help cloudflare/sign-in-methods`
-   has the cost and recipe of each, and how the first admin is named.
+   covers first sign-in with `ADMIN_EMAIL` and the `ADMIN_PASSWORD` secret. Verify rotation without sharing secrets.
 5. **Deploy, delete remote data or publish nothing unless the user asks for that exact action.** Before a first
    deploy, `mantle help deploy-and-operate` takes the user through choosing how their users sign in, a Cloudflare
    account and `wrangler login`; the user types secrets into Wrangler, never into chat.

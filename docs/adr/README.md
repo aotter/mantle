@@ -116,7 +116,7 @@ These retain their issue-based filenames and original decision status.
 | [909 Admin UI kit](adr-lite-909-admin-ui-kit.md) | Accepted; amended by 0029 and #1376 revision 4 |
 | [#1376 Admin customization](adr-lite-1376-admin-extensions.md) | Accepted (revision 4); implementation in progress; amends 909 and 0029 |
 | [#1395 Durable Object SQLite driver](adr-lite-1395-durable-object-driver.md) | Accepted; experimental |
-| [#1936 Sign-in methods beyond email OTP](adr-lite-1936-sign-in-methods.md) | Accepted (revision 4): seams; email and password by default with an Admin form and `adminUserIds`; no passkey UI in Admin |
+| [#1936 Sign-in methods beyond email OTP](adr-lite-1936-sign-in-methods.md) | Accepted (revision 5): email and password with one-time first admin setup and password changes; no passkey UI in Admin |
 | [#1937 Human-approved actions](adr-lite-1937-human-approval.md) | Accepted (revision 3): no Core change |
 | [#1971 Admin request pipeline](adr-lite-1971-admin-request-pipeline.md) | Accepted (Option B); dry-run step removed by #2101 |
 | [#2015 Application SQL in a Store transaction](adr-lite-2015-application-sql-in-transactions.md) | Accepted: the Store transaction declares its handle; no public driver module |

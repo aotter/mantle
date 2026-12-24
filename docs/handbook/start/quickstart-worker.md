@@ -95,6 +95,7 @@ pnpm check      # generate --check, wrangler types --check and tsc
 
 ```sh
 cp .dev.vars.example .dev.vars
+# Set BETTER_AUTH_SECRET, ADMIN_EMAIL and a unique ADMIN_PASSWORD in .dev.vars before starting.
 pnpm db:init    # applies generated/schema.sql to the empty local D1
 pnpm dev        # http://127.0.0.1:8787
 ```
@@ -104,26 +105,17 @@ values.
 
 ## Sign in
 
-The app signs in with email and password, and nobody is an admin until you name them by user id. (An app made by
-0.2.2 or earlier signs in with an email code printed in the `pnpm dev` log instead; its `README.md` has the steps.)
+At `http://127.0.0.1:8787/admin/sign-in`, choose **Sign in** with the configured email and initial password
+(12–128 characters). Change the password when prompted, then remove `ADMIN_PASSWORD` from both `.dev.vars` and `secrets.required`. Admin lists **Tickets**.
+See [the first admin](../cloudflare/sign-in-methods.md#the-first-admin) for deployment.
 
-1. Open `http://127.0.0.1:8787/admin`, choose **Create an account**, and sign up (a password of 12 characters or
-   more). Admin says the account has no access yet.
-2. Open `http://127.0.0.1:8787/api/auth/get-session` and copy `user.id`.
-3. In `.dev.vars`, set `ADMIN_USER_IDS` to that id, then stop `pnpm dev` and start it again.
-
-Reload `/admin`: it lists **Tickets**. A deployment names its admins the same way, in `wrangler.jsonc`
-([the first admin](../cloudflare/sign-in-methods.md#the-first-admin)).
-
-The same sign-in from a terminal, then a call to the admin Procedure and the public View:
+To exercise the admin Procedure and public View from a terminal, sign in with your current local credentials.
+Enter the JSON on standard input, then press Ctrl-D.
 
 ```sh
 O=http://127.0.0.1:8787
-curl -c jar -H 'content-type: application/json' -H "origin: $O" \
-  -d '{"email":"you@example.com","password":"a-long-local-password","name":"you"}' $O/api/auth/sign-up/email
-# put the answer's user.id in .dev.vars as ADMIN_USER_IDS and restart pnpm dev (skip when it is already there)
-curl -c jar -b jar -H 'content-type: application/json' -H "origin: $O" \
-  -d '{"email":"you@example.com","password":"a-long-local-password"}' $O/api/auth/sign-in/email
+# JSON shape: {"email":"owner@example.test","password":"<current local password>"}
+curl -c jar -H 'content-type: application/json' -H "origin: $O" --data-binary @- $O/api/auth/sign-in/email
 curl -b jar -H "origin: $O" $O/admin/api/me
 curl -b jar -H 'content-type: application/json' -H "origin: $O" \
   -d '{"subject":"Printer is jammed"}' $O/admin/api/operations/open-ticket

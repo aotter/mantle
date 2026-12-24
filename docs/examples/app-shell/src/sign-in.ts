@@ -32,6 +32,11 @@ form.onsubmit = async event => {
   const action = event.submitter.value, email = form.email.value, password = form.password.value;
   if (action === "change" && !form.next.value) return void (status.textContent = "Type the new password.");
   let response = await post(action === "sign-up" ? "sign-up/email" : "sign-in/email", { email, password, name: email.split("@")[0] });
+  if (response.ok && action === "sign-in" && response.headers.get("X-Mantle-Initial-Password") === "1") {
+    status.textContent = "Replace your initial password now, or sign in again to continue.";
+    form.next.focus();
+    return;
+  }
   if (response.ok && action === "change") response = await post("change-password", { currentPassword: password, newPassword: form.next.value, revokeOtherSessions: true });
   if (response.ok) return location.assign(target);
   status.textContent = response.status === 429 ? "Too many attempts. Wait a few seconds and try again."

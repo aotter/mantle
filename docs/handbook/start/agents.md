@@ -107,9 +107,8 @@ scope.
 8. **Report what changed, not only that it passed:** the [acceptance summary](../guides/agent-workflow-acceptance.md#summarise-for-the-user)
    and the [performance summary](../guides/performance.md#summarise-for-the-user), then the layered status.
 
-Nobody is an admin until named: `ADMIN_USER_IDS` lists admin user ids, passed to Better Auth's admin plugin as
-`adminUserIds` ([the first admin](../cloudflare/sign-in-methods.md#the-first-admin)). Tell the user how to read their
-id after signing up. Further administrators are added in Admin: **More → Members** grants Admin to an existing member,
+For the default shell, have the operator configure [the first admin](../cloudflare/sign-in-methods.md#the-first-admin)
+and verify password rotation. Never ask them to paste a password into chat. Further administrators are added in Admin: **More → Members** grants Admin to an existing member,
 and **More → Administrators** invites by email when the app has a method that sends email.
 [Authentication](../cloudflare/authentication.md#identity-helpers) documents the same operations as an API.
 

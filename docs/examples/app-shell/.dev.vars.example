@@ -1,5 +1,6 @@
 # Copy to .dev.vars for local sign-in. Never deploy these values.
 PUBLIC_ORIGIN=http://127.0.0.1:8787
 BETTER_AUTH_SECRET=replace-with-a-random-32-byte-secret
-# After you create your account at /admin/sign-in, put its id here (from /api/auth/get-session) and restart.
-ADMIN_USER_IDS=
+# First admin only. Set a unique 12–128 character password, then sign in (do not sign up).
+ADMIN_EMAIL=owner@example.test
+ADMIN_PASSWORD=
