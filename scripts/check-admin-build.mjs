@@ -79,6 +79,8 @@ const [command, ...args] = npx(
   "--var",
   `PUBLIC_ORIGIN:${origin}`,
   "--var",
+  "ADMIN_EMAIL:owner@example.test",
+  "--var",
   "BETTER_AUTH_SECRET:local-smoke-secret-0123456789abcdef",
 );
 const server = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
