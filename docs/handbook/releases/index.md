@@ -34,11 +34,14 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
-### Next release (not yet published)
+### Upgrading to 0.2.3-alpha.14
+
+Pin all Mantle packages you use to `0.2.3-alpha.14` together and regenerate. Test sign-in, draft saves and
+publication with your data before upgrading. Production latency and existing application migrations remain unverified.
 
 **Breaking:**
 
-- `mantle init` signs in with email and password, and names admins by user id. The app shell's `src/auth.ts` turns on
+- `mantle init` signs in with email and password, and names admins by user id (#2320). The app shell's `src/auth.ts` turns on
   Better Auth's `emailAndPassword` and passes `ADMIN_USER_IDS` (a `wrangler.jsonc` var, comma-separated user ids) to
   the admin plugin as `adminUserIds`; `src/service.ts` serves the new `{ kind: "email-password" }` method, which Admin's
   sign-in page renders (sign in and create an account; `signUp: false` hides sign-up). Before → after: email code
@@ -47,13 +50,26 @@ move, and never booting 0.2 against a 0.1.x database.
   self-service reset ([Choose how users sign in](../cloudflare/sign-in-methods.md)). An existing app keeps its own
   `src/auth.ts` and is unaffected; to switch, apply the shell's changes and name its admins in `ADMIN_USER_IDS`.
   `docs/examples/club-events` and the Deploy to Cloudflare templates keep email codes.
-- describe's erasure plan publishes each `ignore` entry as an edge, like `follow` (#2316). Before → after:
+- describe's erasure plan publishes each `ignore` entry as an edge, like `follow` (#2316, #2321).
   `ignore: { field: reason }` → `ignore: [{ field, schema, column, partition?, reason }]`, sorted by field. A plan with
   `ignore` gets a new `planHash`, so a host re-reads describe and re-pins; retargeting an ignored reference now changes
   it too. A plan without `ignore` keeps its hash.
-
-- Admin's generic writes go through the generated Store, so both apply the same row rules (#2333). Regenerate with the
-  upgrade: bindings from an earlier version have no `store`, so Admin could not save.
+  - A detach that clears a field can now fail generation if a transition check forbids that change (#2319).
+    If clearing the field is intended, `NEW.field = OLD.field` → `NEW.field = OLD.field OR NEW.field IS NULL`.
+- Store now protects published rows by default, including system writes, batches and ref handlers (#2322).
+  Review [live edits](../concepts/lifecycle-and-locales.md#editing-live-content) before upgrading.
+  - For an intentional live change, `update(id, data, { lock })` → `update(id, data, { lock, live: true })`.
+    Only set this in authorized application code. To permit all generic live edits including Admin, opt into
+    `publishing.liveEdits` on the Schema. Keep draft changes separate if the current revision must stay online.
+  - Editing archived content → call `unpublish` first to restore the draft. Deleting published content →
+    call `unpublish` first. Use the new version for the following write.
+  - For custom MCP host pins on Schema tools, `schema:<name>` → `admin:tool:<toolName>`. Authorization still
+    receives the Schema target.
+- Admin now writes through the generated Store (#2333, #2334). Old bindings lack `store` → run `mantle generate`
+  with matching SDK and Admin versions before serving requests.
+  - For direct users of `@aotter/mantle-admin/server/native`, `nativeEntryProcedure` and `nativeEntryData` →
+    `store(db, caller).collection(name)`. Keep form and input validation in the caller.
+  - `NativeProcedureAdapter` → `NativeAdapter`. `RefChecks` and `NativeEntryProcedures` → no replacement (#2334).
   - A live edit in Admin or a singleton's MCP tool can no longer clear a required `nullable` field of a published row
     (#2323). It is refused with `INPUT_VALIDATION_FAILED`, and publishing a draft with such a field empty names the field
     instead of answering `CONFLICT`. A published row that already lost one stays editable in Admin once the save fills it;
@@ -66,10 +82,13 @@ move, and never booting 0.2 against a 0.1.x database.
 
 **Changes:**
 
+- For SDK-only changes, the [performance guide](../guides/performance.md#when-to-run) covers growing tables and
+  competing writers after functional tests (#2335).
+- [Global singleton](../reference/schema.md#global-singleton) Schemas allow at most one row across callers
+  (#2299, #2322). Reconcile existing rows before adding the unique index. Use `get()` to read, `lock: null`
+  for the first save and the observed version for edits. Use a composite unique index for scoped uniqueness.
 - The smoke kit signs in with the method the app serves (`GET /api/auth/methods`): email and password, or email code.
 - `near()` generates and runs on every native target; before, a View using it failed to generate (#2317). A circle that reaches a pole or crosses the antimeridian reads every longitude in its band.
-- Generate refuses a `transitionChecks` entry that can never hold once erasure sets its columns to NULL, which made
-  every erasure fail at run time (#2319). Before → after: such a check → allow the NULL (`… OR NEW.<field> IS NULL`).
 
 ### Upgrading to 0.2.3-alpha.13
 
