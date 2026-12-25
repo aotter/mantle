@@ -2,6 +2,10 @@
 import {
   NATIVE_COLUMNS,
   NATIVE_NOT_NULL,
+  d1Dialect,
+  indexDefinitions,
+  pgType,
+  sqliteType,
   notNullColumns,
   type LoweredPage,
   type RuntimePlan,
@@ -48,8 +52,22 @@ const aggregate = (n: SqlNode): boolean =>
     ["count", "sum", "min", "max", "avg"].includes(n.FuncCall.funcname?.at(-1)?.String?.sval)) ||
     Object.values(n).some(v => v && typeof v === "object" && (Array.isArray(v) ? v.some(aggregate) : aggregate(v))));
 
-/** Only complete grouped tuples, base ids and non-fanning singleton joins are proved. */
+/** Only complete grouped tuples, base ids and non-fanning joins are proved. */
 export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | undefined {
+  const storageType = plan.dialect.name === d1Dialect.name ? sqliteType : pgType;
+  // Input casts are already lowered. Check literal defaults against the declared type.
+  const fixedValue = (n: SqlNode, type: string): boolean => {
+    if (n.CoalesceExpr) return n.CoalesceExpr.args.every((arg: SqlNode) => fixedValue(arg, type));
+    if (n.TypeCast) return scalar(n.TypeCast.arg) && n.TypeCast.typeName.names.at(-1).String.sval === storageType(type);
+    const c = n.A_Const;
+    return !!(
+      c &&
+      ((c.sval && type === "text") ||
+        (c.ival && ["integer", "int4", "int8"].includes(type)) ||
+        ((c.ival || c.fval) && (type === "real" || type === "float8")) ||
+        (c.boolval && type === "bool"))
+    );
+  };
   let reason: string | undefined;
   const fail = (message: string) => {
     reason = message;
@@ -69,7 +87,9 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
     reason = undefined;
     const aliases = new Map<string, Relation>();
     const reduced = !!s.groupClause?.length || (s.targetList ?? []).some((t: SqlNode) => aggregate(t.ResTarget.val));
-    const relation = (n: SqlNode): Relation | undefined => {
+    const bySource = (rows: Relation[], field: Field) => rows.find(r => r.fields.get("id")?.source === field.source);
+    // Each preserved row source can independently supply the result's identity.
+    const relation = (n: SqlNode): Relation[] | undefined => {
       if (n.JoinExpr) {
         const left = relation(n.JoinExpr.larg),
           before = new Set(aliases.keys()),
@@ -79,41 +99,47 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
           v?.ColumnRef?.fields?.length === 2
             ? aliases.get(v.ColumnRef.fields[0].String?.sval)?.fields.get(fieldName(v)!)
             : undefined;
-        const lookup = (side: Relation, other: Relation, term: SqlNode): boolean => {
-          if (term?.BoolExpr?.boolop === "AND_EXPR")
-            return term.BoolExpr.args.some((x: SqlNode) => lookup(side, other, x));
-          const e = term?.A_Expr,
-            id = side.fields.get("id"),
-            otherId = other.fields.get("id");
-          if (!side.unique || !id || !otherId || e?.kind !== "AEXPR_OP" || e.name?.[0]?.String?.sval !== "=")
-            return false;
-          const a = column(e.lexpr),
-            b = column(e.rexpr);
-          const unique = (f: Field | undefined, value: Field | undefined) =>
-            f &&
-            value &&
+        const lookup = (side: Relation, other: Relation[]): boolean => {
+          if (side.single) return true;
+          const id = side.fields.get("id");
+          if (!side.unique || !id) return false;
+          const matched = new Set<string>();
+          const match = (key: SqlNode, value: SqlNode) => {
+            const f = column(key);
+            if (f?.source !== id.source) return;
+            const v = column(value);
             // SQLite can match distinct text keys ('1', '01') to the same integer.
-            f.type === value.type &&
-            f.source === id.source &&
-            value.source === otherId.source &&
-            (f.name === id.name ||
-              (!f.schema.userScopes?.length &&
-                !f.schema.scope &&
-                f.schema.unique?.some(index => index.length === 1 && index[0] === f.name)));
-          return !!(unique(a, b) || unique(b, a));
+            if (v ? bySource(other, v) && v.type === f.type : fixedValue(value, f.type)) matched.add(f.name);
+          };
+          const collect = (term: SqlNode) => {
+            if (term?.BoolExpr?.boolop === "AND_EXPR") return term.BoolExpr.args.forEach(collect);
+            const e = term?.A_Expr;
+            if (e?.kind !== "AEXPR_OP" || e.name?.[0]?.String?.sval !== "=") return;
+            match(e.lexpr, e.rexpr);
+            match(e.rexpr, e.lexpr);
+          };
+          collect(n.JoinExpr.quals);
+          // Use the same physical keys as DDL, including every partition prefix.
+          return (
+            matched.has(id.name) ||
+            indexDefinitions(id.schema.name, id.schema).some(
+              index => index.unique && index.columns.length && index.columns.every(name => matched.has(name)),
+            )
+          );
         };
-        const rightSingle = right.single || lookup(right, left, n.JoinExpr.quals);
-        const leftSingle = left.single || lookup(left, right, n.JoinExpr.quals);
+        const rightSingle = right.some(r => lookup(r, left));
+        const leftSingle = left.some(l => lookup(l, right));
         if (!rightSingle && (!leftSingle || n.JoinExpr.jointype === "JOIN_LEFT") && !reduced)
           return fail(
-            `Fanning join '${[...aliases.keys()].filter(alias => !before.has(alias)).join(", ")}': join on the joined Schema's id or a single-field unique key using columns of the same type, or reduce it to one row.`,
+            `Fanning join '${[...aliases.keys()].filter(alias => !before.has(alias)).join(", ")}': cannot prove a single match. Use = on the joined Schema's id or every column of one unique key (including scope) with values of the same type, or reduce it to one row.`,
           );
         if (n.JoinExpr.jointype === "JOIN_FULL" || n.JoinExpr.jointype === "JOIN_RIGHT") return;
         // The right side of LEFT JOIN may be absent: its fields cannot become NOT NULL cursor keys.
         if (n.JoinExpr.jointype === "JOIN_LEFT")
           for (const [alias, r] of aliases)
             if (!before.has(alias)) r.fields = new Map([...r.fields].map(([k, f]) => [k, { ...f, notNull: false }]));
-        return rightSingle ? left : leftSingle ? right : { ...left, unique: false };
+        if (n.JoinExpr.jointype === "JOIN_INNER" && leftSingle && rightSingle) return [...left, ...right];
+        return rightSingle ? left : leftSingle ? right : [{ ...left[0]!, unique: false }];
       }
       const r = n.RangeVar,
         sub = n.RangeSubselect;
@@ -163,16 +189,16 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
         };
         aliases.set(r?.alias?.aliasname ?? r?.relname ?? sub.alias.aliasname, fact);
       }
-      return fact;
+      return fact && [fact];
     };
-    const from = s.fromClause ?? [];
-    let base: Relation | undefined;
-    for (const n of from) {
-      const r = relation(n);
-      if (!r || (base && !base.single && !r.single)) return;
-      if (!base || !r.single) base = r;
+    let candidates: Relation[] = [];
+    for (const n of s.fromClause ?? []) {
+      const rows = relation(n);
+      if (!rows) return;
+      if (!candidates.length || candidates.some(r => r.single)) candidates = rows;
+      else if (!rows.some(r => r.single)) return;
     }
-    base ??= {
+    let base: Relation = candidates[0] ?? {
       fields: new Map(),
       names: new Set(),
       single: true,
@@ -228,7 +254,7 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
                 ? resolve(e.rexpr, false)
                 : undefined
             : undefined;
-      if (col && col.source === base!.fields.get("id")?.source) base!.ors.add(col.name);
+      if (col && col.source === base.fields.get("id")?.source) base.ors.add(col.name);
     };
     const fixed = (n: SqlNode): void => {
       if (n?.BoolExpr?.boolop === "AND_EXPR") n.BoolExpr.args.forEach(fixed);
@@ -239,7 +265,7 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
       if (scopeTerm(raw)) return fixed(raw[1]);
       if (anyOf(raw)) {
         const col = resolve(raw[1], false);
-        if (col && col.source === base!.fields.get("id")?.source) base!.sets.add(col.name);
+        if (col && col.source === base.fields.get("id")?.source) base.sets.add(col.name);
         return;
       }
       const e = n?.A_Expr;
@@ -249,9 +275,8 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
       const col = resolve(value === e.rexpr ? e.lexpr : e.rexpr, false);
       // A numeric CAST gives the comparison numeric affinity even for a text id.
       if (col?.type === "text" && value.TypeCast && value.TypeCast.typeName.names.at(-1).String.sval !== "text") return;
-      if (col && col.source === base!.fields.get("id")?.source) base!.fixed.add(col.name);
+      if (col) bySource(candidates, col)?.fixed.add(col.name);
     };
-    fixed(s.whereClause);
     const fields = new Map<string, Field>();
     for (const [name, expr] of targets) {
       const field = resolve(expr, false);
@@ -260,6 +285,10 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
     const group: SqlNode[] = s.groupClause ?? [],
       sorts: SqlNode[] = s.sortClause ?? [];
     const keys = sorts.map(k => resolve(k.SortBy.node));
+    // A one-to-one inner join can be paged from either side. Keep the ordered row's index and id.
+    const ordered = keys.find(k => k && k.name !== "id") ?? keys[0] ?? fields.get("id");
+    if (ordered) base = bySource(candidates, ordered) ?? base;
+    fixed(s.whereClause);
     if (sorts.length && reduced && !group.length)
       return fail("An aggregate without GROUP BY returns one row: remove its ORDER BY.");
     const computed = keys.findIndex(k => !k);
@@ -298,7 +327,7 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
         const order = keys.filter(k => k!.name !== "id") as Field[];
         if (order.length) {
           const schema = order[0]!.schema;
-          if (order.some(f => f.source !== base!.fields.get("id")?.source)) return;
+          if (order.some(f => f.source !== base.fields.get("id")?.source)) return;
           const serving = (prefix: ReadonlySet<string>) =>
             [...(schema.indexes ?? []), ...(schema.unique ?? [])].find(index => {
               let i = 0;
@@ -317,11 +346,11 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
                 `Missing index for ORDER BY (${columns}): declare a Schema index with [${fields}] in this order after any fixed equality prefix.`,
               );
             const prefix = index.slice(0, index.indexOf(order[0]!.name)),
-              set = prefix.filter(c => !base!.fixed.has(c)),
+              set = prefix.filter(c => !base.fixed.has(c)),
               eq = [...base.fixed].filter(c => c !== "id" && !order.some(f => f.name === c));
             // A column only an OR compares (#2105): an equality input fixes it; an index on the ordered columns is read in
             // order and filtered. Ordering by the OR's column first would scan that whole index too, so it is not offered.
-            const unfixed = set.filter(c => base!.ors.has(c) && !base!.sets.has(c)),
+            const unfixed = set.filter(c => base.ors.has(c) && !base.sets.has(c)),
               quoted = (cs: string[]) => cs.map(c => `'${field(c)}'`).join(", ");
             // The equality way names every unfixed prefix column: one a user-field term binds to a set needs its own too.
             const others = set.filter(c => !unfixed.includes(c));
@@ -366,10 +395,10 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
       }
     }
     const single =
-      base.single ||
+      !candidates.length ||
       (!group.length && (s.targetList ?? []).some((t: SqlNode) => aggregate(t.ResTarget.val))) ||
       s.limitCount?.A_Const?.ival?.ival === 1 ||
-      (base.unique && base.fixed.has("id"));
+      candidates.some(r => r.single || (r.unique && r.fixed.has("id")));
     return {
       relation: {
         fields,

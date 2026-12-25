@@ -330,6 +330,81 @@ test("a numeric cast or shadowed projection cannot hide a fanning text-key join"
   }
 });
 
+test("a joined key needs every column from one alias, with compatible equalities under AND", async () => {
+  const pair = vendors.replace("[[name]]", "[[name, category]]");
+  const sources = (on: string) => [
+    {
+      sourceId: "pair.yaml",
+      text:
+        source.replace(
+          "SELECT id, rank FROM items ORDER BY rank, id",
+          `SELECT i.id FROM items i LEFT JOIN vendors v ON ${on} ORDER BY i.id`,
+        ) + pair,
+    },
+  ];
+  for (const target of ["bun-sqlite", "cloudflare-d1", "bun-postgres", "cloudflare-postgres"] as const) {
+    const files = await generateOrThrow(target, sources("'local' = v.category AND i.id = v.name"));
+    expect(files["paged/views/items.ts"]).toBeDefined();
+    const mixed = sources("v.name = i.id AND v.category = 'local'");
+    mixed[0]!.text = mixed[0]!.text.replace(
+      "LEFT JOIN vendors v",
+      "LEFT JOIN (SELECT a.id, a.name, b.category FROM vendors a JOIN vendors b ON b.id = a.category) v",
+    );
+    await expect(generateOrThrow(target, mixed)).rejects.toThrow("Fanning join");
+    for (const on of [
+      "v.name = i.id OR v.category = 'local'",
+      "v.name = i.id AND v.category = v.name",
+      "v.name = i.id AND v.category = i.rank",
+      "v.name = i.id AND v.category IN ('local','other')",
+      "v.name = i.id AND v.category = COALESCE(v.category, 'local')",
+      "v.name = i.id AND v.name = 'local'",
+    ])
+      await expect(generateOrThrow(target, sources(on))).rejects.toThrow("Fanning join");
+  }
+}, 30000);
+
+test("fixed input defaults match the declared boolean and number key types after lowering", async () => {
+  for (const [type, fallback] of [
+    ["boolean", "false"],
+    ["number", "1.5"],
+  ] as const) {
+    const text =
+      source
+        .replace(
+          "  surface: public",
+          `  surface: public
+  input: {type: object, properties: {value: {type: ${type}}}}`,
+        )
+        .replace(
+          "SELECT id, rank FROM items ORDER BY rank, id",
+          `SELECT i.id FROM items i LEFT JOIN vendors v ON v.name = i.id AND v.category = COALESCE(input.value, ${fallback}) ORDER BY i.id`,
+        ) +
+      vendors
+        .replace("[[name]]", "[[name, category]]")
+        .replace("category: {type: string}", `category: {type: ${type}}`);
+    for (const target of ["bun-sqlite", "bun-postgres"] as const)
+      expect((await generateOrThrow(target, [{ sourceId: "typed.yaml", text }]))["paged/views/items.ts"]).toBeDefined();
+  }
+});
+
+test("a one-to-one inner join preserves either side for order, subsequent lookups and a fixed id", async () => {
+  const from = "FROM items i JOIN vendors v ON i.id = v.name AND v.category = 'local'";
+  for (const sql of [
+    `SELECT v.id, v.name ${from} ORDER BY v.name, v.id`,
+    `SELECT i.id, i.rank ${from} ORDER BY i.rank, i.id`,
+    `SELECT v.id, v.name ${from} LEFT JOIN vendors w ON w.id = v.id ORDER BY v.name, v.id`,
+    `SELECT v.name ${from} WHERE v.id = 'one'`,
+  ]) {
+    const text =
+      source.replace("SELECT id, rank FROM items ORDER BY rank, id", sql) +
+      vendors
+        .replace("[[name]]", "[[name, category]]")
+        .replace("type: object", "type: object\n    required: [name, category]");
+    for (const target of ["bun-sqlite", "bun-postgres"] as const)
+      expect((await generateOrThrow(target, [{ sourceId: "flip.yaml", text }]))["paged/views/items.ts"]).toBeDefined();
+  }
+});
+
 test("to-one LEFT JOIN preserves base pages, including missing and nullable references", async () => {
   for (const target of ["bun-sqlite", "bun-postgres"] as const)
     for (const key of ["id", "name"]) {
@@ -399,7 +474,7 @@ test("paging refusals name the failed proof and its remedy", async () => {
         "SELECT id, rank FROM items ORDER BY rank, id",
         "SELECT i.id, i.rank FROM items i LEFT JOIN vendors v ON v.category = i.id ORDER BY i.rank, i.id",
       ) + vendors,
-      "Fanning join 'v': join on the joined Schema's id or a single-field unique key",
+      "Fanning join 'v': cannot prove a single match",
     ],
     [
       source.replace(
