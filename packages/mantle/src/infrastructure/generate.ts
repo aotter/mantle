@@ -283,7 +283,7 @@ export async function generateFromSources(
 ): Promise<GenerateResult> {
   const postgres = request.target.endsWith("postgres");
   const dialect = postgres ? postgresDialect() : d1Dialect;
-  const compiled = await compilePlan(request.sources, dialect, "operational");
+  const compiled = await compilePlan(request.sources, dialect, "operational", request.admin);
   if (!compiled.ok)
     return { ok: false, diagnostics: compiled.diagnostics.map(({ code, path, message }) => ({ code, path, message })) };
   const wire = postgres ? postgresDialect_ : sqliteDialect;

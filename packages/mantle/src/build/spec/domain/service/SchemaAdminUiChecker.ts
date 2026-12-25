@@ -524,13 +524,19 @@ export function checkSchemaNavTargets(
     const eligible = eligibleIdRefs(schema, schemasByName);
     if (eligible.length < 2) return null;
     const names = eligible.join(", ");
-    // the line that keeps the current choice only exists when that choice would not close a parent cycle
-    const keep = eligible.find(field => !closesParentCycle(schema, field, schemasByName));
+    const example = eligible.find(field => {
+      const parent = schemasByName.get(resolveMantleRef(schema.spec.schema.properties?.[field])!.schema)!;
+      // A reverse standalone list still needs its parent after applying the suggestion.
+      return (
+        checkSchemaAdminUi(parent).nav?.parentCollection !== schema.metadata.name &&
+        !closesParentCycle(schema, field, schemasByName)
+      );
+    });
     return problem(
       "/spec/uiSchema/nav/parentField",
       undefined,
       `one of ${names}`,
-      `Schema '${schema.metadata.name}' has more than one required id x-mantle-ref (${names}); set uiSchema.nav.parentField to choose its parent.${keep === undefined ? "" : ` To keep the current choice, add nav: { parentField: ${keep} }.`}`,
+      `Schema '${schema.metadata.name}' has more than one required id x-mantle-ref (${names}); set uiSchema.nav.parentField to choose its parent.${example === undefined ? "" : ` For example, add nav: { parentField: ${example} }.`}`,
     );
   }
   return closesParentCycle(schema, declared, schemasByName)
@@ -550,10 +556,12 @@ function closesParentCycle(
   schemasByName: ReadonlyMap<string, SchemaManifest>,
 ): boolean {
   const seen = new Set<string>();
+  const target = resolveMantleRef(schema.spec.schema.properties?.[field])?.schema;
+  // A proposed parentField would exclude the reverse inference at its immediate target.
   for (
-    let at = resolveMantleRef(schema.spec.schema.properties?.[field])?.schema;
+    let at = target;
     at !== undefined && !seen.has(at);
-    at = foldParentOf(schemasByName.get(at), schemasByName)
+    at = foldParentOf(schemasByName.get(at), schemasByName, at === target ? schema.metadata.name : undefined)
   ) {
     if (at === schema.metadata.name) return true;
     seen.add(at);
@@ -580,7 +588,7 @@ export function declaresFoldUnder(body: JsonSchema, uiSchema: unknown, name: str
 
 const isFoldParent = (s: SchemaManifest | undefined): boolean => !!s && !s.spec.translates;
 
-/** Required `id` references to existing non-translates Schemas, in declaration order (the Admin descriptor's default parent is the first). */
+/** Required `id` references to existing non-translates Schemas, in declaration order. */
 function eligibleIdRefs(schema: SchemaManifest, schemasByName: ReadonlyMap<string, SchemaManifest>): string[] {
   return requiredMantleRefFields(schema.spec.schema)
     .filter(r => inferredParent(schema, r.collection, schemasByName))
@@ -598,26 +606,31 @@ const inferredParent = (
 function foldParentOf(
   schema: SchemaManifest | undefined,
   schemasByName: ReadonlyMap<string, SchemaManifest>,
+  child?: string,
 ): string | undefined {
   if (!schema || schema.spec.translates) return undefined;
-  const field = foldParentField(schema.spec.schema, declaredParentField(schema), name =>
-    inferredParent(schema, name, schemasByName),
+  const field = foldParentField(
+    schema.spec.schema,
+    declaredParentField(schema),
+    name => name !== child && inferredParent(schema, name, schemasByName),
   );
   return field === undefined ? undefined : resolveMantleRef(schema.spec.schema.properties?.[field])?.schema;
 }
 
 /** @internal The field a collection folds under its parent by, shared by the Admin descriptor and the cycle check:
- *  the declared nav.parentField, else the first required `id` reference, else the first required reference, each to a Schema `isParent` accepts
+ *  the declared nav.parentField, else the only required `id` reference, else the first required unique-field reference, each to a Schema `isParent` accepts
  *  (callers reject a Schema whose own declared nav.parentField points back, see `declaresFoldUnder`). */
 export function foldParentField(
   body: JsonSchema,
   declared: string | undefined,
   isParent: (name: string) => boolean,
 ): string | undefined {
+  if (declared !== undefined) return declared;
+  const ids = requiredMantleRefFields(body).filter(r => isParent(r.collection));
+  if (ids.length) return ids.length === 1 ? ids[0]!.field : undefined;
   const props = body.properties ?? {};
   const required = new Set(body.required ?? []);
-  const refs = Object.keys(props).filter(f => required.has(f) && isParent(resolveMantleRef(props[f])?.schema ?? ""));
-  return declared ?? requiredMantleRefFields(body).find(r => isParent(r.collection))?.field ?? refs[0];
+  return Object.keys(props).find(f => required.has(f) && isParent(resolveMantleRef(props[f])?.schema ?? ""));
 }
 
 const NATIVE_LIST_FIELDS: ReadonlySet<string> = new Set(RESERVED_ENTRY_COLUMNS);

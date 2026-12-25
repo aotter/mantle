@@ -1,5 +1,7 @@
 import { test, expect } from "bun:test";
 import { generateFromSources } from "../src/infrastructure/generate.js";
+import { loadGenerated } from "./apps/link.js";
+
 const schema = (name: string, nav?: object) =>
   JSON.stringify({
     apiVersion: "cms.mantle.aotter.net/v2",
@@ -19,10 +21,10 @@ const view = (name: string, nav?: object) =>
     metadata: { name },
     spec: { surface: "admin", sql: "SELECT id, label FROM quotes ORDER BY id", ...(nav ? { uiSchema: { nav } } : {}) },
   });
-const run = (docs: string[]) =>
+const run = (docs: string[], admin = true) =>
   generateFromSources({
     target: "bun-sqlite",
-    admin: true,
+    admin,
     sources: { sources: [{ sourceId: "a.yaml", text: docs.join("\n---\n") }] },
   });
 const codes = (r: Awaited<ReturnType<typeof run>>) => (r.ok ? [] : r.diagnostics.map(d => `${d.code} ${d.path}`));
@@ -193,7 +195,27 @@ const parentOf = (r: Awaited<ReturnType<typeof run>>) => {
   return /"name":"lines".*?"parent":(\{[^}]*\})/.exec(r.files["admin-descriptors.ts"]!)?.[1];
 };
 
-test("generate refuses a Schema with two required id references and no nav.parentField, naming the line that keeps today's parent", async () => {
+test("without Admin, keep both references and the MCP catalogue without choosing a workbench parent", async () => {
+  const parents = [schema("quotes"), schema("customers")];
+  const result = await run([...parents, twoRefs()], false);
+  if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
+  const { allCollections, mcpAppCatalogues } = await loadGenerated(result.files["admin-descriptors.ts"]!);
+  expect(allCollections.lines.parent).toBeNull();
+  expect(allCollections.lines.schema.properties).toMatchObject({
+    quoteId: { "x-mantle-ref": "quotes" },
+    customerId: { "x-mantle-ref": "customers" },
+  });
+  expect(mcpAppCatalogues.public).toBeDefined();
+  for (const nav of [{ standalone: true }, { parentField: "missing" }])
+    expect(codes(await run([...parents, twoRefs(nav)], false))).toEqual([
+      "SCHEMA_UI_INVALID /spec/uiSchema/nav/parentField",
+    ]);
+  expect(parentOf(await run([...parents, twoRefs({ parentField: "customerId" })], false))).toBe(
+    '{"collection":"customers","parentField":"id","childField":"customerId"}',
+  );
+});
+
+test("generate refuses a Schema with two required id references and no nav.parentField, suggesting a parent", async () => {
   const r = await run([schema("quotes"), schema("customers"), twoRefs()]);
   expect(codes(r)).toEqual(["SCHEMA_UI_INVALID /spec/uiSchema/nav/parentField"]);
   const message = r.ok ? "" : r.diagnostics[0]!.message;
@@ -204,6 +226,36 @@ test("generate refuses a Schema with two required id references and no nav.paren
   const standalone = await run([schema("quotes"), schema("customers"), twoRefs({ standalone: true })]);
   expect(codes(standalone)).toEqual(["SCHEMA_UI_INVALID /spec/uiSchema/nav/parentField"]);
   expect(standalone.ok ? "" : standalone.diagnostics[0]!.message).toContain("nav: { parentField: quoteId }");
+});
+
+test("the suggested parent accounts for the reverse edge it would exclude", async () => {
+  const linked = (name: string, ...refs: string[]) =>
+    doc(name, {
+      title: name,
+      schema: {
+        type: "object",
+        required: refs,
+        properties: Object.fromEntries(refs.map(ref => [ref, { type: "string", "x-mantle-ref": ref }])),
+      },
+    });
+  // Choosing quotes would leave it folded under batches, which folds under lines.
+  const parents = [linked("quotes", "lines", "batches"), linked("batches", "lines"), schema("customers")];
+  const result = await run([...parents, twoRefs({ standalone: true })], false);
+  expect(result.ok ? "" : result.diagnostics[0]!.message).toContain("nav: { parentField: customerId }");
+  expect((await run([...parents, twoRefs({ standalone: true, parentField: "customerId" })], false)).ok).toBe(true);
+  expect((await run([...parents, twoRefs({ standalone: true, parentField: "quoteId" })], false)).ok).toBe(false);
+});
+
+test("the suggested parent cannot strand another standalone collection", async () => {
+  const quotes = doc("quotes", {
+    title: "Quotes",
+    uiSchema: { nav: { standalone: true } },
+    schema: { type: "object", required: ["line"], properties: { line: { type: "string", "x-mantle-ref": "lines" } } },
+  });
+  const parents = [quotes, schema("customers")];
+  const result = await run([...parents, twoRefs()]);
+  expect(result.ok ? "" : result.diagnostics[0]!.message).toContain("nav: { parentField: customerId }");
+  expect((await run([...parents, twoRefs({ parentField: "customerId" })])).ok).toBe(true);
 });
 
 test("the ambiguity diagnostic only suggests a line that passes the cycle check", async () => {

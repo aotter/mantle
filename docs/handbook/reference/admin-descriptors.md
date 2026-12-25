@@ -13,6 +13,8 @@ execution plan or SQL AST, storage access or execution observer is included.
 - `collections` matches the 0.2 navigation projection: translation Schemas fold
   into their parents; composition, parent picker, media fields, indexed sorts,
   enum filters and list presentation retain their declared field names.
+  Without `--admin`, `parent: null` can also mean the manifest leaves multiple
+  eligible parents unresolved. Generate with `--admin` to validate navigation.
 - `allCollections` includes translation and child editor descriptors by name.
   `scopeField` identifies the private scope field; `exportFields` lists only
   declared, exportable data fields (excluding scope/geo). CSV uses these facts

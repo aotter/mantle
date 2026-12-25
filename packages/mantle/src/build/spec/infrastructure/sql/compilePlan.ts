@@ -1553,9 +1553,10 @@ export async function compilePlan(
   sources: ManifestSourceSet,
   dialect: SqlDialect = d1,
   defaultLifecycle: "operational" | "publishing" = "publishing",
+  admin = false,
 ): Promise<CompilePlanResult> {
   const parsed = parseManifestSources(sources, defaultLifecycle);
   if (!parsed.ok) return parsed;
-  const linked = linkManifestSet(parsed.value);
+  const linked = linkManifestSet(parsed.value, admin);
   return linked.ok ? compileLinkedPlan(linked.value, dialect) : linked;
 }

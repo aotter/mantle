@@ -56,10 +56,10 @@ export interface LinkedManifestSet {
 export type LinkResult<T> = ParseResult<T>;
 
 /** Pure cross-manifest resolution. A failed graph never exposes a linked value. */
-export function linkManifestSet(parsed: ParsedManifestSet): LinkResult<LinkedManifestSet> {
+export function linkManifestSet(parsed: ParsedManifestSet, admin = false): LinkResult<LinkedManifestSet> {
   const manifests = parsed.entries.map(entry => entry.manifest);
   const filePaths = sourceFilePaths(parsed.entries);
-  const graph = validateManifestGraph(manifests, filePaths);
+  const graph = validateManifestGraph(manifests, filePaths, admin);
   const diagnostics = graph.diagnostics.map(diagnostic => attachSource(diagnostic, parsed.entries));
   if (diagnostics.some(diagnostic => diagnostic.severity === "error")) {
     return { ok: false, diagnostics };
