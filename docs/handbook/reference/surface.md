@@ -120,8 +120,20 @@ compiler's `id` tiebreak. Its ordered columns must match an index after fixed
 equality prefixes; a user-field `IN` scope or restrict is not one (see
 [index prefixes](schema.md#index-prefixes-for-paged-views)); multiple columns and mixed directions
 retain the authored order. CTE projections preserve the proof; joins must have a
-proved singleton side, or equality on the joined Schema's `id` or single-field
-unique key. Compare columns of the same declared type. SQLite can match both
+proved singleton side or match at most one row per base row. In `ON`, use
+`=` on the joined Schema's `id` or on **every column of one unique index**,
+including scope columns. Combine equalities with `AND`. For example, given
+`uniqueIndexes: [[lang, entry]]` on `markers`:
+
+```sql
+LEFT JOIN markers m ON m.entry = p.id AND m.lang = COALESCE(input.lang, 'en')
+```
+
+Use a column of the same declared type from the other side, a compatible
+literal or input, or `COALESCE` of fixed values. A partial key, `OR` or `IN`
+cannot establish a single match. A user-field scope still needs an explicit
+equality on the partition column. For a hidden owner column, join on `id`
+or reduce the source to one row. SQLite can match both
 `'1'` and `'01'` to integer `1`, which would repeat the base id and lose rows
 across pages. Give derived columns distinct names (including case-insensitive
 matches) and list them explicitly in a subquery or CTE used for paging.

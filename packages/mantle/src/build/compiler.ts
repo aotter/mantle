@@ -42,6 +42,9 @@ export type {
 export type { SqlNode } from "./spec/domain/model/SqlIr.js";
 export type { RowMode } from "./spec/domain/service/SqlRowPolicy.js";
 export type { SiteDefaults } from "./spec/domain/model/SiteConfig.js";
+export { indexDefinitions } from "./core/sql/storage.js";
+export { pgType } from "./postgres/codec.js";
+export { sqliteType } from "./d1/codec.js";
 export { lowerPlan } from "./core/sql/lowered.js";
 export { q as quoteIdentifier } from "./core/sql/ast.js";
 export { d1Dialect } from "./d1/dialect.js";

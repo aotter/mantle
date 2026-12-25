@@ -39,12 +39,13 @@ export async function verifyPaging(
           : new Date(row.day * 86400000).toISOString().slice(0, 10),
       }));
     const limit = 2;
+    const input = name === "ordered" || name === "mixed" ? { session: "s" } : name === "joined" ? { lang: null } : {};
     let cursor: string | undefined,
       roundtrips = 0;
     const got: any[] = [];
     do {
       const before = counted();
-      const page = await pages[name]!(db, caller, name === "ordered" || name === "mixed" ? { session: "s" } : {}, {
+      const page = await pages[name]!(db, caller, input, {
         limit,
         cursor,
       });
@@ -69,14 +70,16 @@ export async function verifyPaging(
       );
     if (name === "joined")
       check(
-        got.every(row => row.latest_id === "0008"),
-        "singleton join source excludes other tenant",
+        got.every(row => row.latest_id === "0008" && row.marker === (row.id === "0000" ? "first" : null)),
+        "tenant singleton, default language and missing markers",
       );
     check(
       got.every(row => !Object.keys(row).some(k => k.startsWith("_k"))),
       "hidden keys removed",
     );
   }
+  const translated = await pages.joined!(db, caller, { lang: "fr" }, { limit: 1 });
+  check(translated.rows[0].marker === "last", "explicit language selects the other unique pair");
   const one = await pages.lookup!(db, caller, { id: "0000" }, { limit: 1 });
   check(one.rows.length === 1 && one.rows[0].at === "2026-10-13T00:00:00.123456Z", "singleton temporal wire precision");
   check((await pages.lookup!(db, caller, { id: "other" })).rows.length === 0, "singleton tenant isolation");
@@ -123,5 +126,7 @@ export function pagingSeed(pg: boolean): string {
   rows.push(
     `('other',1,${pg ? "now(),now()" : "0,0"},'b','s',0,0,${pg ? "DATE '2026-10-13'" : "20739"},${pg ? "TIMESTAMPTZ '2026-10-13T00:00:01.123456Z'" : "1791849601123456"})`,
   );
-  return `INSERT INTO sessions(id,version,created_at,updated_at,owner,label) VALUES ('s',1,${pg ? "now(),now()" : "0,0"},'a','session'); INSERT INTO positions(id,version,created_at,updated_at,owner,session,block,position,day,at) VALUES ${rows.join(",")}`;
+  const times = pg ? "now(),now()" : "0,0";
+  return `INSERT INTO markers(id,version,created_at,updated_at,lang,entry) VALUES ('first',1,${times},'en','0000'),('other',1,${times},'fr','0000'),('last',1,${times},'fr','0008');
+  INSERT INTO sessions(id,version,created_at,updated_at,owner,label) VALUES ('s',1,${pg ? "now(),now()" : "0,0"},'a','session'); INSERT INTO positions(id,version,created_at,updated_at,owner,session,block,position,day,at) VALUES ${rows.join(",")}`;
 }

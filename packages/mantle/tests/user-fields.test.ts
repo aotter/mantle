@@ -775,7 +775,7 @@ test("translation parent scope remains inside EXISTS when the child field is { a
   }
 });
 
-test("partitioned unique keys cannot prove a multi-region join non-fanning", async () => {
+test("partitioned unique keys need the full region prefix to prove a to-one join", async () => {
   const scoped = JSON.parse(schema);
   scoped.spec.scope = "region IN auth.user('region')";
   scoped.spec.uniqueIndexes = [["tier"]];
@@ -785,12 +785,14 @@ test("partitioned unique keys cannot prove a multi-region join non-fanning", asy
   );
   v.spec.surface = "admin";
   v.spec.requires = { auth: { all: ["ctx.admin"] } };
-  for (const target of ["bun-sqlite", "cloudflare-d1", "bun-postgres", "cloudflare-postgres"] as const)
-    await expect(
-      generateOrThrow(target, [
-        { sourceId: "fanout.yaml", text: [scoped, other, v].map(m => JSON.stringify(m)).join("\n---\n") },
-      ]),
-    ).rejects.toThrow("Fanning join");
+  const text = [scoped, other, v].map(m => JSON.stringify(m)).join("\n---\n");
+  for (const target of ["bun-sqlite", "cloudflare-d1", "bun-postgres", "cloudflare-postgres"] as const) {
+    await expect(generateOrThrow(target, [{ sourceId: "fanout.yaml", text }])).rejects.toThrow("Fanning join");
+    const complete = text.replace("a.tier=b.tier", "a.tier=b.tier AND a.region=b.region");
+    expect(
+      (await generateOrThrow(target, [{ sourceId: "full.yaml", text: complete }]))["paged/views/joined.ts"],
+    ).toBeDefined();
+  }
 });
 
 test("numeric user fields bind finite numbers and inferred enum/type conflicts are refused", async () => {
