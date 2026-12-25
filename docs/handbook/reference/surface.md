@@ -123,7 +123,9 @@ retain the authored order. CTE projections preserve the proof; joins must have a
 proved singleton side, or equality on the joined Schema's `id` or single-field
 unique key. Compare columns of the same declared type. SQLite can match both
 `'1'` and `'01'` to integer `1`, which would repeat the base id and lose rows
-across pages. LEFT JOIN accepts nullable or missing
+across pages. Give derived columns distinct names (including case-insensitive
+matches) and list them explicitly in a subquery or CTE used for paging.
+LEFT JOIN accepts nullable or missing
 base references while preserving the base order/key tuple; joined fields remain
 nullable cursor keys. Refusals identify the nullable key, missing ORDER BY index,
 or fanning join and state a remedy. Relation aliases and nested CTE

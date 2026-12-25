@@ -181,9 +181,16 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
       sets: new Set(),
       ors: new Set(),
     };
-    const targets = new Map<string, SqlNode>(
-      (s.targetList ?? []).map((t: SqlNode) => [t.ResTarget.name ?? fieldName(t.ResTarget.val), t.ResTarget.val]),
-    );
+    const targets = new Map<string, SqlNode>();
+    const names = new Set<string>();
+    for (const { ResTarget: t } of s.targetList ?? []) {
+      const name = t.name ?? fieldName(t.val);
+      // SQLite takes the first of duplicate names (case-insensitive). A star can hide one too.
+      if ((name && names.has(name.toLowerCase())) || (s !== ast.SelectStmt && t.val.ColumnRef?.fields.at(-1)?.A_Star))
+        return fail("Ambiguous paging projection: name each derived column explicitly and use distinct aliases.");
+      if (name) names.add(name.toLowerCase());
+      targets.set(name, t.val);
+    }
     const resolve = (n: SqlNode, output = true): Field | undefined => {
       const fields = n?.ColumnRef?.fields;
       if (fields?.every((f: SqlNode) => f.String) && fields.length <= 2) {
@@ -237,7 +244,11 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
       }
       const e = n?.A_Expr;
       if (e?.kind !== "AEXPR_OP" || e.name?.[0]?.String?.sval !== "=") return;
-      const col = scalar(e.rexpr) ? resolve(e.lexpr, false) : scalar(e.lexpr) ? resolve(e.rexpr, false) : undefined;
+      const value = scalar(e.rexpr) ? e.rexpr : scalar(e.lexpr) ? e.lexpr : undefined;
+      if (!value) return;
+      const col = resolve(value === e.rexpr ? e.lexpr : e.rexpr, false);
+      // A numeric CAST gives the comparison numeric affinity even for a text id.
+      if (col?.type === "text" && value.TypeCast && value.TypeCast.typeName.names.at(-1).String.sval !== "text") return;
       if (col && col.source === base!.fields.get("id")?.source) base!.fixed.add(col.name);
     };
     fixed(s.whereClause);
