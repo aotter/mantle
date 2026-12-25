@@ -51,12 +51,9 @@ The schemaVersion 1 report contains:
   additions under `id: "schedule:<name>"` as `widened`, removals as `narrowed`, and field edits
   (`cron`, `procedure`, `hasInput`, `inputHash`) as `changed`. Schedules never enter `targets` or
   `targetHash` (ADR-0049).
-- `erasure` (omitted until every Schema declares [`erasure`](schema.md#erasure) and covers its references): `{ contract:
-  1, planHash, schemas: [{ schema, action, columns, anonymize?, reason?, follow?, ignore? }] }`, ordered by Schema name.
-  `columns` names the columns that hold the subject (the scope owner column, if any, and `author_id`); `anonymize` lists
-  storage columns. Each `follow` entry is `{ field, schema, column, partition? }`: this Schema's `field` holds `column`
-  of a `schema` row, and `partition` lists the `[parent, child]` scope columns that must match. Each `ignore` entry is
-  the same edge with its `reason`: `{ field, schema, column, partition?, reason }`. `planHash`
+- [`erasure`](schema.md#erasure) appears when enabled. It reports `{ contract: 1, planHash, schemas: [{ schema, action, columns, reason }] }`
+  in Schema name order. Columns identify the owner and author links. The plan describes intent. A host pins the
+  implementation by release as well. `planHash`
   is what a host pins in the [host erasure contract](../guides/account-erasure.md#host-erasure-contract); `diffApp`
   reports a change to it as `{ id: "erasure", field: "planHash" }`. It never enters `targets` or `targetHash`.
 

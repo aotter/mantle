@@ -1,4 +1,4 @@
-import { describeApp, erasureWarnings } from "../domain/describe/index.js";
+import { describeApp } from "../domain/describe/index.js";
 /** Build-time assembly only. None of these imports enter generated applications. */
 import {
   compilePlan,
@@ -269,6 +269,8 @@ function missingMcpWarnings(plan: RuntimePlan): string[] {
 }
 
 export interface GenerateRequest {
+  /** Module exporting erase, relative to the generated output directory. */
+  readonly erasureModule?: string;
   readonly target: Target;
   readonly admin?: boolean;
   readonly sources: ManifestSourceSet /** Select the optional generated site/media capability and deployment tables. */;
@@ -364,6 +366,7 @@ export async function generateFromSources(
   const report = await describeApp(compiled.plan);
   const result = generate({
     description: report,
+    erasureModule: request.erasureModule,
     target: request.target,
     admin: request.admin,
     adminPages,
@@ -423,7 +426,6 @@ export async function generateFromSources(
       ...sqlOutputWarnings(compiled.plan),
       ...(request.admin ? [...adminCreateWarnings(compiled.plan), ...adminSearchWarnings(compiled.plan)] : []),
       ...(compiled.plan.access?.warnings ?? []),
-      ...erasureWarnings(compiled.plan),
     ],
     files: { ...files, ...gatewayFiles, ...generatedFiles({ "schema.sql": ddl.join(";\n\n") + ";\n" + siteSql }) },
   };

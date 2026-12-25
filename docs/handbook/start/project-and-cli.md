@@ -51,6 +51,7 @@ tested on each one they apply to. Other handles may adapt to the same
 | `--admin` | Emit native Admin bindings and `admin/*` modules; install the separate Admin package. |
 | `--auth <module>` | Read plain `authOptions(env)` (or an exported auth instance's options) and append selected Better Auth DDL. Repeat it once per Better Auth instance. Prefer plain options without initialization side effects. |
 | `--site <module>` | Read `siteDefaults`; emit site/media bindings and deployment SQL. |
+| `--erasure <module>` | Load the [application erasure handler](../guides/account-erasure.md). Required exactly when Schemas declare erasure. |
 | `--wrangler <path>` | `cloudflare-*` targets only. The JSONC/JSON/TOML config to update, or the new file to create (its directory must exist); paths in it are written relative to its directory. Default: `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` in the current directory, else a new `wrangler.jsonc` there. TOML receives manual-edit instructions. `bun-*` targets read and write no Wrangler config. |
 | `--entry <path>` | Worker source entry; default `src/worker.ts`. The scripts `init` writes pass `src/index.ts`. |
 | `--outdir <path>` | Bundle output; default `dist`. The Worker goes to `<outdir>/worker`. Keep separate from source/generated files. |
@@ -76,7 +77,7 @@ config in the current directory, or creates `wrangler.jsonc` there; run it from 
 ## Outputs
 
 `generated/.mantle-inputs.json` records the Mantle version, the target, and a hash of every input the run read (manifests and the
-`--auth` and `--site` modules). `mantle bundle`, which Wrangler runs for `wrangler dev` and every
+`--auth`, `--site` and `--erasure` modules). `mantle bundle`, which Wrangler runs for `wrangler dev` and every
 deploy, refuses to build when an input changed since, so stale generated code cannot run; regenerate and rebuild.
 Commit it with the other generated files.
 Under `wrangler dev` (Wrangler sets `WRANGLER_COMMAND=dev`) the refusal is one line per change instead of a failed

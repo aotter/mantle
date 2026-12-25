@@ -121,7 +121,6 @@ test.concurrent("generate --migrations fails --check until the newest migration 
           metadata: { name: "notes" },
           spec: {
             title: "Notes",
-            erasure: { action: "detach" },
             schema: { type: "object", required: ["label"], properties },
           },
         }),
@@ -673,3 +672,40 @@ test.concurrent("generate no longer takes --admin-extensions, and a widget namin
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("generate and --check require an application implementation for declared erasure", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mantle-erasure-"));
+  try {
+    const args = [cli, "generate", "bun-sqlite", "generated", "notes.yaml"];
+    const run = (...flags: string[]) => runNode([...args, ...flags], { cwd: dir });
+    await writeFile(
+      join(dir, "notes.yaml"),
+      `apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: notes }
+spec:
+  title: Notes
+  erasure: { action: custom, reason: Delete private notes }
+  schema: { type: object, properties: { body: { type: string } } }`,
+    );
+    const flags = ["--erasure", "policy.ts"];
+    for (const extra of [[], ["--check"]]) {
+      const absent = await run(...extra);
+      expect(absent.status).toBe(1);
+      expect(absent.stderr).toContain("--erasure");
+      await writeFile(join(dir, "policy.ts"), "export const erase=1");
+      const bad = await run(...flags, ...extra);
+      expect(bad.status).toBe(1);
+      expect(bad.stderr).toContain("must export a function");
+    }
+    const policy = join(dir, "policy.ts");
+    await writeFile(policy, 'export function erase(){throw Error("never run during generation")}');
+    expect((await run(...flags)).status).toBe(0);
+    expect((await run(...flags, "--check")).status).toBe(0);
+    expect(await readFile(join(dir, "generated/erasure.ts"), "utf8")).toContain('"../policy.js"');
+    await rm(policy);
+    expect((await run(...flags, "--check")).status).toBe(1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);

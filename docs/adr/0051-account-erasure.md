@@ -14,6 +14,34 @@ deletion, and erasure of anything a host keeps outside the application.
 
 ---
 
+## Proposed amendment • application-owned erasure
+
+Replaces decisions 1–4 and 7–9 for the next alpha. Decisions 5–6 still apply. The sections below record
+the earlier implementation for migration.
+
+The application knows which business records must survive. A trigger can copy a value without an author.
+Detaching an author can also advance the optimistic lock version without creating a new publication.
+Neither the reference graph nor a column list proves that erasing a person leaves an application consistent.
+
+- As with the [schedule runner](0049-scheduled-triggers.md), Core owns the portable contract.
+  Omit erasure everywhere or declare `custom` or `retain` and a reason on each Schema. The plan hash covers
+  these declarations and the application implementation mode. Pin the deployed release separately.
+- Generation requires one application module exporting `erase` whenever the plan exists. The CLI checks
+  the export before writing artifacts, including during `--check`. Describe reads only the declaration.
+- The application owns the transaction, copies, references, redaction, retention and deduplication. Its handler
+  takes the database and a subject, request id and plan hash. It returns counts for every custom Schema.
+  Core supplies zero counts for retained Schemas. It emits no application data mutations.
+- Core persists a claim before dispatch and accepts the first valid counts using a conditional update.
+  A handler can run again after a crash or during concurrent delivery. Persist business results atomically
+  with the application's writes. External cleanup remains an idempotent post-handler hook.
+  The existing receipt table needs no new columns. Pending claims use `pending` or `pending-hook` in
+  `counts` until validated counts replace them. Only a completed receipt confirms delivery.
+- The host owns confirmation, suspension, release pinning, retry and manual resolution. The response still
+  follows contract v1. A receipt attests to reported work only. It cannot certify legal compliance.
+
+Drain old requests before upgrading. The [migration guide](../handbook/guides/account-erasure.md)
+covers the change. Earlier alpha declarations that requested generated SQL fail validation.
+
 ## Context
 
 An end user could not delete their own account. An administrator's `identity.deleteUser` removed only the auth rows:

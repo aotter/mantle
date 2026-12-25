@@ -53,20 +53,6 @@ for (const page of nativePages) {
     blocks.forEach((block, index) => writeFileSync(join(project, `${index}.yaml`), block));
     const cli = join(nativeSdk, "dist/infrastructure/cli.js");
     const generate = [cli, "generate", "cloudflare-d1", "generated", ...blocks.map((_, index) => `${index}.yaml`)];
-    for (const args of blocks.length ? [generate, [...generate, "--check"]] : []) {
-      const run = spawnSync(process.execPath, args, { cwd: project, encoding: "utf8" });
-      // Handbook manifests illustrate one feature each, so they may leave erasure undeclared; and the SQL patterns
-      // guide shows place-order's silent INSERT … SELECT on purpose, before its onNoRows fix (#2171).
-      const output = (run.stdout + run.stderr)
-        .replace(/^warning: The app cannot erase an account .*$/gm, "")
-        .replace(
-          page.endsWith("/guides/sql-patterns.md")
-            ? /^warning: Procedure 'place-order' starts with INSERT … SELECT: .*$/gm
-            : /$^/,
-          "",
-        );
-      if (run.status !== 0 || /^warning:/m.test(output)) throw new Error(`${page}: ${run.stdout}${run.stderr}`);
-    }
     const code = [...source.matchAll(/^```ts\n([\s\S]*?)^```$/gm)].map(match => match[1]);
     for (const [index, block] of code.entries()) {
       // A block that starts with `// src/<name>.ts` is that file, so sibling blocks can import it.
@@ -74,6 +60,18 @@ for (const page of nativePages) {
       const directory = named || block.includes("../generated/") ? join(project, "src") : project;
       mkdirSync(directory, { recursive: true });
       writeFileSync(named ? join(project, named) : join(directory, `example${index}.ts`), block);
+    }
+    if (page.endsWith("/guides/account-erasure.md")) generate.push("--erasure", "src/policy.ts");
+    for (const args of blocks.length ? [generate, [...generate, "--check"]] : []) {
+      const run = spawnSync(process.execPath, args, { cwd: project, encoding: "utf8" });
+      // The SQL patterns guide demonstrates an INSERT ... SELECT without a guard.
+      const output = (run.stdout + run.stderr).replace(
+        page.endsWith("/guides/sql-patterns.md")
+          ? /^warning: Procedure 'place-order' starts with INSERT … SELECT: .*$/gm
+          : /$^/,
+        "",
+      );
+      if (run.status !== 0 || /^warning:/m.test(output)) throw new Error(`${page}: ${run.stdout}${run.stderr}`);
     }
     writeFileSync(
       join(project, "tsconfig.json"),

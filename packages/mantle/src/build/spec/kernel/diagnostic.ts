@@ -49,7 +49,7 @@ export const DIAGNOSTIC_CODES = [
   "SCHEMA_SEARCH_INVALID",
   "SCHEMA_SEARCH_FIELD_UNKNOWN",
   "SCHEMA_TTL_INVALID",
-  // ADR-0051: a malformed `Schema.spec.erasure`, or delete/detach on a Schema an UPDATE/DELETE database Trigger copies.
+  // ADR-0051: invalid or incomplete application erasure declarations.
   "SCHEMA_ERASURE_INVALID",
   // #1822: a malformed `Schema.spec.lock`, and a lock `EXISTS` no declared index serves.
   "SCHEMA_LOCK_INVALID",

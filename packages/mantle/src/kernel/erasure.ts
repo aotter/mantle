@@ -1,9 +1,8 @@
 /**
- * Account erasure (ADR-0051): run an app's generated erasure plan once per request id, and answer the host erasure
+ * Account erasure (ADR-0051): record an application's results per request id, and answer the host erasure
  * contract (`ctx.props.mantleErasure`) in gateway mode. Generated `erasure.ts` is the only caller.
  */
-import { ContractError, type Gateway, type RequestContext, type Row } from "./contracts.js";
-import type { Bound } from "./binds.js";
+import { ContractError, type Gateway, type RequestContext } from "./contracts.js";
 import { surfaceFailure } from "./surface-failure.js";
 import { record, text } from "./host-caller.js";
 
@@ -12,34 +11,33 @@ export interface ErasureReceipt {
   readonly requestId: string;
   readonly planHash: string;
   readonly schemas: Readonly<Record<string, { readonly deleted: number; readonly detached: number }>>;
-  /** When the SQL and `onErase` both finished (ISO 8601). */
+  /** When the handler and `onErase` both finished (ISO 8601). */
   readonly completedAt: string;
 }
 export interface Erasure {
   readonly subject: string;
   readonly requestId: string;
 }
+/** Application-owned work must be idempotent by requestId, including concurrent retries. */
+export type ErasureHandler<DB> = (
+  db: DB,
+  request: Erasure & { readonly planHash: string },
+) => Promise<ErasureReceipt["schemas"]> | ErasureReceipt["schemas"];
 export interface ErasureOptions {
   /** Idempotency key for this subject: a repeated id returns the stored receipt and runs only what did not finish. */
   readonly requestId: string;
   /**
-   * Data outside the database (object-storage prefixes): runs after the SQL commits. A request claimed with a hook
+   * Data outside the database (object-storage prefixes): runs after the handler succeeds. A request claimed with a hook
    * stays incomplete until a call with the hook returns; it must be idempotent.
    */
   readonly onErase?: (erasure: Erasure) => void | Promise<void>;
 }
-/** A bind of a generated statement, by name. */
-export type ErasureBind = "requestId" | "subject" | "now" | "fingerprint" | "done";
-/** One generated statement and the order of its binds. */
-export type ErasureStatement = readonly [sql: string, binds: readonly ErasureBind[]];
 /** What `mantle generate` emits for one target. */
 export interface ErasureProgram<DB> {
+  readonly handler: ErasureHandler<DB>;
+  readonly schemas: readonly { readonly schema: string; readonly action: "custom" | "retain" }[];
   readonly planHash: string;
-  /** Claims the request id and stores the counts; the statements after it run in the same transaction (a D1 batch). */
-  readonly statements: readonly ErasureStatement[];
-  readonly now: (ms: number) => unknown;
   readonly read: (db: DB, sql: string, binds: unknown[]) => unknown;
-  readonly procedure: (db: DB, steps: readonly Bound[], path: string) => Promise<Row[][]>;
   readonly param: (n: number) => string;
   /** True for a transaction handle; D1 has none. */
   readonly inTransaction?: (db: DB) => boolean;
@@ -59,7 +57,27 @@ export async function fingerprint(requestId: string, subject: string): Promise<s
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Run the plan as the system: one transaction per database, idempotent per `requestId`, then `onErase`. */
+// Rebuild the receipt from integers only. Never persist a handler's arbitrary object or its toJSON.
+function receiptCounts(schemas: ErasureProgram<unknown>["schemas"], result: ErasureReceipt["schemas"]) {
+  if (!record(result) || Object.keys(result).length !== schemas.filter(s => s.action === "custom").length)
+    throw new Error("Erasure needs counts for exactly the custom Schemas.");
+  const counts: Record<string, { deleted: number; detached: number }> = Object.create(null);
+  for (const { schema, action } of schemas) {
+    if (action === "retain") {
+      counts[schema] = { deleted: 0, detached: 0 };
+      continue;
+    }
+    const value = Object.hasOwn(result, schema) && result[schema];
+    if (!value || !record(value)) throw new Error(`Missing erasure counts for ${schema}.`);
+    const { deleted, detached } = value;
+    if (!Number.isSafeInteger(deleted) || deleted < 0 || !Number.isSafeInteger(detached) || detached < 0)
+      throw new Error(`Invalid erasure counts for ${schema}.`);
+    counts[schema] = { deleted, detached };
+  }
+  return JSON.stringify(counts);
+}
+
+/** Claim the request before invoking the application's idempotent handler. */
 export async function erase<DB>(
   db: DB,
   subject: string,
@@ -78,7 +96,7 @@ export async function erase<DB>(
   if (program.inTransaction?.(db))
     throw new ContractError(
       "INPUT_VALIDATION_FAILED",
-      "eraseSubject runs its own transaction: pass the database, not a transaction handle.",
+      "eraseSubject records a durable claim: pass the database, not a transaction handle.",
       PATH,
     );
   const p = program.param,
@@ -99,28 +117,26 @@ export async function erase<DB>(
     };
   let row = await stored();
   if (!row) {
-    const values: Record<ErasureBind, unknown> = {
-      requestId,
-      subject,
-      fingerprint: hash,
-      // Without a hook the claim is complete when it commits; with one it waits for the hook.
-      done: onErase ? null : new Date().toISOString(),
-      now: program.now(Date.now()),
-    };
-    try {
-      await program.procedure(
-        db,
-        program.statements.map(([sql, binds]) => ({ sql, binds: binds.map(name => values[name]) })),
-        PATH,
-      );
-    } catch (error) {
-      if (!(error instanceof ContractError && error.code === "CONFLICT")) throw error;
-      // Another call claimed this request id first: its receipt is the answer. A serialization failure left none, so
-      // the caller gets it as it is: a retryable CONFLICT.
-      if (!(await stored())) throw error;
-    }
+    await program.read(
+      db,
+      `INSERT INTO _mantle_erasure (request_id, plan_hash, subject_hash, counts, completed_at) VALUES (${p(1)}, ${p(2)}, ${p(3)}, ${p(4)}, NULL) ON CONFLICT(request_id) DO NOTHING`,
+      [requestId, program.planHash, hash, onErase ? "pending-hook" : "pending"],
+    );
     row = await stored();
     if (!row) throw new Error("The erasure committed no receipt.");
+  }
+  // A committed claim precedes application work. A conditional update keeps the first valid
+  // counts on concurrent retries. A pending hook never causes completed application work to rerun.
+  if (row.counts === "pending" || row.counts === "pending-hook") {
+    const hook = row.counts === "pending-hook";
+    if (hook && !onErase) refuse("Retry with the original onErase.", "ERASURE_HOOK_PENDING");
+    const result = await program.handler(db, { subject, requestId, planHash: program.planHash });
+    await program.read(
+      db,
+      `UPDATE _mantle_erasure SET counts = ${p(1)}, completed_at = ${p(2)} WHERE request_id = ${p(3)} AND counts = ${p(4)}`,
+      [receiptCounts(program.schemas, result), hook ? null : new Date().toISOString(), requestId, row.counts],
+    );
+    row = (await stored())!;
   }
   if (row.completed_at === null) {
     if (!onErase)

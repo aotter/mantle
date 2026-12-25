@@ -1,131 +1,71 @@
 ---
-description: Let a user delete their account and erase the app's data about them - a declared action per Schema, an idempotent eraseSubject with a receipt, self-service deletion and the host erasure contract.
+description: Implement account erasure in an application and connect it to the host, self-service deletion and receipts.
 ---
 # Account erasure
 
-A user who leaves can ask for their account and their data to be erased (GDPR Art. 17). Mantle splits the work the way
-erasure practice does: the application declares, for each Schema, what erasing a person does to its rows; Mantle shows
-that plan before anything runs, ends the person's access first, runs the plan once per request, and returns a receipt
-that holds no personal data. The decision is [ADR-0051](https://github.com/aotter/mantle/blob/v0.2.3-alpha.14/docs/adr/0051-account-erasure.md).
+The application owns its policy, transactions and retries of business operations. The host confirms the scope,
+revokes access and retries delivery. Core checks the declaration, binds each request to a subject and plan, and
+records the handler's counts. A receipt reports what the application returned. It cannot prove every copy was erased.
 
 ## Declare an action on every Schema
 
-Each Schema gets `erasure` ([reference](../reference/schema.md#erasure)). The subject is a user id; the columns that hold
-it are `author_id` (every row) and the scope owner column (`owner = auth.uid()`).
+Omit `erasure` everywhere to leave the capability off. Once enabled, describe the policy on every Schema.
+Use `custom` for work done by your handler, or `retain` for data intentionally kept. Both need a reason visible
+to the host. Review referenced rows, database triggers, published content, external copies and backups with the owner.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
 kind: Schema
 metadata: { name: notes }
 spec:
-  title: Notes
+  title: Private notes
   lifecycle: operational
-  scope: "owner = auth.uid()"
-  indexes: [[owner]]
-  erasure: { action: delete }
-  schema:
-    type: object
-    required: [owner, body]
-    properties:
-      owner: { type: string }
-      body: { type: string }
----
-apiVersion: cms.mantle.aotter.net/v2
-kind: Schema
-metadata: { name: comments }
-spec:
-  title: Comments
-  lifecycle: operational
-  erasure: { action: detach, anonymize: [signature] }
-  schema:
-    type: object
-    required: [body]
-    properties:
-      body: { type: string }
-      signature: { type: [string, "null"] }
----
-apiVersion: cms.mantle.aotter.net/v2
-kind: Schema
-metadata: { name: invoices }
-spec:
-  title: Invoices
-  lifecycle: operational
-  erasure: { action: retain, reason: "Tax law keeps invoices for seven years." }
-  schema:
-    type: object
-    required: [total]
-    properties:
-      total: { type: integer }
+  erasure: { action: custom, reason: Delete notes written by the departing member }
+  schema: { type: object, properties: { body: { type: string } } }
 ```
 
-- `delete`: the person's own notes go. A note they wrote in someone else's scope stays, with `author_id` cleared.
-- `detach`: comments stay, but `author_id` and `signature` become NULL. `detach` is refused on an owner-scoped Schema
-  (its owner column is NOT NULL) and for a `required` field in `anonymize`. A `transitionChecks` entry still runs on
-  erasure's UPDATE: one that can never hold with those columns NULL is refused at generate, so allow the NULL in it.
-  Generate cannot see row state: a check that refuses the NULL only for some rows (for example once `OLD.status` is
-  `approved`) fails the whole erasure for those rows, and every retry fails the same way, so allow the NULL there too.
-- `retain`: invoices stay; the reason is part of the plan a host or auditor reads.
+Run `mantle generate cloudflare-d1 generated manifests/*.yaml --erasure src/policy.ts` and use the same arguments
+with `--check`. Both commands load the trusted module and require a named function `erase`. Keep imports of
+generated types type-only so first generation works. The CLI never calls the handler. Typecheck and test the app.
+Programmatic generation takes `erasureModule`, an import specifier relative to the generated output.
 
-## Follow references to erased rows
+```ts
+// src/policy.ts
+import type { ErasureHandler } from "../generated/erasure.js";
 
-Rows other people wrote about the subject's rows hold the subject's data too: a customer submits a request, and staff
-add notes that quote it. The notes' author is staff, so `delete` alone would miss them. Declare the reference instead:
-
-```yaml
-apiVersion: cms.mantle.aotter.net/v2
-kind: Schema
-metadata: { name: requests }
-spec:
-  title: Requests
-  lifecycle: operational
-  erasure: { action: delete }
-  schema:
-    type: object
-    required: [subject]
-    properties:
-      subject: { type: string }
----
-apiVersion: cms.mantle.aotter.net/v2
-kind: Schema
-metadata: { name: request_notes }
-spec:
-  title: Request notes
-  lifecycle: operational
-  erasure:
-    action: delete
-    follow: [request]
-    ignore: { reply_to: "The note it answers does not decide erasure." }
-  schema:
-    type: object
-    required: [body]
-    properties:
-      request: { type: [string, "null"], x-mantle-ref: requests }
-      reply_to: { type: [string, "null"], x-mantle-ref: request_notes }
-      body: { type: string }
+export const erase: ErasureHandler = async (db, { subject, requestId }) => {
+  const [, , result] = await db.batch([
+    db.prepare("INSERT OR IGNORE INTO note_counts (request_id, n) SELECT ?, count(*) FROM notes WHERE author_id = ?")
+      .bind(requestId, subject),
+    db.prepare("DELETE FROM notes WHERE author_id = ?").bind(subject),
+    db.prepare("SELECT n FROM note_counts WHERE request_id = ?").bind(requestId),
+  ]);
+  const deleted = result!.results[0]!.n;
+  if (typeof deleted !== "number") throw new Error("Missing note count");
+  return { notes: { deleted, detached: 0 } };
+};
 ```
 
-- `follow`: a note whose `request` points at a request erasure deletes goes too, and so does a note the person wrote.
-  Following works across several hops. With `detach`, a note reached through `request` keeps its author: only `request`
-  and the `anonymize` fields become NULL.
-- `ignore`: the link does not decide erasure. A note goes only if it matches otherwise; the reason is part of the plan.
-- Every reference into a Schema erased by `delete` needs one of the two; both point only at such Schemas, and a
-  `retain` Schema needs neither. The [reference](../reference/schema.md#erasure) lists what a followed field must be.
+This D1 example assumes authors own their notes and writes have stopped. Add the application receipt table in a migration:
+`CREATE TABLE note_counts (request_id TEXT PRIMARY KEY, n INTEGER NOT NULL) STRICT;`.
+The batch keeps the original count even if the process stops after deletion and before Core stores the result.
+On another host use its transaction and durable deduplication primitives.
 
-Nothing is implicit. Until every Schema declares `erasure`, and every reference into a Schema erased by `delete` is in
-`follow` or `ignore`, generate prints a warning naming each missing Schema (with a suggested action) or reference, and
-the app offers no erasure: no `erasure` in [describe](../reference/describe.md), and
-`generated/erasure.ts` holds only an `erasure` route that answers nothing, so an entry can mount the route before the
-plan is complete. The call is refused: 412 `HOST_CONTRACT` from a Mantle boundary, or the entry's own answer (a 404)
-where no boundary takes the request. Read `erasure` in describe, not the file, to learn whether the app can erase. Upgrading Mantle never turns deletion on. The [reference](../reference/schema.md#erasure)
-lists the rules for database Triggers and translations.
+Return nonnegative integer `deleted` and `detached` counts for exactly the custom Schemas. Core supplies zeros for
+retained Schemas. Throw on failure. Requests may overlap. The handler must be idempotent by `requestId`, including
+across crashes. Core does not wrap application work in a database transaction. A retry after Core saved counts
+resumes the pending external hook or returns the completed receipt.
 
-Generate then writes the plan into `generated/erasure.ts` and adds the receipt table `_mantle_erasure` to `schema.sql`. An existing
-database adds that table with a [migration](migrations.md).
+## Migrating earlier alphas
+
+Move `delete`, `detach`, `anonymize`, `follow` and `ignore` behavior into the application. Keep explicit retention reasons.
+Implement and test the handler before changing the declaration. Drain old requests before switching plans.
+Keep the existing `_mantle_erasure` table and migrate new installations from the generated DDL. Reconfirm the new
+plan and release with the host. The plan hash covers declarations, not handler code. Pin the implementation separately.
+Test that other people's data survives, copied data follows policy, failures can retry and published records still
+resolve after detaching authors. A row's optimistic lock version can change without a new publication.
 
 ## Erase a subject
-
-`eraseSubject(db, subject, { requestId, onErase })` runs the plan as the system in one transaction (one D1 batch), on
-every target. It returns the receipt:
 
 ```ts
 // src/erase.ts
@@ -144,7 +84,7 @@ export async function eraseFiles(files: R2Bucket, subject: string) {
 export async function eraseAccount(env: { DB: D1Database; FILES: R2Bucket }, userId: string, requestId: string) {
   const receipt = await eraseSubject(env.DB, userId, {
     requestId,
-    // Data outside the database. Runs after the SQL commits, and again on a retry until it returns. Idempotent.
+    // Data outside the database. Runs after the handler succeeds, and again on a retry until it returns. Idempotent.
     onErase: ({ subject }) => eraseFiles(env.FILES, subject),
   });
   // { requestId, planHash, schemas: { notes: { deleted, detached }, ... }, completedAt }
@@ -152,18 +92,8 @@ export async function eraseAccount(env: { DB: D1Database; FILES: R2Bucket }, use
 }
 ```
 
-- The same `requestId` returns the stored receipt. A crash after the SQL committed never reads as zero rows: the retry
-  finds the stored counts and runs only `onErase`.
-- A request id belongs to one subject and one plan. Reusing it for another subject is 412 `ERASURE_REQUEST_REUSED`;
-  after the plan changed, 412 `ERASURE_PLAN_MISMATCH`. Neither runs anything.
-- A request claimed with `onErase` stays incomplete until a call with `onErase` returns: retrying without it is 412
-  `ERASURE_HOOK_PENDING`. Always pass the same `onErase` for a request id.
-- On PostgreSQL a concurrent transaction can abort the erasure (`CONFLICT`, `kind: "serialization"`): nothing was
-  written, so retry with the same `requestId`.
-- Pass the database, not a transaction handle: `eraseSubject` runs its own transaction and refuses one it is inside.
-- The receipt, and the `_mantle_erasure` table, hold counts, the plan hash and times, never the subject.
-- Surviving rows (detached) get `version + 1` and a new `updated_at`, so an editor holding the old version gets a
-  conflict instead of writing the old author back.
+Pass the database itself. A reused request id with a different subject or plan fails. Supply the same idempotent
+`onErase` on each attempt if external cleanup is required.
 
 ## Self-service deletion
 
@@ -244,6 +174,5 @@ export const eraseRoute = erasure<{ DB: D1Database; FILES: R2Bucket }>({
 - **Backups**: a restore brings erased rows back. Keep the request ids with their subjects outside the backup and
   replay the erasures after a restore.
 - **change-email OTPs** are keyed by the requested new address, which is not stored; they expire with their TTL.
-- **Audit records**: a Schema that must keep rows declares `retain` with its legal reason; erasure of the link to a person
-  in rows that stay is `detach`.
+- **Audit records**: a Schema that must keep rows declares `retain` with its legal reason; use `custom` to detach an author.
 - **Files** uploaded through media have no owner column; erase them by their storage key in `onErase`.

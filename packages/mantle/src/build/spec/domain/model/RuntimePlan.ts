@@ -225,7 +225,7 @@ export interface RuntimePlan {
   readonly lowered?: PlanLowered;
 }
 
-/** A Schema's erasure, as declared, except that `anonymize`, `follow` and `ignore` hold storage columns (a geo field is two). */
+/** A Schema's erasure, as declared. */
 export type PlanErasure = SchemaErasure;
 
 /** System-column type metadata for View output lineage. */

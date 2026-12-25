@@ -1,13 +1,11 @@
 /** Schema.spec: its JSON Schema subset, local refs, indexes, search and Admin UI. */
 import {
-  ERASURE_ACTIONS,
   INPUT_RULE_KEYWORDS,
   JSON_SCHEMA_KEYWORDS,
   LOCK_VERBS,
   MANTLE_BIND_KEYWORD,
   RESERVED_ENTRY_COLUMNS,
   RESERVED_PROCEDURE_INPUT_NAMES,
-  resolveMantleRef,
   type JsonSchema,
   type LifecycleMode,
   type SchemaManifest,
@@ -211,7 +209,7 @@ export function validateSchemaSpec(
       );
     }
   }
-  if (s["erasure"] !== undefined) validateErasure(s, propertyNames, idx);
+  if (s["erasure"] !== undefined) validateErasure(s["erasure"], idx);
   if (s["localized"] !== true && propertyNames.includes("locale")) {
     throw new ManifestParseError(
       "Non-localized Schema must not declare the reserved entry field 'locale'; use a domain name such as 'orderLocale', or set localized: true.",
@@ -882,81 +880,16 @@ function validateTransitionChecks(value: unknown, idx: number): void {
   });
 }
 
-/**
- * `spec.erasure` (ADR-0051): an action, `anonymize` only on detach and only nullable fields, a reason only on retain,
- * `follow` and `ignore` only on delete or detach and only over `x-mantle-ref` fields. What they point at is checked with
- * the graph.
- */
-function validateErasure(s: Record<string, unknown>, propertyNames: readonly string[], idx: number): void {
-  const fail = (message: string, pointer = "/spec/erasure"): never => {
-    throw new ManifestParseError(`Schema.spec.erasure: ${message}`, idx, pointer, "SCHEMA_ERASURE_INVALID");
+function validateErasure(value: unknown, idx: number): void {
+  const fail = (message: string): never => {
+    throw new ManifestParseError(`Schema.spec.erasure: ${message}`, idx, "/spec/erasure", "SCHEMA_ERASURE_INVALID");
   };
-  const erasure = s["erasure"];
-  if (!erasure || typeof erasure !== "object" || Array.isArray(erasure)) fail("must be a mapping with an action");
-  const e = erasure as Record<string, unknown>;
-  rejectUnknownKeys(e, ["action", "anonymize", "reason", "follow", "ignore"], idx, "/spec/erasure");
-  const action = e["action"];
-  if (!ERASURE_ACTIONS.includes(action as never)) fail(`action must be one of ${ERASURE_ACTIONS.join(", ")}`);
-  if (action === "retain" ? typeof e["reason"] !== "string" || !e["reason"].trim() : e["reason"] !== undefined)
-    fail("retain needs a reason, and only retain takes one", "/spec/erasure/reason");
-  const template = s["scope"] === undefined ? undefined : parseRowTemplate(s["scope"]);
-  const owner = template && typeof template === "object" ? template.owner : undefined;
-  if (action === "detach" && owner)
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail("expected { action, reason }");
+  const e = value as Record<string, unknown>;
+  if (e.action !== "custom" && e.action !== "retain")
     fail(
-      `detach cannot clear the owner column '${owner}', which is NOT NULL; use delete or retain`,
-      "/spec/erasure/action",
+      "Use custom with an application handler or retain with a reason. Move the old policy into --erasure <module> (mantle help account-erasure).",
     );
-  const schema = s["schema"] as { required?: unknown; properties?: Record<string, Record<string, unknown>> };
-  const required = Array.isArray(schema.required) ? schema.required : [];
-  // Columns resolve case-insensitively, so compare folded names.
-  const scoped = template && typeof template === "object" ? template.terms.map(t => t.column.toLowerCase()) : [];
-  const nullable = (field: string, at: string) => {
-    if (required.includes(field) || scoped.includes(field.toLowerCase()))
-      fail(`'${field}' is required, so it cannot be set to NULL`, at);
-  };
-  const fields = e["anonymize"];
-  if (fields !== undefined) {
-    if (action !== "detach") fail("only detach takes anonymize", "/spec/erasure/anonymize");
-    if (!Array.isArray(fields) || !fields.length || new Set(fields).size !== fields.length)
-      fail("anonymize must be a non-empty list of distinct field names", "/spec/erasure/anonymize");
-    (fields as unknown[]).forEach((field, i) => {
-      const at = `/spec/erasure/anonymize/${i}`;
-      if (typeof field !== "string" || !propertyNames.includes(field))
-        fail(`'${String(field)}' is not a declared field`, at);
-      nullable(field as string, at);
-    });
-  }
-  const { follow, ignore } = e;
-  if ((follow !== undefined || ignore !== undefined) && action === "retain")
-    fail("retain keeps every row, so its reason covers its references: it takes neither follow nor ignore");
-  const reference = (field: unknown, at: string) => {
-    if (typeof field !== "string" || !propertyNames.includes(field))
-      fail(`'${String(field)}' is not a declared field`, at);
-    if (!resolveMantleRef(schema.properties?.[field as string])) fail(`'${field}' has no x-mantle-ref`, at);
-  };
-  if (follow !== undefined) {
-    // An owner-scoped Schema deletes only its owner's rows; following a reference could delete another owner's.
-    if (owner) fail(`follow is refused on a Schema scoped by owner '${owner}'`, "/spec/erasure/follow");
-    if (!Array.isArray(follow) || !follow.length || new Set(follow).size !== follow.length)
-      fail("follow must be a non-empty list of distinct field names", "/spec/erasure/follow");
-    (follow as unknown[]).forEach((field, i) => {
-      const at = `/spec/erasure/follow/${i}`;
-      reference(field, at);
-      if (action === "detach") {
-        nullable(field as string, at);
-        if (Array.isArray(fields) && fields.includes(field))
-          fail(`'${field}' is in anonymize too; a followed field is cleared when it matches`, at);
-      }
-    });
-  }
-  if (ignore !== undefined) {
-    if (!ignore || typeof ignore !== "object" || Array.isArray(ignore) || !Object.keys(ignore).length)
-      fail("ignore must be a non-empty mapping of field name to reason", "/spec/erasure/ignore");
-    for (const [field, reason] of Object.entries(ignore as Record<string, unknown>)) {
-      const at = `/spec/erasure/ignore/${escapeJsonPointerSegment(field)}`;
-      reference(field, at);
-      if (typeof reason !== "string" || !reason.trim()) fail(`'${field}' needs a reason`, at);
-      if (Array.isArray(follow) && follow.includes(field)) fail(`'${field}' is in both follow and ignore`, at);
-    }
-  }
+  rejectUnknownKeys(e, ["action", "reason"], idx, "/spec/erasure");
+  if (typeof e.reason !== "string" || !e.reason.trim()) fail("describe the policy in reason");
 }
