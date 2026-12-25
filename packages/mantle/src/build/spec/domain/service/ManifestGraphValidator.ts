@@ -33,6 +33,7 @@ import {
 export function validateManifestGraph(
   manifests: readonly Manifest[],
   filePaths?: ManifestFilePaths,
+  admin = false,
 ): {
   readonly diagnostics: readonly Diagnostic[];
   readonly schemas: readonly SchemaManifest[];
@@ -56,7 +57,11 @@ export function validateManifestGraph(
   diags.push(...checkReaderNames(partitioned.schemas, filePaths));
 
   diags.push(...checkTranslatesReferences(partitioned.schemas, filePaths));
-  diags.push(...checkSchemaNavTargetsGraph(partitioned.schemas, schemasByName, filePaths));
+  // Explicit navigation is always checked. Only Admin needs an implicit workbench parent.
+  const navigated = admin
+    ? partitioned.schemas
+    : partitioned.schemas.filter(s => s.spec.uiSchema?.["nav"] !== undefined);
+  diags.push(...checkSchemaNavTargetsGraph(navigated, schemasByName, filePaths));
 
   for (const s of partitioned.schemas) {
     diags.push(...checkMantleRefs("Schema", s.metadata.name, "/spec/schema", s.spec.schema, schemasByName, filePaths));

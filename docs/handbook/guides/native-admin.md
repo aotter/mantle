@@ -724,12 +724,18 @@ opens from the parent entry's workbench and stays out of the sidebar, while
 `/admin/c/<schema>` still lists it; translation children remain on language
 tabs. The parent is the reference named by `Schema.spec.uiSchema.nav.parentField` (a required
 `x-mantle-ref` field, by `id` or by a unique field), else the only required `id` reference, else
-the first required unique-field reference. A Schema with two or more required `id` references to
-existing Schemas (translations excluded) and no `parentField`, with or without `standalone`, is refused by `mantle generate` with `SCHEMA_UI_INVALID`; the diagnostic lists the
-candidates and the `nav: { parentField: <field> }` line that keeps the first one that is not a parent cycle. This applies to every build, with or without Admin, so a join table with two required `id` references needs it too. `parentField` is
+the first required unique-field reference. When two or more required `id` references
+are eligible, choose the parent with `nav.parentField` for `generate --admin`
+or whenever you declare `uiSchema.nav`. Otherwise generation reports
+`SCHEMA_UI_INVALID` with the candidates and a cycle-safe example when possible.
+
+Without Admin or a `nav` declaration, `generate` and `describe` accept the
+ambiguous references. Both relationships remain in the schema. The static
+collection descriptor has `parent: null` until you choose a parent.
+An explicitly declared `parentField` is always checked. It is
 refused on a translation child and when its parent chain leads back to the Schema. An explicit
 `parentField` decides the fold direction: a required reference from that parent back to the child
-(a post's required `current_revision`) is not an inferred fold and does not count as a cycle,
+(a post's required `current_revision`) does not create an inferred fold or count as a cycle,
 while two `parentField`s pointing at each other are still refused. Choosing the
 parent changes Admin navigation only: storage and authorization are unchanged.
 

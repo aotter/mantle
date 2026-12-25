@@ -1,5 +1,7 @@
 import { test, expect } from "bun:test";
 import { generateFromSources } from "../src/infrastructure/generate.js";
+import { loadGenerated } from "./apps/link.js";
+
 const schema = (name: string, nav?: object) =>
   JSON.stringify({
     apiVersion: "cms.mantle.aotter.net/v2",
@@ -19,10 +21,10 @@ const view = (name: string, nav?: object) =>
     metadata: { name },
     spec: { surface: "admin", sql: "SELECT id, label FROM quotes ORDER BY id", ...(nav ? { uiSchema: { nav } } : {}) },
   });
-const run = (docs: string[]) =>
+const run = (docs: string[], admin = true) =>
   generateFromSources({
     target: "bun-sqlite",
-    admin: true,
+    admin,
     sources: { sources: [{ sourceId: "a.yaml", text: docs.join("\n---\n") }] },
   });
 const codes = (r: Awaited<ReturnType<typeof run>>) => (r.ok ? [] : r.diagnostics.map(d => `${d.code} ${d.path}`));
@@ -192,6 +194,26 @@ const parentOf = (r: Awaited<ReturnType<typeof run>>) => {
   if (!r.ok) throw Error(JSON.stringify(r.diagnostics));
   return /"name":"lines".*?"parent":(\{[^}]*\})/.exec(r.files["admin-descriptors.ts"]!)?.[1];
 };
+
+test("without Admin, keep both references and the MCP catalogue without choosing a workbench parent", async () => {
+  const parents = [schema("quotes"), schema("customers")];
+  const result = await run([...parents, twoRefs()], false);
+  if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
+  const { allCollections, mcpAppCatalogues } = await loadGenerated(result.files["admin-descriptors.ts"]!);
+  expect(allCollections.lines.parent).toBeNull();
+  expect(allCollections.lines.schema.properties).toMatchObject({
+    quoteId: { "x-mantle-ref": "quotes" },
+    customerId: { "x-mantle-ref": "customers" },
+  });
+  expect(mcpAppCatalogues.public).toBeDefined();
+  for (const nav of [{ standalone: true }, { parentField: "missing" }])
+    expect(codes(await run([...parents, twoRefs(nav)], false))).toEqual([
+      "SCHEMA_UI_INVALID /spec/uiSchema/nav/parentField",
+    ]);
+  expect(parentOf(await run([...parents, twoRefs({ parentField: "customerId" })], false))).toBe(
+    '{"collection":"customers","parentField":"id","childField":"customerId"}',
+  );
+});
 
 test("generate refuses a Schema with two required id references and no nav.parentField, naming the line that keeps today's parent", async () => {
   const r = await run([schema("quotes"), schema("customers"), twoRefs()]);

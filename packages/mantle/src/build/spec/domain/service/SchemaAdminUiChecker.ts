@@ -580,7 +580,7 @@ export function declaresFoldUnder(body: JsonSchema, uiSchema: unknown, name: str
 
 const isFoldParent = (s: SchemaManifest | undefined): boolean => !!s && !s.spec.translates;
 
-/** Required `id` references to existing non-translates Schemas, in declaration order (the Admin descriptor's default parent is the first). */
+/** Required `id` references to existing non-translates Schemas, in declaration order. */
 function eligibleIdRefs(schema: SchemaManifest, schemasByName: ReadonlyMap<string, SchemaManifest>): string[] {
   return requiredMantleRefFields(schema.spec.schema)
     .filter(r => inferredParent(schema, r.collection, schemasByName))
@@ -607,17 +607,19 @@ function foldParentOf(
 }
 
 /** @internal The field a collection folds under its parent by, shared by the Admin descriptor and the cycle check:
- *  the declared nav.parentField, else the first required `id` reference, else the first required reference, each to a Schema `isParent` accepts
+ *  the declared nav.parentField, else the only required `id` reference, else the first required unique-field reference, each to a Schema `isParent` accepts
  *  (callers reject a Schema whose own declared nav.parentField points back, see `declaresFoldUnder`). */
 export function foldParentField(
   body: JsonSchema,
   declared: string | undefined,
   isParent: (name: string) => boolean,
 ): string | undefined {
+  if (declared !== undefined) return declared;
+  const ids = requiredMantleRefFields(body).filter(r => isParent(r.collection));
+  if (ids.length) return ids.length === 1 ? ids[0]!.field : undefined;
   const props = body.properties ?? {};
   const required = new Set(body.required ?? []);
-  const refs = Object.keys(props).filter(f => required.has(f) && isParent(resolveMantleRef(props[f])?.schema ?? ""));
-  return declared ?? requiredMantleRefFields(body).find(r => isParent(r.collection))?.field ?? refs[0];
+  return Object.keys(props).find(f => required.has(f) && isParent(resolveMantleRef(props[f])?.schema ?? ""));
 }
 
 const NATIVE_LIST_FIELDS: ReadonlySet<string> = new Set(RESERVED_ENTRY_COLUMNS);
