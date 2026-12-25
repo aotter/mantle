@@ -118,7 +118,9 @@ Before adding a file, a function or a dependency, stop at the first line that ho
 
 1. **Does the brief or this handbook need it?** What neither asks for, leave out and name in the final report.
    What a handbook page requires (the visitor-page set, acceptance, the performance pass) is never left out.
-2. **Can a manifest say it?** A read is a View, with its own REST and MCP surface. A rule, or a write of several rows,
+2. **Can a manifest say it?** Prefer a Schema for new application data, even when a transaction also runs native SQL.
+   Reserve tables outside the manifest for existing integrations or needs a Schema cannot express.
+   A read is a View, with its own REST and MCP surface. A rule, or a write of several rows,
    is a Procedure, and a Trigger gives it an HTTP or MCP entry. A constraint is a Schema key (`required`, `checks`,
    `uniqueIndexes`, `transitionChecks`, `lock`). A row written with every change of another is a database-event
    Trigger. A manifest change regenerates the SQL, types, REST, MCP and Admin together; hand-written code
