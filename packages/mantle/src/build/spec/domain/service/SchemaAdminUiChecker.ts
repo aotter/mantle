@@ -524,7 +524,14 @@ export function checkSchemaNavTargets(
     const eligible = eligibleIdRefs(schema, schemasByName);
     if (eligible.length < 2) return null;
     const names = eligible.join(", ");
-    const example = eligible.find(field => !closesParentCycle(schema, field, schemasByName));
+    const example = eligible.find(field => {
+      const parent = schemasByName.get(resolveMantleRef(schema.spec.schema.properties?.[field])!.schema)!;
+      // A reverse standalone list still needs its parent after applying the suggestion.
+      return (
+        checkSchemaAdminUi(parent).nav?.parentCollection !== schema.metadata.name &&
+        !closesParentCycle(schema, field, schemasByName)
+      );
+    });
     return problem(
       "/spec/uiSchema/nav/parentField",
       undefined,

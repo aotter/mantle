@@ -246,6 +246,18 @@ test("the suggested parent accounts for the reverse edge it would exclude", asyn
   expect((await run([...parents, twoRefs({ standalone: true, parentField: "quoteId" })], false)).ok).toBe(false);
 });
 
+test("the suggested parent cannot strand another standalone collection", async () => {
+  const quotes = doc("quotes", {
+    title: "Quotes",
+    uiSchema: { nav: { standalone: true } },
+    schema: { type: "object", required: ["line"], properties: { line: { type: "string", "x-mantle-ref": "lines" } } },
+  });
+  const parents = [quotes, schema("customers")];
+  const result = await run([...parents, twoRefs()]);
+  expect(result.ok ? "" : result.diagnostics[0]!.message).toContain("nav: { parentField: customerId }");
+  expect((await run([...parents, twoRefs({ parentField: "customerId" })])).ok).toBe(true);
+});
+
 test("the ambiguity diagnostic only suggests a line that passes the cycle check", async () => {
   const folders = (nav?: object) =>
     doc("folders", {
