@@ -32,9 +32,11 @@ async function generated(target: Target) {
   const files: Record<string, string> = {
     ...result.files,
     "policy.ts": `
+ import { ContractError } from "@aotter/mantle/internal/contract-error"
  export let calls=0
  export function erase(db:unknown, {subject}: {subject:string}) {
    calls++
+   if(subject==='private' && calls===1)throw new ContractError("CONFLICT",subject,"notes",{status:412})
    if(subject==='invalid')return {notes:{deleted:-1,detached:0}}
    if(subject==='broken' && calls===1)throw new Error("retry")
    return {notes:{deleted:1,detached:0}}
@@ -162,6 +164,12 @@ test("host erasure contract: answered only by the erasure route, refused with 41
       ((await response?.json()) as any)?.error?.code,
     ];
     expect(await route(post(), {}, { props: {} })).toBeNull();
+    const retry = () =>
+      route(post(), {}, { props: { mantleErasure: { ...props, subject: "private", requestId: "retry" } } });
+    const failed = await retry();
+    expect(failed!.status).toBe(500);
+    expect(await failed!.text()).not.toContain("private");
+    expect((await retry())!.status).toBe(200);
     const ok = await route(post(), {}, { props: { mantleErasure: props } });
     expect(ok!.status).toBe(200);
     expect(((await ok!.json()) as any).requestId).toBe("host-1");

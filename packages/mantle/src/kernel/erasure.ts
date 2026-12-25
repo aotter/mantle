@@ -45,8 +45,10 @@ export interface ErasureProgram<DB> {
 
 const PATH = "erasure";
 const ID = 255;
+// Only the gateway contract can tell the host to stop retrying.
+class ErasureRefusal extends ContractError {}
 const refuse = (message: string, code = "HOST_CONTRACT", field?: string): never => {
-  throw new ContractError(code, message, PATH, { status: 412, fields: field ? { field } : undefined });
+  throw new ErasureRefusal(code, message, PATH, { status: 412, fields: field ? { field } : undefined });
 };
 /**
  * The subject as stored with a claim: SHA-256 of the request id and the subject, so the table holds no subject and equal
@@ -220,6 +222,10 @@ export async function erasureRoute<Env, DB>(
     );
     return Response.json(receipt, { headers: { "cache-control": "private, no-store" } });
   } catch (error) {
-    return surfaceFailure(error, undefined, PATH);
+    return surfaceFailure(
+      error instanceof ErasureRefusal ? error : new Error("Erasure failed.", { cause: error }),
+      undefined,
+      PATH,
+    );
   }
 }

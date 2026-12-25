@@ -209,11 +209,16 @@ try {
       const path = relative(resolve(destination), resolve(values.erasure));
       if (!path.startsWith(`..${sep}`) || !/\.[cm]?[jt]s$/.test(path))
         throw new Error("--erasure expects a JS or TS module outside the generated directory.");
+      const emitted = path.replace(/ts$/, "js");
+      if (emitted !== path && existsSync(resolve(destination, emitted)))
+        throw new Error(
+          `--erasure ${values.erasure} is shadowed by ${emitted}. Remove the sibling or select it explicitly.`,
+        );
       if (!existsSync(values.erasure) || typeof (await load(values.erasure)).erase !== "function")
         throw new Error(
           `--erasure ${values.erasure} must export a function named erase (mantle help account-erasure).`,
         );
-      erasureModule = path.split(sep).join("/").replace(/ts$/, "js");
+      erasureModule = emitted.split(sep).join("/");
     }
     const site = values.site ? (await load(values.site)).siteDefaults : undefined;
     if (values.site && !site) throw new Error(`${values.site} must export siteDefaults.`);

@@ -703,6 +703,14 @@ spec:
     expect((await run(...flags)).status).toBe(0);
     expect((await run(...flags, "--check")).status).toBe(0);
     expect(await readFile(join(dir, "generated/erasure.ts"), "utf8")).toContain('"../policy.js"');
+    const sibling = join(dir, "policy.js");
+    await writeFile(sibling, "export function erase(){return {}}");
+    for (const extra of [[], ["--check"]]) {
+      const result = await run(...flags, ...extra);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("shadowed");
+    }
+    await rm(sibling);
     await rm(policy);
     expect((await run(...flags, "--check")).status).toBe(1);
   } finally {
