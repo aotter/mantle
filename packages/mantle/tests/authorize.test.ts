@@ -242,6 +242,17 @@ test("generated MCP authorizes calls and filters lists using requires and manife
           status === 403 ? [] : ["list_notes", "open_notes", "echo_notes"],
         );
     }
+    const declared = mcp({
+      discovery: "authorized",
+      db: () => {
+        throw Error("discovery must not query the database");
+      },
+      handlers: {},
+    });
+    expect((await ask(declared, "tools/list")).data.result.tools.map((t: { name: string }) => t.name)).toEqual([
+      "open_notes",
+    ]);
+    expect((await ask(declared, "tools/call", { name: "list_notes", arguments: {} })).response.status).toBe(401);
     const seen: Target[] = [];
     const fetch = mcp({
       db: () => {

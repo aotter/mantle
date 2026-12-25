@@ -264,22 +264,22 @@ are checked once at construction; factories resolve only after the endpoint's
 origin and caller gates, and their resource identities and ownership are checked
 on each request even when the tool names are unchanged.
 
-Discovery is caller-independent by default (ADR-0014); listing a tool grants no
-execution authority. Configure `authorize` to filter `tools/list` and the tool
-names supplied to resource HTML loaders: that mode also excludes tools refused
-by declared identity, scope and `check` requirements. Without `authorize`, the
-complete endpoint catalogue is not a permission-filtered catalogue, except that
-a service credential (`resolveCredential`) always lists only the tools whose
-`requires` names a scope. Operation
-validation, guards and credential checks still apply to calls.
+Without `discovery` or `authorize`, discovery is caller-independent (ADR-0014). Listing a tool grants no execution authority.
+Set `discovery: "authorized"` to filter `tools/list` and the tool names passed to resource HTML loaders
+by the caller's identity, scopes and tool checks. Generated tools use the manifest's `requires`.
+For example, a caller with only the endpoint and read scopes will not see a tool that requires a write scope.
 
-With `authorize`, `discovery: "all"` keeps the caller-independent list: every
-caller of the endpoint except a service credential gets the same `tools/list` and the same tool names in
-resource HTML, and `authorize` (with `requires`, scopes and `check`) decides at
-call time. Prefer it when a caller's grant can change during a conversation, for
-example a role switched in a directory: a host keeps the tool list it saved, and a
-filtered list would leave it naming tools that are gone or missing ones the caller
-now has. An `authorize` that rejects with `new ContractError("AUTH_DENIED", message)`
+```ts
+const handle = mcp({ db, caller, discovery: "authorized" });
+```
+
+Supply `authorize` for additional application rules. With that callback, discovery defaults to
+`"authorized"` and applies the callback after the declared checks. In either mode, service credentials
+(`resolveCredential`) only see tools that name a scope, and every call still runs its access checks.
+
+Set `discovery: "all"` for a caller-independent list even with `authorize`.
+Prefer it when a caller's grants can change during a conversation. A host that caches a filtered list
+may keep showing tools the caller lost or miss tools the caller gained. An `authorize` that rejects with `new ContractError("AUTH_DENIED", message)`
 returns that message, so a refusal can name the role that may call the tool; one
 with `status: 429` is answered 429 with its own code, message and `retryAfter`
 ([limits and authorize](authorization.md#limits-and-authorize)); a plain `false` or
