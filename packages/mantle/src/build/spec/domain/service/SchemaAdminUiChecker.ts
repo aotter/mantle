@@ -524,13 +524,12 @@ export function checkSchemaNavTargets(
     const eligible = eligibleIdRefs(schema, schemasByName);
     if (eligible.length < 2) return null;
     const names = eligible.join(", ");
-    // the line that keeps the current choice only exists when that choice would not close a parent cycle
-    const keep = eligible.find(field => !closesParentCycle(schema, field, schemasByName));
+    const example = eligible.find(field => !closesParentCycle(schema, field, schemasByName));
     return problem(
       "/spec/uiSchema/nav/parentField",
       undefined,
       `one of ${names}`,
-      `Schema '${schema.metadata.name}' has more than one required id x-mantle-ref (${names}); set uiSchema.nav.parentField to choose its parent.${keep === undefined ? "" : ` To keep the current choice, add nav: { parentField: ${keep} }.`}`,
+      `Schema '${schema.metadata.name}' has more than one required id x-mantle-ref (${names}); set uiSchema.nav.parentField to choose its parent.${example === undefined ? "" : ` For example, add nav: { parentField: ${example} }.`}`,
     );
   }
   return closesParentCycle(schema, declared, schemasByName)
@@ -550,10 +549,12 @@ function closesParentCycle(
   schemasByName: ReadonlyMap<string, SchemaManifest>,
 ): boolean {
   const seen = new Set<string>();
+  const target = resolveMantleRef(schema.spec.schema.properties?.[field])?.schema;
+  // A proposed parentField would exclude the reverse inference at its immediate target.
   for (
-    let at = resolveMantleRef(schema.spec.schema.properties?.[field])?.schema;
+    let at = target;
     at !== undefined && !seen.has(at);
-    at = foldParentOf(schemasByName.get(at), schemasByName)
+    at = foldParentOf(schemasByName.get(at), schemasByName, at === target ? schema.metadata.name : undefined)
   ) {
     if (at === schema.metadata.name) return true;
     seen.add(at);
@@ -598,10 +599,13 @@ const inferredParent = (
 function foldParentOf(
   schema: SchemaManifest | undefined,
   schemasByName: ReadonlyMap<string, SchemaManifest>,
+  child?: string,
 ): string | undefined {
   if (!schema || schema.spec.translates) return undefined;
-  const field = foldParentField(schema.spec.schema, declaredParentField(schema), name =>
-    inferredParent(schema, name, schemasByName),
+  const field = foldParentField(
+    schema.spec.schema,
+    declaredParentField(schema),
+    name => name !== child && inferredParent(schema, name, schemasByName),
   );
   return field === undefined ? undefined : resolveMantleRef(schema.spec.schema.properties?.[field])?.schema;
 }

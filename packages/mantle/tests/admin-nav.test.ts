@@ -215,7 +215,7 @@ test("without Admin, keep both references and the MCP catalogue without choosing
   );
 });
 
-test("generate refuses a Schema with two required id references and no nav.parentField, naming the line that keeps today's parent", async () => {
+test("generate refuses a Schema with two required id references and no nav.parentField, suggesting a parent", async () => {
   const r = await run([schema("quotes"), schema("customers"), twoRefs()]);
   expect(codes(r)).toEqual(["SCHEMA_UI_INVALID /spec/uiSchema/nav/parentField"]);
   const message = r.ok ? "" : r.diagnostics[0]!.message;
@@ -226,6 +226,24 @@ test("generate refuses a Schema with two required id references and no nav.paren
   const standalone = await run([schema("quotes"), schema("customers"), twoRefs({ standalone: true })]);
   expect(codes(standalone)).toEqual(["SCHEMA_UI_INVALID /spec/uiSchema/nav/parentField"]);
   expect(standalone.ok ? "" : standalone.diagnostics[0]!.message).toContain("nav: { parentField: quoteId }");
+});
+
+test("the suggested parent accounts for the reverse edge it would exclude", async () => {
+  const linked = (name: string, ...refs: string[]) =>
+    doc(name, {
+      title: name,
+      schema: {
+        type: "object",
+        required: refs,
+        properties: Object.fromEntries(refs.map(ref => [ref, { type: "string", "x-mantle-ref": ref }])),
+      },
+    });
+  // Choosing quotes would leave it folded under batches, which folds under lines.
+  const parents = [linked("quotes", "lines", "batches"), linked("batches", "lines"), schema("customers")];
+  const result = await run([...parents, twoRefs({ standalone: true })], false);
+  expect(result.ok ? "" : result.diagnostics[0]!.message).toContain("nav: { parentField: customerId }");
+  expect((await run([...parents, twoRefs({ standalone: true, parentField: "customerId" })], false)).ok).toBe(true);
+  expect((await run([...parents, twoRefs({ standalone: true, parentField: "quoteId" })], false)).ok).toBe(false);
 });
 
 test("the ambiguity diagnostic only suggests a line that passes the cycle check", async () => {
