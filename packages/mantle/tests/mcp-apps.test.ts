@@ -985,7 +985,7 @@ test("a failing contributor is redacted and a later request may resolve it again
   }
 });
 
-test("authorize filters identity, scopes, checks and application refusals from lists and loader tools; default discovery remains independent", async () => {
+test("authorized discovery filters lists and loader tools with or without an application policy", async () => {
   const open = { ...tools[0]!, name: "open" };
   const table: Tool<null>[] = [
     open,
@@ -1027,20 +1027,25 @@ test("authorize filters identity, scopes, checks and application refusals from l
       }),
     },
   };
+  const declared = mcp(table, { ...options, discovery: "authorized" });
   const filtered = mcp(table, { ...options, authorize: target => target.name !== "application_denied" });
-  for (const expected of [["open"], ["open", "closed"]]) {
-    expect((await call(filtered, "tools/list")).result.tools.map((tool: any) => tool.name)).toEqual(expected);
-    expect(
-      JSON.parse((await call(filtered, "resources/read", { uri: "ui://app/filtered" })).result.contents[0].text),
-    ).toEqual(expected);
-    authenticated = true;
-  }
   const independent = mcp(table, options);
   const names = table.map(tool => tool.name);
-  expect((await call(independent, "tools/list")).result.tools.map((tool: any) => tool.name)).toEqual(names);
-  expect(
-    JSON.parse((await call(independent, "resources/read", { uri: "ui://app/filtered" })).result.contents[0].text),
-  ).toEqual(names);
+  for (const allowed of [["open"], ["open", "closed"]]) {
+    for (const [api, expected] of [
+      [independent, names],
+      [declared, [...allowed, "application_denied"]],
+      [filtered, allowed],
+    ] as const) {
+      expect((await call(api, "tools/list")).result.tools.map((tool: any) => tool.name)).toEqual(expected);
+      expect(
+        JSON.parse((await call(api, "resources/read", { uri: "ui://app/filtered" })).result.contents[0].text),
+      ).toEqual(expected);
+    }
+    authenticated = true;
+  }
+  const refused = await call(declared, "tools/call", { name: "scoped", arguments: {} });
+  expect(refused.error.code).toBe("AUTH_DENIED");
   const denied = await call(filtered, "tools/call", { name: "scoped", arguments: {} });
   expect(denied.error.code).toBe("AUTH_DENIED");
 });

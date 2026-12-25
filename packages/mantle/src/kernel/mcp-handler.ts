@@ -205,14 +205,15 @@ export function handler<Env, Database, Handlers>(
       const links = await linkRequestApps(options.apps?.[surface], selected, apps, surface, { env, request });
 
       // Application authorization: each called tool, then the tools a list or an App's HTML may name.
-      if (options.authorize) {
+      const { authorize, discovery } = options;
+      if (authorize || discovery === "authorized") {
         try {
-          for (const tool of called) await pipeline.guard(callOf(tool));
+          if (authorize) for (const tool of called) await pipeline.guard(callOf(tool));
           const lists = body.messages.some(
             message => isRecord(message) && LISTING_METHODS.includes(message.method as string),
           );
           // an App's HTML is rendered for the same tools the caller's tools/list shows
-          if (options.discovery !== "all" && lists) {
+          if (discovery !== "all" && lists) {
             const visible = [];
             for (const tool of selected) {
               if (credentialRefusal(caller, tool, requiredScopes, pipeline.host)) continue;
@@ -222,7 +223,7 @@ export function handler<Env, Database, Handlers>(
                 if (error instanceof ContractError && ["AUTH_DENIED", "UNAUTHENTICATED"].includes(error.code)) continue;
                 throw error;
               }
-              if (await authorized(options.authorize, authorizeTarget(tool), caller)) visible.push(tool);
+              if (!authorize || (await authorized(authorize, authorizeTarget(tool), caller))) visible.push(tool);
             }
             selected = visible;
           }

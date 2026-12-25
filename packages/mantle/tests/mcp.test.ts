@@ -202,7 +202,13 @@ spec: {source: {kind: mcp, surface: public}, target: {procedure: scoped-add}}
     };
     const call = (method: string, params: unknown = {}) => ({ jsonrpc: "2.0", id: 1, method, params });
     const add = (name: string) => call("tools/call", { name, arguments: { title: "x" } });
-    for (const options of [{}, { authorize: () => true }, { authorize: () => true, discovery: "all" }]) {
+    const modes = [
+      {},
+      { discovery: "authorized" },
+      { authorize: () => true },
+      { authorize: () => true, discovery: "all" },
+    ];
+    for (const options of modes) {
       const handle = mcp({ db: () => db, caller: () => key, ...options });
       const listed = await json(await send(handle, call("tools/list")));
       expect(listed.result.tools.map((tool: any) => tool.name)).toEqual(["scoped_add"]);
@@ -225,7 +231,7 @@ spec: {source: {kind: mcp, surface: public}, target: {procedure: scoped-add}}
       ).toBe(400);
       expect((await json(await send(handle, add("scoped_add")))).result.isError).toBeUndefined();
     }
-    expect(db.query("SELECT COUNT(*) n FROM items").get()).toEqual({ n: 3 });
+    expect(db.query("SELECT COUNT(*) n FROM items").get()).toEqual({ n: modes.length });
   } finally {
     db.close();
     await rm(dir, { recursive: true, force: true });

@@ -45,9 +45,9 @@ export interface Options<Env, Database, Handlers = never> extends GatewayOptions
   extraReads?: readonly { readonly name: string; readonly surface: string }[];
   authorize?: Authorize;
   /**
-   * With `authorize`: `"authorized"` (default) lists only the tools each caller may call, and resource HTML loaders get
-   * those names; `"all"` lists the endpoint's whole catalogue to every caller, so a host's saved tool list stays valid
-   * when a caller's grant changes, and `authorize` decides at call time. Listing a tool grants nothing either way.
+   * "authorized" filters tools/list and resource HTML tool names by credentials, tool checks and any
+   * application `authorize` callback. "all" keeps the catalogue independent of the caller's grants.
+   * Defaults to "authorized" with `authorize`, otherwise "all". Calls always enforce access checks.
    */
   discovery?: "authorized" | "all";
   /** Host platform contract, versioned by `v`; stable within a version. */
