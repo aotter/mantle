@@ -387,17 +387,22 @@ test("fixed input defaults match the declared boolean and number key types after
   }
 });
 
-test("a second proof on an inner join preserves the original ordered side", async () => {
-  const text =
-    source.replace(
-      "SELECT id, rank FROM items ORDER BY rank, id",
-      "SELECT v.id, v.name FROM items i JOIN vendors v ON i.id = v.name AND v.category = 'local' ORDER BY v.name, v.id",
-    ) +
-    vendors
-      .replace("[[name]]", "[[name, category]]")
-      .replace("type: object", "type: object\n    required: [name, category]");
-  for (const target of ["bun-sqlite", "bun-postgres"] as const)
-    expect((await generateOrThrow(target, [{ sourceId: "flip.yaml", text }]))["paged/views/items.ts"]).toBeDefined();
+test("a one-to-one inner join preserves either side for order, subsequent lookups and a fixed id", async () => {
+  const from = "FROM items i JOIN vendors v ON i.id = v.name AND v.category = 'local'";
+  for (const sql of [
+    `SELECT v.id, v.name ${from} ORDER BY v.name, v.id`,
+    `SELECT i.id, i.rank ${from} ORDER BY i.rank, i.id`,
+    `SELECT v.id, v.name ${from} LEFT JOIN vendors w ON w.id = v.id ORDER BY v.name, v.id`,
+    `SELECT v.name ${from} WHERE v.id = 'one'`,
+  ]) {
+    const text =
+      source.replace("SELECT id, rank FROM items ORDER BY rank, id", sql) +
+      vendors
+        .replace("[[name]]", "[[name, category]]")
+        .replace("type: object", "type: object\n    required: [name, category]");
+    for (const target of ["bun-sqlite", "bun-postgres"] as const)
+      expect((await generateOrThrow(target, [{ sourceId: "flip.yaml", text }]))["paged/views/items.ts"]).toBeDefined();
+  }
 });
 
 test("to-one LEFT JOIN preserves base pages, including missing and nullable references", async () => {
