@@ -9,6 +9,8 @@ Markdown, `llms.txt` and the sitemap from the generated `web()`.
 The Admin UI uses the built-in publishing forms, translations and media, configured through the manifest; no custom
 Admin entry is needed. See [Purchasing](../purchasing/README.md) for a custom Admin page using typed hooks and shared components.
 
+Account erasure is off in this example. To remove private saves while preserving public recipes, implement the [application handler](../../handbook/guides/account-erasure.md) for your host.
+
 For a fresh password deployment follow [first admin setup](../../handbook/cloudflare/sign-in-methods.md#the-first-admin).
 The smoke test uses local setup credentials, rotates the password and checks that the old session and password stop working.
 

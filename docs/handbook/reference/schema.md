@@ -28,7 +28,6 @@ spec:
 Use `singleton: true` for at most one row across all callers. Visibility still follows the normal row rules.
 For example, an editor can change the homepage headline in Admin and visitors can read it through a public View.
 Save both documents in `manifests/homepage.yaml`. This example assumes the headline contains no personal data.
-Its [erasure policy](#erasure) keeps the headline when the editor's account is erased and clears the author link.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
@@ -38,7 +37,6 @@ spec:
   title: Homepage
   singleton: true
   lifecycle: operational
-  erasure: { action: detach }
   schema:
     type: object
     required: [headline]
@@ -212,32 +210,9 @@ spec:
 
 ### Erasure
 
-`erasure` says what [account erasure](../guides/account-erasure.md) does to the Schema's rows: `{ action: delete }`
-(owner-scoped: rows the subject owns go, and the subject's `author_id` on other owners' rows is cleared; otherwise rows
-the subject authored go), `{ action: detach, anonymize: [field, ...] }` (`author_id` and the listed fields become NULL;
-not on an owner-scoped Schema, whose owner column is NOT NULL; only fields that are not `required` and not scope columns)
-or `{ action: retain, reason: "..." }` (rows stay; describe reports the reason). A Schema that a database Trigger copies
-on UPDATE or DELETE accepts only `retain`, and so does a Schema such a Trigger fills from a Schema that does not
-`retain`. A translation of a Schema erased by `delete` declares `delete` too.
-
-Rows that point at rows erasure deletes are declared next to `action`, over `x-mantle-ref` fields of the same storage
-type, to `id` or to a single-field unique key that is unique as stored: storage prefixes a scoped Schema's unique
-indexes with the scope columns the key is not, so such a key is refused when that adds the owner column, and needs the
-referencing Schema to partition by the same user field for each partition column it adds (the join then matches those
-columns too):
-
-- `follow: [field, ...]`: a row whose field matches a row the plan deletes gets this Schema's action too, recursively.
-  For `detach` such a row keeps `author_id`; that field and the `anonymize` fields become NULL, so the field must be
-  nullable and not also in `anonymize`. When both Schemas partition by the same user field, the partition columns must
-  match too. Not on an owner-scoped Schema; followed references form no cycle.
-- `ignore: { field: "reason" }`: the link does not decide erasure; the row goes only if it matches otherwise.
-
-Both point only at Schemas whose action is `delete`, and only `delete` and `detach` take them. Every reference of a
-`delete` or `detach` Schema into a `delete` Schema is in one of the two. Generate warns about each Schema without
-`erasure` and each uncovered reference; the app offers erasure only when there are none. Invalid declarations fail with
-`SCHEMA_ERASURE_INVALID`, and so does a `transitionChecks` entry that can never hold once erasure sets its columns to
-NULL (`NEW.request = OLD.request` on a followed `request`): every erasure would fail. Allow the NULL
-(`… OR NEW.request IS NULL`).
+Account erasure is optional. To enable it, declare `erasure: { action: custom, reason: "..." }` or
+`erasure: { action: retain, reason: "..." }` on every Schema and provide an [application handler](../guides/account-erasure.md)
+with `--erasure`. Generation rejects partial coverage or a missing implementation.
 
 ## Indexes, checks and search
 

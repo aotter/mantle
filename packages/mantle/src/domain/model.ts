@@ -4,6 +4,7 @@ import type { PlanLowered, RuntimePlan, LoweredStatement } from "../build/compil
 import type { Target } from "./generation.js";
 export type { Target, GenerateDiagnostic, GenerateResult } from "./generation.js";
 export interface GenerateInput {
+  readonly erasureModule?: string;
   readonly target: Target;
   /** Select generated bindings for the optional Admin server package. */
   readonly admin?: boolean;

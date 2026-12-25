@@ -14,7 +14,7 @@ const digest = (path: string) =>
     ? createHash("sha256").update(readFileSync(path, "utf8").replaceAll("\r\n", "\n")).digest("hex")
     : null;
 
-/** The target and the manifests and option modules (`--auth`, `--site`) one generate run read, by path relative to its output. */
+/** The target and the manifests and option modules (`--auth`, `--site`, `--erasure`) one generate run read, by path relative to its output. */
 export function inputsFingerprint(destination: string, paths: readonly string[], target: string): string {
   const inputs = Object.fromEntries(
     paths.map(path => [relative(resolve(destination), resolve(path)).replaceAll("\\", "/"), digest(path)]),

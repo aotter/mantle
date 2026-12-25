@@ -286,7 +286,7 @@ export function generate(input: GenerateInput): GenerateResult {
     ),
     ...emitRest(plan, lowered, target, input.description),
     ...emitSchedules(plan, target, typed),
-    ...emitErasure(input.description?.erasure, target, refuse),
+    ...emitErasure(input.description?.erasure, target, refuse, input.erasureModule),
     ...emitWeb(plan, lowered, target),
     ...emitMcp(plan, lowered, target, input.description, refuse, site ? mediaPolicies(site) : undefined, admin),
     ...emitAdminDescriptors({ plan, admin }, diagnostics),
