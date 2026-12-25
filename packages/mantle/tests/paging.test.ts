@@ -304,6 +304,18 @@ spec:
     type: object
     properties: {name: {type: string}, category: {type: string}}
 `;
+test("a text id or unique key can match both '1' and '01' against one integer, losing a row across pages", async () => {
+  for (const target of ["bun-sqlite", "cloudflare-d1", "bun-postgres", "cloudflare-postgres"] as const)
+    for (const on of ["v.id = i.rank", "i.rank = v.name"]) {
+      const text =
+        source.replace(
+          "SELECT id, rank FROM items ORDER BY rank, id",
+          `SELECT i.id, v.name FROM items i LEFT JOIN vendors v ON ${on} ORDER BY i.id`,
+        ) + vendors;
+      await expect(generateOrThrow(target, [{ sourceId: "mixed.yaml", text }])).rejects.toThrow("same type");
+    }
+});
+
 test("to-one LEFT JOIN preserves base pages, including missing and nullable references", async () => {
   for (const target of ["bun-sqlite", "bun-postgres"] as const)
     for (const key of ["id", "name"]) {
