@@ -1,5 +1,6 @@
 /** `mantle init`: copy the installed app shell once. The app owns every file afterwards; init never overwrites one. */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { docsRoot, packageRoot } from "./help.js";
 
@@ -16,7 +17,7 @@ function files(directory: string): string[] {
   );
 }
 
-export function init(destination: string, dryRun = false): string {
+export async function init(destination: string, dryRun = false): Promise<string> {
   const shell = resolve(docsRoot(), "examples/app-shell");
   const sdk = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8")) as { version: string };
   const target = resolve(destination);
@@ -29,7 +30,23 @@ export function init(destination: string, dryRun = false): string {
     throw new Error(
       `mantle init writes the app shell once and never overwrites. These files already exist in ${target}:\n${existing.map(f => `  ${f}`).join("\n")}\nMove them aside or run mantle init in an empty directory; to use generated code inside an existing app, skip init and run mantle help typed-queries.`,
     );
+  const paths = globSync("manifests/*.yaml", { cwd: target }).sort();
+  if (paths.length) {
+    // Only a fresh app gets an install. Never inherit project hooks, a lockfile or generated output.
+    const extra = readdirSync(target).filter(name => name !== "manifests" && name !== ".git");
+    if (extra.length)
+      throw new Error(
+        `Start with only manifests/ in a new directory. Found: ${extra.join(", ")}. For an existing app, skip init and run mantle help typed-queries.`,
+      );
+    // The shell's auth module needs its dependencies. Check the manifests before writing or installing anything.
+    const { generateFromSources } = await import("./generate.js");
+    const sources = paths.map(sourceId => ({ sourceId, text: readFileSync(join(target, sourceId), "utf8") }));
+    const result = await generateFromSources({ target: "cloudflare-d1", admin: true, sources: { sources } });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics, null, 2));
+  }
   const notes: string[] = [];
+  if (!paths.length)
+    notes.push("  manifests/*.yaml: the app's Schemas, Views, Procedures and Triggers (mantle help four-atoms)");
   for (const file of all) {
     let text = readFileSync(source(file), "utf8");
     // Pin the shell's Mantle packages to the installed SDK.
@@ -50,16 +67,25 @@ export function init(destination: string, dryRun = false): string {
   }
   if (!dryRun) mkdirSync(join(target, "manifests"), { recursive: true });
   const where = relative(process.cwd(), target) || ".";
+  const bootstrap = "pnpm install --ignore-scripts && pnpm run generate";
+  let next = paths.length ? `Would run ${bootstrap}.` : `Next: cd ${where} && pnpm install. Then follow README.md.`;
+  if (paths.length && !dryRun) {
+    try {
+      execSync(bootstrap, { cwd: target, stdio: "inherit" });
+    } catch {
+      throw new Error(`The shell is in ${target}. Fix the error above and resume there with ${bootstrap}.`);
+    }
+    next = `Installed dependencies and generated the app. Next in ${where}: pnpm types && pnpm check. See README.md.`;
+  }
   return [
     `${dryRun ? "Would write" : "Wrote"} the Mantle ${sdk.version} app shell to ${where}:`,
     ...all.map(file => `  ${file}`),
     "  manifests/",
     "",
     "AGENT: the app must fill in these before it is done (each is marked in the file):",
-    "  manifests/*.yaml: the app's Schemas, Views, Procedures and Triggers (mantle help four-atoms)",
     ...notes,
     "",
-    `Next: cd ${where} && pnpm install; then follow README.md. mantle help explains each step;`,
+    next,
     "mantle help examples shows the patterns to take for each need. Accept with mantle help agent-workflow-acceptance before reporting done.",
     "",
     "Docs: https://mantle.tools/docs/",

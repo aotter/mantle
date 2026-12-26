@@ -1,28 +1,19 @@
 ---
-description: Scaffold an app with `mantle init`, run it on a local D1, sign in and add manifests; or mount generated REST in your own Worker.
+description: Start a Workers + D1 app from a ticket manifest or mount generated REST in your own Worker.
 ---
 # Quickstart: an app on Workers
 
-Use Node.js 22.22 or newer and pnpm 9 or newer. Pass a new directory name such as `my-app` (or `.` inside an already empty directory):
+Use Node.js 22.22 or newer and pnpm 9 or newer. Start in a new directory.
 
 ```sh
-npx @aotter/mantle@0.2.2 init my-app
+mkdir -p my-app/manifests
 cd my-app
-pnpm install
 ```
-
-`init` pins every Mantle package in `package.json` to the selected version, and `pnpm exec mantle help` prints that
-version's handbook. See [Releases](../releases/index.md) for other published versions.
-
-`init` writes the app once, with `src/index.ts` as its entry: email and password sign-in with `admin` and `user` roles, Admin at
-`/admin`, MCP at `/mcp` and `/mcp/admin`, generated REST, a member `/sign-in` page and the local acceptance kit. It writes
-no visitor pages, so `/`, `/sitemap.xml`, `/robots.txt` and `/llms.txt` return 404 until you add them in `src/routes.ts`
-([public pages](../guides/public-pages.md)).
 
 ## Add a manifest
 
-`pnpm generate` compiles every `manifests/*.yaml` and stops when there is none. Save `manifests/tickets.yaml`: a Schema,
-a public View, an admin Procedure that opens a ticket, and the Trigger that offers it on admin MCP.
+Save this as `manifests/tickets.yaml`. It defines a Schema, a public View, an admin Procedure that opens a ticket
+and the Trigger that offers it on admin MCP.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
@@ -85,11 +76,19 @@ spec:
 
 ## Generate and check
 
+Replace `<exact-version>` with the SDK version that supplied this page.
+`init` checks the manifests, pins the Mantle packages, installs dependencies with pnpm and runs `pnpm generate`.
+
 ```sh
-pnpm generate   # writes generated/ and lists any handler: { ref } to implement in src/handlers.ts
+pnpm dlx @aotter/mantle@<exact-version> init .
 pnpm types      # writes worker-configuration.d.ts from wrangler.jsonc
 pnpm check      # generate --check, wrangler types --check and tsc
 ```
+
+`src/index.ts` serves email and password sign-in with `admin` and `user` roles, Admin at `/admin`, MCP at `/mcp`
+and `/mcp/admin`, generated REST and a member `/sign-in` page. The shell includes a local acceptance kit.
+`/`, `/sitemap.xml`, `/robots.txt` and `/llms.txt` return 404 until you add [public pages](../guides/public-pages.md)
+in `src/routes.ts`.
 
 ## Run it locally
 

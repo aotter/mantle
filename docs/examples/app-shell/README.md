@@ -6,12 +6,11 @@ local acceptance kit. It has no business manifests: add your own, taking pattern
 
 ## Start an app
 
+With `manifests/*.yaml` already in a new directory, `mantle init .` installs and generates once
+(`mantle help quickstart-worker`). If you started with an empty directory, add your manifests and run
+`pnpm install && pnpm generate`. After either path, implement any listed handlers in `src/handlers.ts`.
+
 ```sh
-npx @aotter/mantle@<exact version> init my-app   # writes this shell once, Mantle packages pinned to that version
-cd my-app
-pnpm install
-# add manifests/*.yaml (mantle help four-atoms; patterns: mantle help examples)
-pnpm generate          # writes generated/ and lists any `handler: { ref }` to implement in src/handlers.ts
 pnpm types && pnpm check       # each builds once (see Which steps build)
 cp .dev.vars.example .dev.vars  # set the auth secret, ADMIN_EMAIL and a unique ADMIN_PASSWORD
 pnpm db:init                   # optional seed.sql for static reference data, then pnpm db:seed (see Seed data)
