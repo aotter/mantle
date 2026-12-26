@@ -83,6 +83,14 @@ export async function verifyPaging(
   const one = await pages.lookup!(db, caller, { id: "0000" }, { limit: 1 });
   check(one.rows.length === 1 && one.rows[0].at === "2026-10-13T00:00:00.123456Z", "singleton temporal wire precision");
   check((await pages.lookup!(db, caller, { id: "other" })).rows.length === 0, "singleton tenant isolation");
+  const reads = counted();
+  const marker = await pages.marker!(db, caller, { code: " 0000 " }, { limit: 1 });
+  check(
+    marker.rows.length === 1 && marker.rows[0].id === "first" && !marker.nextCursor,
+    "one match for the full trimmed key",
+  );
+  check((await pages.marker!(db, caller, { code: "0008" })).rows.length === 0, "entry only exists in another language");
+  check(counted() === reads + 2, "one SELECT per unique lookup");
   check(
     (await pages.singleton!(db, { kind: "anonymous" }, {}, { limit: 1 })).rows[0].value === "constant",
     "no-FROM singleton source",

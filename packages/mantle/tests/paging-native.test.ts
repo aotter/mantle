@@ -12,7 +12,17 @@ async function fixture(target: "bun-sqlite" | "bun-postgres") {
   const dir = await mkdtemp(join(import.meta.dir, "apps/.paging-native-"));
   await writeGenerated(dir, files);
   const pages: Record<string, Function> = {};
-  for (const name of ["ordered", "mixed", "grouped", "grouped-time", "window-groups", "joined", "lookup", "singleton"])
+  for (const name of [
+    "ordered",
+    "mixed",
+    "grouped",
+    "grouped-time",
+    "window-groups",
+    "joined",
+    "lookup",
+    "marker",
+    "singleton",
+  ])
     pages[name] = (await import(join(dir, `paged/views/${name}.ts`))).default;
   return { files, dir, pages };
 }

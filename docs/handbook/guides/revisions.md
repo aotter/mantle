@@ -126,7 +126,6 @@ through a wrong pointer. It does not stop a pointer to another post's sealed rev
 `switch-revision` being the only writer of `current_revision`: it checks that the revision belongs to the post and seals
 what it selects. List Views rely on that; single-row reads keep the two-column check.
 
-The slug lookup follows the [View paging rules](../reference/view.md#results-and-paging).
 `published_at` records the first publication. `switched_at` (the post's `updated_at`, which the switch moves)
 and `edited_at` give the page's last-modified date.
 
@@ -147,7 +146,6 @@ spec:
     SELECT p.slug, r.title, r.summary, r.body, p.published_at, p.updated_at AS switched_at, r.updated_at AS edited_at
     FROM posts p JOIN post_revisions r ON r.id = p.current_revision AND r.post = p.id
     WHERE p.slug = input.slug
-    ORDER BY p.id
 ---
 apiVersion: cms.mantle.aotter.net/v2
 kind: View

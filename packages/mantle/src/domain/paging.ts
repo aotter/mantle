@@ -57,6 +57,10 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
   const storageType = plan.dialect.name === d1Dialect.name ? sqliteType : pgType;
   // Input casts are already lowered. Check literal defaults against the declared type.
   const fixedValue = (n: SqlNode, type: string): boolean => {
+    // SQL TRIM lowers to trim on SQLite and pg_catalog.btrim on PostgreSQL.
+    const call = n.FuncCall;
+    if (call && ["trim", "btrim"].includes(call.funcname.at(-1)?.String?.sval))
+      return type === "text" && call.args?.length === 1 && fixedValue(call.args[0], "text");
     if (n.CoalesceExpr) return n.CoalesceExpr.args.every((arg: SqlNode) => fixedValue(arg, type));
     if (n.TypeCast) return scalar(n.TypeCast.arg) && n.TypeCast.typeName.names.at(-1).String.sval === storageType(type);
     const c = n.A_Const;
@@ -88,6 +92,40 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
     const aliases = new Map<string, Relation>();
     const reduced = !!s.groupClause?.length || (s.targetList ?? []).some((t: SqlNode) => aggregate(t.ResTarget.val));
     const bySource = (rows: Relation[], field: Field) => rows.find(r => r.fields.get("id")?.source === field.source);
+    // WHERE binds a key to fixed values. ON can also bind it to one row of the opposite side.
+    const lookup = (
+      side: Relation,
+      condition: SqlNode | undefined,
+      column: (n: SqlNode) => Field | undefined,
+      other?: Relation[],
+    ): boolean => {
+      if (side.single) return true;
+      const id = side.fields.get("id");
+      if (!side.unique || !id || !condition) return false;
+      const matched = new Set<string>();
+      const match = (key: SqlNode, value: SqlNode) => {
+        const f = column(key);
+        if (f?.source !== id.source) return;
+        const v = column(value);
+        // SQLite can match distinct text keys ('1', '01') to the same integer.
+        if (v ? other && bySource(other, v) && v.type === f.type : fixedValue(value, f.type)) matched.add(f.name);
+      };
+      const collect = (term: SqlNode) => {
+        if (term?.BoolExpr?.boolop === "AND_EXPR") return term.BoolExpr.args.forEach(collect);
+        const e = term?.A_Expr;
+        if (e?.kind !== "AEXPR_OP" || e.name?.[0]?.String?.sval !== "=") return;
+        match(e.lexpr, e.rexpr);
+        match(e.rexpr, e.lexpr);
+      };
+      collect(condition);
+      // Use the same physical keys as DDL, including every partition prefix.
+      return (
+        matched.has(id.name) ||
+        indexDefinitions(id.schema.name, id.schema).some(
+          index => index.unique && index.columns.length && index.columns.every(name => matched.has(name)),
+        )
+      );
+    };
     // Each preserved row source can independently supply the result's identity.
     const relation = (n: SqlNode): Relation[] | undefined => {
       if (n.JoinExpr) {
@@ -99,36 +137,8 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
           v?.ColumnRef?.fields?.length === 2
             ? aliases.get(v.ColumnRef.fields[0].String?.sval)?.fields.get(fieldName(v)!)
             : undefined;
-        const lookup = (side: Relation, other: Relation[]): boolean => {
-          if (side.single) return true;
-          const id = side.fields.get("id");
-          if (!side.unique || !id) return false;
-          const matched = new Set<string>();
-          const match = (key: SqlNode, value: SqlNode) => {
-            const f = column(key);
-            if (f?.source !== id.source) return;
-            const v = column(value);
-            // SQLite can match distinct text keys ('1', '01') to the same integer.
-            if (v ? bySource(other, v) && v.type === f.type : fixedValue(value, f.type)) matched.add(f.name);
-          };
-          const collect = (term: SqlNode) => {
-            if (term?.BoolExpr?.boolop === "AND_EXPR") return term.BoolExpr.args.forEach(collect);
-            const e = term?.A_Expr;
-            if (e?.kind !== "AEXPR_OP" || e.name?.[0]?.String?.sval !== "=") return;
-            match(e.lexpr, e.rexpr);
-            match(e.rexpr, e.lexpr);
-          };
-          collect(n.JoinExpr.quals);
-          // Use the same physical keys as DDL, including every partition prefix.
-          return (
-            matched.has(id.name) ||
-            indexDefinitions(id.schema.name, id.schema).some(
-              index => index.unique && index.columns.length && index.columns.every(name => matched.has(name)),
-            )
-          );
-        };
-        const rightSingle = right.some(r => lookup(r, left));
-        const leftSingle = left.some(l => lookup(l, right));
+        const rightSingle = right.some(r => lookup(r, n.JoinExpr.quals, column, left));
+        const leftSingle = left.some(l => lookup(l, n.JoinExpr.quals, column, right));
         if (!rightSingle && (!leftSingle || n.JoinExpr.jointype === "JOIN_LEFT") && !reduced)
           return fail(
             `Fanning join '${[...aliases.keys()].filter(alias => !before.has(alias)).join(", ")}': cannot prove a single match. Use = on the joined Schema's id or every column of one unique key (including scope) with values of the same type, or reduce it to one row.`,
@@ -398,7 +408,7 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
       !candidates.length ||
       (!group.length && (s.targetList ?? []).some((t: SqlNode) => aggregate(t.ResTarget.val))) ||
       s.limitCount?.A_Const?.ival?.ival === 1 ||
-      candidates.some(r => r.single || (r.unique && r.fixed.has("id")));
+      candidates.some(r => lookup(r, s.whereClause, n => resolve(n, false)));
     return {
       relation: {
         fields,

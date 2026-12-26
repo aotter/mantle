@@ -363,6 +363,44 @@ test("a joined key needs every column from one alias, with compatible equalities
   }
 }, 30000);
 
+test("WHERE and JOIN prove only complete unique keys with fixed, compatible values", async () => {
+  const lookup = (sql: string, pair = false) => [
+    {
+      sourceId: "lookup.yaml",
+      text:
+        source
+          .replace(
+            "  surface: public",
+            `  surface: public
+  input: {type: object, required: [code], properties: {code: {type: string}}}`,
+          )
+          .replace("SELECT id, rank FROM items ORDER BY rank, id", sql) +
+        (pair ? vendors.replace("[[name]]", "[[name, category]]") : vendors),
+    },
+  ];
+  for (const target of ["bun-sqlite", "cloudflare-d1", "bun-postgres", "cloudflare-postgres"] as const) {
+    for (const value of ["input.code", "trim(input.code)", "'local'"]) {
+      const files = await generateOrThrow(target, lookup(`SELECT category FROM vendors WHERE name = ${value}`));
+      expect(files["paged/views/items.ts"]).toContain("keys: 0");
+    }
+    const from = "SELECT i.rank FROM items i LEFT JOIN vendors v ON v.name = i.id AND trim(input.code) = v.category";
+    expect(
+      (await generateOrThrow(target, lookup(from + " ORDER BY i.id", true)))["paged/views/items.ts"],
+    ).toBeDefined();
+    for (const predicate of [
+      "name = input.code",
+      "name = input.code OR category = 'local'",
+      "name = input.code AND category IN ('local', 'other')",
+      "name = input.code AND category = trim(name)",
+      "name = input.code AND trim(category) = 'local'",
+      "name = input.code AND category = CAST(1 AS INTEGER)",
+    ])
+      await expect(generateOrThrow(target, lookup(`SELECT id FROM vendors WHERE ${predicate}`, true))).rejects.toThrow(
+        "views/items",
+      );
+  }
+}, 30000);
+
 test("fixed input defaults match the declared boolean and number key types after lowering", async () => {
   for (const [type, fallback] of [
     ["boolean", "false"],

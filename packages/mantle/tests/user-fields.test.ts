@@ -775,7 +775,7 @@ test("translation parent scope remains inside EXISTS when the child field is { a
   }
 });
 
-test("partitioned unique keys need the full region prefix to prove a to-one join", async () => {
+test("partitioned unique keys need the full region prefix in both WHERE and JOIN", async () => {
   const scoped = JSON.parse(schema);
   scoped.spec.scope = "region IN auth.user('region')";
   scoped.spec.uniqueIndexes = [["tier"]];
@@ -792,6 +792,12 @@ test("partitioned unique keys need the full region prefix to prove a to-one join
     expect(
       (await generateOrThrow(target, [{ sourceId: "full.yaml", text: complete }]))["paged/views/joined.ts"],
     ).toBeDefined();
+    const lookup = text.replace(v.spec.sql, "SELECT id FROM orders WHERE tier = 'gold'");
+    await expect(generateOrThrow(target, [{ sourceId: "scope.yaml", text: lookup }])).rejects.toThrow("views/joined");
+    const full = lookup.replace("tier = 'gold'", "tier = 'gold' AND region = 'TW'");
+    expect(
+      (await generateOrThrow(target, [{ sourceId: "scope.yaml", text: full }]))["paged/views/joined.ts"],
+    ).toContain("keys: 0");
   }
 });
 
