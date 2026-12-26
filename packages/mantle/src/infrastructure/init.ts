@@ -2,6 +2,7 @@
 import { execSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { toCloudflareCron } from "../kernel/cron.js";
 import { docsRoot, packageRoot } from "./help.js";
 
 // Local state a docs checkout may hold after someone ran the shell in place; sync-package-docs excludes the same names.
@@ -31,6 +32,8 @@ export async function init(destination: string, dryRun = false): Promise<string>
       `mantle init writes the app shell once and never overwrites. These files already exist in ${target}:\n${existing.map(f => `  ${f}`).join("\n")}\nMove them aside or run mantle init in an empty directory; to use generated code inside an existing app, skip init and run mantle help typed-queries.`,
     );
   const paths = globSync("manifests/*.yaml", { cwd: target }).sort();
+  let crons: string[] = [];
+  let needsHandlers = false;
   if (paths.length) {
     // Only a fresh app gets an install. Never inherit project hooks, a lockfile or generated output.
     const extra = readdirSync(target).filter(name => name !== "manifests" && name !== ".git");
@@ -43,6 +46,9 @@ export async function init(destination: string, dryRun = false): Promise<string>
     const sources = paths.map(sourceId => ({ sourceId, text: readFileSync(join(target, sourceId), "utf8") }));
     const result = await generateFromSources({ target: "cloudflare-d1", admin: true, sources: { sources } });
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics, null, 2));
+    const jobs = Object.values(result.schedules ?? {});
+    crons = [...new Set(jobs.map(job => toCloudflareCron(job.cron)))].sort();
+    needsHandlers = jobs.some(job => result.refProcedures.includes(job.procedure));
   }
   const notes: string[] = [];
   if (!paths.length)
@@ -54,8 +60,26 @@ export async function init(destination: string, dryRun = false): Promise<string>
       const pkg = JSON.parse(text);
       for (const name of Object.keys(pkg.dependencies))
         if (name.startsWith("@aotter/mantle")) pkg.dependencies[name] = sdk.version;
+      if (paths.length) {
+        pkg.scripts["db:init"] = "wrangler d1 migrations apply DB --local";
+        pkg.scripts.check = pkg.scripts.check.replace("--check", "--check --migrations migrations");
+      }
       text = JSON.stringify(pkg, null, 2) + "\n";
     }
+    // Only the first copy belongs to init. Later schedule changes belong to the Worker.
+    if (crons.length && file === "wrangler.jsonc") {
+      const config = JSON.parse(text);
+      config.triggers.crons = crons;
+      text = JSON.stringify(config, null, 2) + "\n";
+    }
+    if (crons.length && file === join("src", "schedule.ts"))
+      text = `import { fromCloudflareCron } from "@aotter/mantle/cron";
+import { runSchedule } from "../generated/schedules.js";
+${needsHandlers ? 'import { handlers } from "./handlers.js";\n' : ""}
+export async function scheduled(controller: ScheduledController, env: Env): Promise<void> {
+  await runSchedule(env.DB, fromCloudflareCron(controller.cron)${needsHandlers ? ", { handlers }" : ""});
+}
+`;
     if (!file.endsWith(".md"))
       text.split("\n").forEach((line, index) => {
         if (line.includes("AGENT:"))
@@ -67,15 +91,18 @@ export async function init(destination: string, dryRun = false): Promise<string>
   }
   if (!dryRun) mkdirSync(join(target, "manifests"), { recursive: true });
   const where = relative(process.cwd(), target) || ".";
-  const bootstrap = "pnpm install --ignore-scripts && pnpm run generate";
-  let next = paths.length ? `Would run ${bootstrap}.` : `Next: cd ${where} && pnpm install. Then follow README.md.`;
+  const bootstrap = "pnpm install --ignore-scripts && pnpm run generate && node first-d1.mjs";
+  let next = paths.length
+    ? `Would run ${bootstrap} && pnpm run check.`
+    : `Next: cd ${where} && pnpm install. Then follow README.md.`;
   if (paths.length && !dryRun) {
     try {
       execSync(bootstrap, { cwd: target, stdio: "inherit" });
     } catch {
       throw new Error(`The shell is in ${target}. Fix the error above and resume there with ${bootstrap}.`);
     }
-    next = `Installed dependencies and generated the app. Next in ${where}: pnpm types && pnpm check. See README.md.`;
+    execSync("pnpm run check", { cwd: target, stdio: "inherit" });
+    next = `Checked the app and first D1 migration. In ${where} run pnpm smoke, then pnpm exec wrangler deploy --dry-run.`;
   }
   return [
     `${dryRun ? "Would write" : "Wrote"} the Mantle ${sdk.version} app shell to ${where}:`,

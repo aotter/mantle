@@ -1,4 +1,4 @@
-import { describeApp } from "../domain/describe/index.js";
+import { describeApp, type AppDescription } from "../domain/describe/index.js";
 /** Build-time assembly only. None of these imports enter generated applications. */
 import {
   compilePlan,
@@ -280,7 +280,7 @@ export interface GenerateRequest {
 export async function generateFromSources(
   request: GenerateRequest,
   schema?: () => readonly string[],
-): Promise<GenerateResult> {
+): Promise<GenerateResult & Pick<AppDescription, "schedules">> {
   const postgres = request.target.endsWith("postgres");
   const dialect = postgres ? postgresDialect() : d1Dialect;
   const compiled = await compilePlan(request.sources, dialect, "operational", request.admin);
@@ -419,6 +419,7 @@ export async function generateFromSources(
   const { "site-schema.sql": siteSql = "", ...files } = result.files;
   return {
     ...result,
+    ...(report.schedules && { schedules: report.schedules }),
     warnings: [
       ...missingMcpWarnings(compiled.plan),
       ...outputNameWarnings(compiled.plan),

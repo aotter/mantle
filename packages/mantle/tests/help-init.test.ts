@@ -84,7 +84,15 @@ test("manifest-first init checks before writing and runs the app's generator onl
     const manifest = join(app, "manifests/domain.yaml");
     await mkdir(join(app, "manifests"), { recursive: true });
     // Record calls in the selected app without a registry or network access.
-    await writeFile(join(dir, "pnpm"), '#!/bin/sh\necho "$@" >> calls\nexit "${FAIL_INSTALL:-0}"\n', { mode: 0o755 });
+    await writeFile(
+      join(dir, "pnpm"),
+      `#!/bin/sh
+echo "$@" >> calls
+if [ "$1" = install ]; then exit "$FAIL_INSTALL"; fi
+if [ "$2" = generate ]; then mkdir generated && echo 'SELECT 1;' > generated/schema.sql; fi
+`,
+      { mode: 0o755 },
+    );
     const start = (fail = "0", ...args: string[]) =>
       spawnSync("node", [cli, "init", app, ...args], {
         cwd: dir,
@@ -108,9 +116,18 @@ test("manifest-first init checks before writing and runs the app's generator onl
     expect(await readFile(manifest, "utf8")).toBe(fixture!.text);
     await rm(app, { recursive: true });
     await mkdir(join(app, "manifests"), { recursive: true });
-    await writeFile(manifest, fixture!.text);
+    const ttl = help("trigger").split("## Scheduled Triggers")[1]!.split("```yaml")[1]!.split("```")[0]!;
+    await writeFile(manifest, ttl.replace("*/15 * * * *", "0 23 * * 0"));
     expect(start().status).toBe(0);
-    expect(await readFile(join(app, "calls"), "utf8")).toBe("install --ignore-scripts\nrun generate\n");
+    const read = (file: string) => readFile(join(app, file), "utf8");
+    expect(await read("calls")).toBe("install --ignore-scripts\nrun generate\nrun check\n");
+    expect(JSON.parse(await read("wrangler.jsonc")).triggers.crons).toEqual(["0 23 * * 1"]);
+    expect(await read("src/schedule.ts")).toContain("runSchedule(env.DB, fromCloudflareCron(controller.cron))");
+    expect(JSON.parse(await read("package.json")).scripts.check).toContain("--migrations migrations");
+    const migration = await read("migrations/0001_initial.sql");
+    expect(migration).toMatch(/^-- schema.sql sha256: [0-9a-f]{64}\nSELECT 1;\n$/);
+    expect(start().status).toBe(1);
+    expect(await read("migrations/0001_initial.sql")).toBe(migration);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

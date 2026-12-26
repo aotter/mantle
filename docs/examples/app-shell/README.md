@@ -6,16 +6,17 @@ local acceptance kit. It has no business manifests: add your own, taking pattern
 
 ## Start an app
 
-With `manifests/*.yaml` already in a new directory, `mantle init .` installs and generates once
-(`mantle help quickstart-worker`). If you started with an empty directory, add your manifests and run
-`pnpm install && pnpm generate`. After either path, implement any listed handlers in `src/handlers.ts`.
+With `manifests/*.yaml` in a new directory, `mantle init .` installs, generates and checks this app. It wires
+scheduled Triggers and saves the schema (including auth) as `migrations/0001_initial.sql` once. Commit it.
+Write later migrations from the schema diff (`mantle help migrations`). If you started with an empty directory,
+add your manifests and run `pnpm install && pnpm generate`. Implement any listed handlers in `src/handlers.ts`.
 
 ```sh
-pnpm types && pnpm check       # each builds once (see Which steps build)
+pnpm smoke                    # tests a disposable local D1 and Worker
+pnpm exec wrangler deploy --dry-run  # package locally without uploading
 cp .dev.vars.example .dev.vars  # set the auth secret, ADMIN_EMAIL and a unique ADMIN_PASSWORD
 pnpm db:init                   # optional seed.sql for static reference data, then pnpm db:seed (see Seed data)
 pnpm dev                       # builds, rebuilds on change; sign in at /admin/sign-in (see Sign-in)
-pnpm smoke                     # builds; runs smoke.mjs, which you write on smoke-kit.mjs (init does not create it)
 pnpm accept                    # builds; prints a signed-in URL per role for fresh evaluators (see Independent acceptance)
 pnpm test                      # Admin MCP App check of the last build: needs Chrome (npx playwright-core install chromium, or MANTLE_TEST_CHROMIUM=<executable>)
 ```
@@ -37,11 +38,6 @@ pnpm test                      # Admin MCP App check of the last build: needs Ch
 
 Wrangler has no option to skip the custom build for `wrangler types`. The Admin console is rebuilt only when the
 installed Admin packages change or the app has `src/admin.tsx`, so a repeated build mostly rebuilds the Worker.
-
-First run, after `pnpm install` and your manifests: `pnpm generate`, `pnpm types`, `pnpm check`,
-`cp .dev.vars.example .dev.vars` (`pnpm dev` needs the secrets `wrangler.jsonc` requires), `pnpm db:init`, then
-`pnpm dev` or `pnpm smoke`. Right after `pnpm types`, `pnpm check` repeats its build; run it anyway, because it is the
-same check CI and hand-off use.
 
 Routine edit, with `pnpm dev` running:
 
@@ -68,7 +64,7 @@ on one version.
 | `src/routes.ts` | App-owned routes: visitor pages, SEO files, webhooks and callbacks. |
 | `src/admin.tsx` | Optional, not shipped: the Admin entry (`defineAdmin(admin, { nav, pages, home, components, plugins, mcp })`) `mantle bundle` builds instead of the built-in one. Add it to group the sidebar or replace Admin regions; see docs/handbook/guides/native-admin.md. |
 | `src/sign-in.ts` | Member sign-in page at `/sign-in` (email and password: sign in, create an account or change the password, then back to `?return=`) and `signInRedirect(request)` for pages that need a signed-in visitor. Unstyled; delete it if the app has no member pages. |
-| `src/schedule.ts` | Cron work. Add the cron to `wrangler.jsonc` `triggers.crons`. |
+| `src/schedule.ts` | After init, keep the handler and `wrangler.jsonc` `triggers.crons` in sync when schedules change. Exercise a tick on local D1. |
 | `src/signup.ts` | `allowSignUp(env, email)`: who may create an account (allow-all by default). `auth.ts` calls it before Better Auth creates a user. Passwords prove no address, so an email allowlist here needs a sign-in method that does (see Sign-in). |
 | `src/auth.ts` | Better Auth options. Two roles only: `admin` (the admin layer) and `user`. Email and password by default; the first admin signs in with the setup credentials. |
 | `smoke.mjs` | Your acceptance steps on `smoke-kit.mjs` (fresh local D1, a signed-in session per user, REST/MCP/Admin calls). |
@@ -167,21 +163,8 @@ Ctrl-C stops the app and deletes its data. To accept an external MCP host's OAut
 ### MCP acceptance
 
 Generation declares tools; the app owns whether and where a remote endpoint is mounted.
-In your `smoke.mjs`, reuse the generated static tool names rather than maintaining a second list:
-
-```js
-import assert from "node:assert/strict";
-import { assertMcpDiscovery, smoke } from "./smoke-kit.mjs";
-import { developerConsole } from "./generated/admin-descriptors.ts";
-
-await smoke(async ({ origin, owner, signIn, mcp }) => {
-  const cookie = await signIn(owner);
-  const tools = developerConsole.interfaces.callable.filter(tool => tool.surface === "admin");
-  await assertMcpDiscovery(`${origin}/mcp/admin`, { tools, headers: { cookie, origin } });
-  // Denial is a separate assertion, not successful discovery.
-  assert.equal((await mcp("/mcp/admin")).status, 401);
-});
-```
+`smoke.mjs` checks Admin sign-in, anonymous denial and discovery against the generated tool names.
+Add the business scenarios here.
 
 Node 22.22+ can read this pure static
 TypeScript descriptor directly; no generated request handlers are executed to derive expected names.

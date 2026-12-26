@@ -37,9 +37,9 @@ for the deploy.
    from `wrangler.jsonc`, creates it and writes its `database_id` into the `DB` entry (Wrangler rewrites the file with
    tabs). Without an id, `wrangler deploy` creates an empty database itself
    ([automatic provisioning](https://developers.cloudflare.com/workers/wrangler/configuration/)) and the Worker would
-   answer before its schema exists. Install the schema once, on this new empty database, never on one that already has
-   tables: `pnpm exec wrangler d1 execute DB --remote --file generated/schema.sql`
-   ([install and change schemas](#install-and-change-schemas)).
+   answer before its schema exists. For a new empty database, apply the reviewed `migrations/` with
+   `pnpm exec wrangler d1 migrations apply DB --remote`. Only apps without migrations install the initial
+   `generated/schema.sql` directly ([install and change schemas](#install-and-change-schemas)).
 6. **The origin.** `PUBLIC_ORIGIN` is the app's final HTTPS origin. Without a domain it is
    `https://<name>.<subdomain>.workers.dev`, from `name` in `wrangler.jsonc` and the account's `workers.dev` subdomain
    (dashboard, **Workers & Pages**). A custom domain must be a zone on the same account; add

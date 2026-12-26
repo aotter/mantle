@@ -126,6 +126,9 @@ spec:
 
 ### Run the schedule
 
+On a new Workers + D1 app, `mantle init` wires the schedules present at creation. Test a local tick.
+Keep that wiring in sync yourself when adding or changing schedules later.
+
 Save the example as `jobs.yaml`. Add it to your app's generate command and regenerate.
 For a standalone D1 Worker with entry `src/worker.ts`, run `mantle generate cloudflare-d1 generated jobs.yaml`.
 Generation creates `generated/schedules.ts` only when you declare schedules. The host starts the timer.

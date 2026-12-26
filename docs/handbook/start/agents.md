@@ -76,7 +76,7 @@ scope.
      - a history, audit or outbox row written in the same transaction as each change:
        [a database-event Trigger](../reference/trigger.md#database-event-triggers).
    - For recurring work with fixed input, declare a [scheduled Trigger](../reference/trigger.md#scheduled-triggers)
-     (`mantle help trigger`). Wire the generated runner to the host timer and test a tick. If the job needs
+     (`mantle help trigger`). A manifest-first `init` wires it to Workers Cron. Test a tick. If the job needs
      the actual scheduled time, pass it from the host handler to a Procedure instead.
    - Visitor pages (anything anonymous and indexable) follow `mantle help public-pages`: its one requirement (the
      content is in the HTML the server returns), the recommended shape with its reasons (the recipes example), and the
@@ -85,7 +85,8 @@ scope.
      the same page's "When to choose something else" says which shape fits and what an app beside the pages must keep.
 3. Write `manifests/*.yaml`, run `mantle init .` and read the app's `README.md` and `AGENT:` markers. If the user
    chose another sign-in method, apply its recipe (`mantle help sign-in-methods`) and rerun `pnpm generate`.
-4. Implement every listed handler, run `pnpm types && pnpm check`, then `pnpm smoke`. Write app code in the
+4. Implement any listed handlers. Extend the shell's smoke test for the business rules, then run `pnpm check`
+   and `pnpm smoke`. Write app code in the
    order of [Write the least code](#write-the-least-code). When a manifest cannot say what the brief needs, or
    generation refuses a declaration, read [what Core does, and what it does not](../concepts/core-boundary.md)
    (`mantle help core-boundary`) before working around Mantle or proposing a change to it: most such limits are the

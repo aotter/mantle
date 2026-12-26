@@ -77,12 +77,12 @@ spec:
 ## Generate and check
 
 Replace `<exact-version>` with the SDK version that supplied this page.
-`init` checks the manifests, pins the Mantle packages, installs dependencies with pnpm and runs `pnpm generate`.
+`init` installs the pinned packages, generates the app, saves its first D1 migration and runs `pnpm check`.
 
 ```sh
 pnpm dlx @aotter/mantle@<exact-version> init .
-pnpm types      # writes worker-configuration.d.ts from wrangler.jsonc
-pnpm check      # generate --check, wrangler types --check and tsc
+pnpm smoke                       # fresh local D1, Admin sign-in and MCP discovery
+pnpm exec wrangler deploy --dry-run  # validates the bundle without uploading
 ```
 
 `src/index.ts` serves email and password sign-in with `admin` and `user` roles, Admin at `/admin`, MCP at `/mcp`
@@ -95,7 +95,7 @@ in `src/routes.ts`.
 ```sh
 cp .dev.vars.example .dev.vars
 # Set BETTER_AUTH_SECRET, ADMIN_EMAIL and a unique ADMIN_PASSWORD in .dev.vars before starting.
-pnpm db:init    # applies generated/schema.sql to the empty local D1
+pnpm db:init    # applies pending migrations to the local D1
 pnpm dev        # http://127.0.0.1:8787
 ```
 
