@@ -1,0 +1,73 @@
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: rate }
+spec:
+  title: Standard rate
+  singleton: true
+  checks:
+    - "currentCents >= 0"
+    - "nextCents IS NULL OR nextCents >= 0"
+  schema:
+    type: object
+    additionalProperties: false
+    required: [currentCents]
+    properties:
+      currentCents: { type: integer, minimum: 0, title: Current price in cents }
+      nextCents: { type: integer, minimum: 0, title: Price for next Monday }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
+metadata: { name: current-rate }
+spec:
+  title: Current rate
+  surface: public
+  sql: SELECT currentCents AS cents FROM rate
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Schema
+metadata: { name: rate_changes }
+spec:
+  title: Rate changes
+  indexes: [[rateId, updatedAt, id]]
+  schema:
+    type: object
+    readOnly: true
+    required: [rateId, previousCents, newCents, rateVersion]
+    properties:
+      rateId: { type: string, x-mantle-ref: rate }
+      previousCents: { type: integer }
+      newCents: { type: integer }
+      rateVersion: { type: integer }
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: record-rate-change }
+spec:
+  on: { schema: rate, events: [update], of: [currentCents] }
+  when: OLD.currentCents IS DISTINCT FROM NEW.currentCents
+  insert:
+    schema: rate_changes
+    # The database stamps this row's created_at in the same transaction.
+    values:
+      rateId: NEW.id
+      previousCents: OLD.currentCents
+      newCents: NEW.currentCents
+      rateVersion: NEW.version
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Procedure
+metadata: { name: apply-next-rate }
+spec:
+  input: { type: object, additionalProperties: false }
+  output: { type: object }
+  handler:
+    sql: |
+      UPDATE rate SET currentCents = nextCents, nextCents = NULL
+      WHERE nextCents IS NOT NULL
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: Trigger
+metadata: { name: monday-rate }
+spec:
+  source: { kind: schedule, cron: "0 0 * * MON" }
+  target: { procedure: apply-next-rate }
