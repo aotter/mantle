@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fromCloudflareCron, normalizePosixCron, toCloudflareCron } from "../src/kernel/cron.js";
 import { ContractError } from "../src/kernel/contracts.js";
@@ -321,6 +321,48 @@ describe("ADR-0049 generated/schedules.ts across targets", () => {
     ]);
     expect("schedules.ts" in unscheduledFiles).toBe(false);
     expect(unscheduledFiles["validation/procedures/touch-item.ts"]).not.toContain("export function input(");
+  });
+
+  test("the rate card example records manual and scheduled price changes exactly once", async () => {
+    const sourceId = "rate-card.yaml";
+    const text = await readFile(
+      new URL("../../../docs/examples/rate-card/manifests/" + sourceId, import.meta.url),
+      "utf8",
+    );
+    const files = await generateOrThrow("cloudflare-d1", [{ sourceId, text }]);
+    const dir = join(tmpDir, "rate-card");
+    await writeGenerated(dir, files);
+    const { runSchedule } = await import(join(dir, "schedules.ts"));
+    const sqlite = new Database(":memory:");
+    try {
+      sqlite.exec(files["schema.sql"]!);
+      const tick = () => runSchedule(d1Shim(sqlite), "0 0 * * MON");
+      await tick();
+      sqlite.run("INSERT INTO rate (id, created_at, currentcents) VALUES ('base', 1, 500)");
+      expect(() => sqlite.run("INSERT INTO rate (id, created_at, currentcents) VALUES ('extra', 1, 700)")).toThrow();
+      sqlite.run("UPDATE rate SET currentcents = 500, nextcents = 600, version = version + 1");
+      expect(sqlite.query("SELECT * FROM rate_changes").all()).toEqual([]);
+      await tick();
+      await tick();
+      expect(sqlite.query("SELECT currentcents, nextcents, version FROM rate").get()).toEqual({
+        currentcents: 600,
+        nextcents: null,
+        version: 3,
+      });
+      sqlite.run("UPDATE rate SET currentcents = 450, version = version + 1");
+      expect(
+        sqlite
+          .query(
+            "SELECT rateid, rateversion, previouscents, newcents FROM rate_changes WHERE created_at > 0 ORDER BY rateversion",
+          )
+          .values(),
+      ).toEqual([
+        ["base", 3, 500, 600],
+        ["base", 4, 600, 450],
+      ]);
+    } finally {
+      sqlite.close();
+    }
   });
 
   test("executes SQL + ADR-0048 dbTrigger, TTL sweepExpired, and ref Procedures on cloudflare-d1 & bun-sqlite, and enforces error contract", async () => {

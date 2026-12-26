@@ -17,6 +17,7 @@ const SHIPPED = [
   "examples/app-shell",
   "examples/recipes",
   "examples/club-events",
+  "examples/rate-card",
   ...DEPLOY_EXAMPLES.map(name => `examples/${name}`),
   "examples/frontend-mcp-app",
 ];
