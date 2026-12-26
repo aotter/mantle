@@ -3,11 +3,10 @@ description: "How users sign in to a `mantle init` app: email and password by de
 ---
 # Choose how users sign in
 
-`mantle init` signs users in with email and password, through Better Auth's own `emailAndPassword`. It needs no email
-sender and nothing outside the app, so it works locally and on the first deploy. Admin's sign-in page at
-`/admin/sign-in` and the member page at `/sign-in` both create accounts and sign in. Before real users sign up, read its
-limits and decide whether to keep it: moving users from one method to another is not covered here, and an account made
-with a password cannot later sign in with GitHub on the same address (Better Auth answers "account not linked").
+`mantle init` enables email and password through Better Auth. Admin's `/admin/sign-in` and the `/api/auth/*` endpoints
+allow registration and sign-in without an email sender. This also applies to apps without a member page.
+Choose a method before users sign up. An account created with a password cannot later sign in with GitHub on the same
+address (Better Auth answers "account not linked").
 
 | | Email and password (the default) | Email one-time code | GitHub sign-in |
 | --- | --- | --- | --- |
@@ -30,10 +29,8 @@ Each recipe starts from a fresh `mantle init` app. Template edits are diffs; new
 
 ## Email and password
 
-What the template has: `emailAndPassword: { enabled: true, minPasswordLength: 12 }` in `src/auth.ts`, the
-`{ kind: "email-password" }` method in `src/service.ts` (Admin's sign-in page renders it), and the member page
-`src/sign-in.ts` (sign in, create an account, or change the password: it signs in with the current one first, then
-signs out every other device). `account.password` is in the generated `schema.sql`. What it means:
+The shell sets `emailAndPassword: { enabled: true, minPasswordLength: 12 }` in `src/auth.ts` and lists
+`{ kind: "email-password" }` for Admin in `src/service.ts`. The generated `schema.sql` includes `account.password`.
 
 - **Workers Paid.** Better Auth hashes each password with scrypt, and every sign-up and sign-in computes one. On a
   deployed Worker one hash took about 75–100 ms of CPU (median; up to 175 ms). Workers Free allows 10 ms of CPU per
@@ -48,11 +45,33 @@ signs out every other device). `account.password` is in the generated `schema.sq
   account across many IPs. On a custom domain, a Cloudflare
   [rate limiting rule](https://developers.cloudflare.com/waf/rate-limiting-rules/) on `/api/auth/sign-in` adds one.
 
+### Optional member page
+
+The shell leaves `/sign-in` free. To add the recipes example's password page, copy one file from the installed SDK.
+
+```sh
+cp node_modules/@aotter/mantle/docs/examples/recipes/src/sign-in.ts src/sign-in.ts
+```
+
+In `src/routes.ts`, import the page and serve it in `appRoutes` before the fallback.
+
+```diff
++import { signInPage } from "./sign-in.js";
+@@
++  if (request.method === "GET" && new URL(request.url).pathname === "/sign-in") return signInPage();
+   return undefined;
+```
+
+For member-only pages, return `signInRedirect(request)` from the same module for anonymous visitors.
+The form returns the visitor to the requested page after sign-in, registration or a password change.
+Changing the password requires the current one and signs out other devices.
+
 ### A closed group
 
 Once you are admin, turn off sign-up in `src/auth.ts` and tell Admin, so its sign-in page offers no sign-up, then deploy
 again. Sign-up then answers 400, and an admin creates each account with a temporary password
-([below](#forgotten-passwords-and-new-accounts)); the person changes it on `/sign-in`.
+([below](#forgotten-passwords-and-new-accounts)). If you use the [member page](#optional-member-page), remove its
+**Create account** button too.
 
 ```diff
 -    emailAndPassword: { enabled: true, minPasswordLength: 12 },
@@ -68,7 +87,8 @@ again. Sign-up then answers 400, and an admin creates each account with a tempor
 
 There is no self-service reset: a reset link needs an email sender (Better Auth's `sendResetPassword`, wired as in
 [transactional email](../guides/email.md)), and Admin has no reset button. An admin sets a temporary password, tells the
-person, and the person changes it on `/sign-in`. Both calls run in the browser console on an `/admin` page while you are
+person, and the person changes it through the [member page](#optional-member-page) or your own UI.
+Both calls run in the browser console on an `/admin` page while you are
 signed in as admin; type them yourself and never paste code someone sends you. The id comes from
 `/admin/api/members?search=<email>`:
 
@@ -138,8 +158,8 @@ list that relies on proven addresses. From the template, `src/auth.ts` swaps pas
 +    // Trusted client IP header and Better Auth's database rate limiter (3 OTP requests per minute per IP).
 ```
 
-`src/service.ts` lists the method Admin's sign-in page shows, and `src/sign-in.ts` becomes the email-code page: copy
-`docs/examples/club-events/src/sign-in.ts`.
+`src/service.ts` lists the method Admin's sign-in page shows. For the [optional member page](#optional-member-page),
+use `docs/examples/club-events/src/sign-in.ts` in place of the password form.
 
 ```diff
 -authRoutes(auth!, { methods: [{ kind: "email-password" }], resolver: caller })
@@ -188,9 +208,9 @@ origin only, so `pnpm smoke` and `pnpm accept` still sign in without GitHub:
 +authRoutes(auth!, { methods: [{ kind: "social", provider: "github" }, ...(/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(env.PUBLIC_ORIGIN) ? [{ kind: "email-password" as const }] : [])], resolver: caller })
 ```
 
-`src/sign-in.ts` is a password page; link the member page to GitHub instead (a form that POSTs
-`{ provider: "github", callbackURL }` to `/api/auth/sign-in/social` and follows the `url` it answers), or delete it if
-the app has no member pages. `wrangler.jsonc` makes a deploy refuse to upload without the two secrets. Add both to
+If you have a member page, link it to GitHub with a form that POSTs
+`{ provider: "github", callbackURL }` to `/api/auth/sign-in/social` and follows the returned `url`.
+`wrangler.jsonc` makes a deploy refuse to upload without the two secrets. Add both to
 `.dev.vars`, then run `pnpm types`. Placeholder values are enough locally, because local runs sign in with a password:
 
 ```diff

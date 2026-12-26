@@ -86,7 +86,8 @@ pnpm exec wrangler deploy --dry-run  # validates the bundle without uploading
 ```
 
 `src/index.ts` serves email and password sign-in with `admin` and `user` roles, Admin at `/admin`, MCP at `/mcp`
-and `/mcp/admin`, generated REST and a member `/sign-in` page. The shell includes a local acceptance kit.
+and `/mcp/admin`, and generated REST. The shell includes a local acceptance kit.
+`/admin/sign-in` is built in. Add a [member sign-in page](../cloudflare/sign-in-methods.md#optional-member-page) if needed.
 `/`, `/sitemap.xml`, `/robots.txt` and `/llms.txt` return 404 until you add [public pages](../guides/public-pages.md)
 in `src/routes.ts`.
 

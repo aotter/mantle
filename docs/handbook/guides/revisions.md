@@ -574,8 +574,8 @@ export async function postRoutes(request: Request, db: Handle, origin: string, c
 }
 ```
 
-Call it from `src/routes.ts`: `return postRoutes(request, env.DB, env.PUBLIC_ORIGIN, context.caller)`. The app shell's
-`/sign-in` page can replace the 404 for signed-out editors if you prefer a redirect.
+In `src/routes.ts`, use `return postRoutes(request, env.DB, env.PUBLIC_ORIGIN, context.caller)`. For signed-out editors
+you can redirect to the [optional member page](../cloudflare/sign-in-methods.md#optional-member-page) in place of the 404.
 
 This route needs `caller()` to see the editor, so it works for applications with their own sign-in. Under
 [gateway mode](../reference/authorization.md#gateway-mode), a host that forwards staff identity only to Admin and API
