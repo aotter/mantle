@@ -126,9 +126,9 @@ through a wrong pointer. It does not stop a pointer to another post's sealed rev
 `switch-revision` being the only writer of `current_revision`: it checks that the revision belongs to the post and seals
 what it selects. List Views rely on that; single-row reads keep the two-column check.
 
-A lookup by a unique field ends its `ORDER BY` with the Schema's `id`, which generation needs to
-prove it returns one row. `published_at` is the first publication; `switched_at` (the post's `updated_at`, which the
-switch moves) and `edited_at` give the page's last-modified date.
+The slug lookup follows the [View paging rules](../reference/view.md#results-and-paging).
+`published_at` records the first publication. `switched_at` (the post's `updated_at`, which the switch moves)
+and `edited_at` give the page's last-modified date.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
