@@ -103,7 +103,7 @@ export async function createDatabase(files) {
 );
 edit(
   "smoke-kit.mjs",
-  /^  const execute = file => \["execute", database,[\s\S]*?^  \}\n/m,
+  /^  for \(const file of \["generated\/schema\.sql"[^\n]*\n(?:    [^\n]*\n)+  \}\n/m,
   `  const files = [join(appDir, "generated/schema.sql"), ...(existsSync(join(appDir, "seed.sql")) ? [join(appDir, "seed.sql")] : [])];
   const postgres = await (await import("./postgres-database.mjs")).createDatabase(files);
   env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE = postgres.url;
