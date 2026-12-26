@@ -1,8 +1,8 @@
 # Examples
 
-Start with [Tickets on Workers + D1](../handbook/start/quickstart-worker.md) (`mantle help quickstart-worker`).
-Save one manifest and run `mantle init .` in a new directory. For each additional need, find the pattern in
-**Combining** below and take it into your own manifests and `src/`. Do not copy an example directory over your app.
+Find the business rule in **Combining** below. Read the example's manifest and take the parts your host supports.
+For a new standalone app, start with [Tickets on Workers + D1](../handbook/start/quickstart-worker.md)
+(`mantle help quickstart-worker`). Save one manifest and run `mantle init .` in a new directory.
 
 | Example | Shows |
 |---|---|
