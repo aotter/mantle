@@ -128,13 +128,17 @@ export async function smoke(scenario, options) {
   } finally { await app.stop(); }
 }
 
-/** Start the app on a fresh local D1 (schema.sql, then seed.sql when present); stop() ends wrangler and deletes the state. */
+/** Start the app on a fresh local D1. stop() ends wrangler and deletes the state. */
 export async function startApp({ vars = {}, port = 18000 + Math.floor(Math.random() * 1000) } = {}) {
   const origin = `http://127.0.0.1:${port}`, owner = "owner@example.test";
   const state = mkdtempSync(join(tmpdir(), "mantle-smoke-"));
   // Deployment DDL is explicit: nothing at runtime creates tables.
-  for (const file of ["generated/schema.sql", ...(existsSync(join(appDir, "seed.sql")) ? ["seed.sql"] : [])]) {
-    const [cmd, args] = wranglerCommand(["d1", "execute", database, "--local", "--persist-to", state, "--file", file]);
+  const execute = file => ["execute", database, "--file", file];
+  const setup = existsSync(join(appDir, "migrations/0001_initial.sql"))
+    ? ["migrations", "apply", database]
+    : execute("generated/schema.sql");
+  for (const action of [setup, ...(existsSync(join(appDir, "seed.sql")) ? [execute("seed.sql")] : [])]) {
+    const [cmd, args] = wranglerCommand(["d1", ...action, "--local", "--persist-to", state]);
     const applied = spawnSync(cmd, args, { cwd: appDir, encoding: "utf8", env });
     assert.equal(applied.status, 0, applied.stdout + applied.stderr);
   }
