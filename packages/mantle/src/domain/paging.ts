@@ -107,8 +107,11 @@ export function provePaging(plan: RuntimePlan, ast: SqlNode): PagingProof | unde
         const f = column(key);
         if (f?.source !== id.source) return;
         const v = column(value);
+        // A bare bind such as auth.uid() fixes a primary id. An implicit owner bind
+        // can disappear on trusted reads, so it cannot complete a partitioned key.
+        const bound = value.ParamRef ? f.name === id.name : fixedValue(value, f.type);
         // SQLite can match distinct text keys ('1', '01') to the same integer.
-        if (v ? other && bySource(other, v) && v.type === f.type : fixedValue(value, f.type)) matched.add(f.name);
+        if (v ? other && bySource(other, v) && v.type === f.type : bound) matched.add(f.name);
       };
       const collect = (term: SqlNode) => {
         if (term?.BoolExpr?.boolop === "AND_EXPR") return term.BoolExpr.args.forEach(collect);

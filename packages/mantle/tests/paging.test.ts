@@ -383,6 +383,8 @@ test("WHERE and JOIN prove only complete unique keys with fixed, compatible valu
       const files = await generateOrThrow(target, lookup(`SELECT category FROM vendors WHERE name = ${value}`));
       expect(files["paged/views/items.ts"]).toContain("keys: 0");
     }
+    const own = lookup("SELECT name FROM vendors WHERE id = auth.uid()");
+    expect((await generateOrThrow(target, own))["paged/views/items.ts"]).toContain("keys: 0");
     const from = "SELECT i.rank FROM items i LEFT JOIN vendors v ON v.name = i.id AND trim(input.code) = v.category";
     expect(
       (await generateOrThrow(target, lookup(from + " ORDER BY i.id", true)))["paged/views/items.ts"],

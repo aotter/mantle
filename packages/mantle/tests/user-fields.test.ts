@@ -786,14 +786,21 @@ test("partitioned unique keys need the full region prefix in both WHERE and JOIN
   v.spec.surface = "admin";
   v.spec.requires = { auth: { all: ["ctx.admin"] } };
   const text = [scoped, other, v].map(m => JSON.stringify(m)).join("\n---\n");
+  const byTier = { ...v, spec: { ...v.spec, sql: "SELECT id FROM orders WHERE tier = 'gold'" } };
+  const lookup = [scoped, byTier].map(m => JSON.stringify(m)).join("\n---\n");
+  const owned = {
+    ...scoped,
+    spec: { ...scoped.spec, scope: "region = auth.uid()", uniqueIndexes: [["region", "tier"]] },
+  };
+  const owner = [owned, byTier].map(m => JSON.stringify(m)).join("\n---\n");
   for (const target of ["bun-sqlite", "cloudflare-d1", "bun-postgres", "cloudflare-postgres"] as const) {
     await expect(generateOrThrow(target, [{ sourceId: "fanout.yaml", text }])).rejects.toThrow("Fanning join");
     const complete = text.replace("a.tier=b.tier", "a.tier=b.tier AND a.region=b.region");
     expect(
       (await generateOrThrow(target, [{ sourceId: "full.yaml", text: complete }]))["paged/views/joined.ts"],
     ).toBeDefined();
-    const lookup = text.replace(v.spec.sql, "SELECT id FROM orders WHERE tier = 'gold'");
-    await expect(generateOrThrow(target, [{ sourceId: "scope.yaml", text: lookup }])).rejects.toThrow("views/joined");
+    await expect(generateOrThrow(target, [{ sourceId: "scope.yaml", text: lookup }])).rejects.toThrow("Paged Views");
+    await expect(generateOrThrow(target, [{ sourceId: "owner.yaml", text: owner }])).rejects.toThrow("Paged Views");
     const full = lookup.replace("tier = 'gold'", "tier = 'gold' AND region = 'TW'");
     expect(
       (await generateOrThrow(target, [{ sourceId: "scope.yaml", text: full }]))["paged/views/joined.ts"],
