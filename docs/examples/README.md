@@ -1,8 +1,8 @@
 # Examples
 
-Start an app with `mantle init`, which writes the **app shell** once. The examples are references: each shows a few
-capabilities the others do not. Find each need in **Combining** below, read that example's manifest and source, and
-take the pattern into your own manifests and `src/`. Do not copy an example directory over your app.
+Start with [Tickets on Workers + D1](../handbook/start/quickstart-worker.md) (`mantle help quickstart-worker`).
+Save one manifest and run `mantle init .` in a new directory. For each additional need, find the pattern in
+**Combining** below and take it into your own manifests and `src/`. Do not copy an example directory over your app.
 
 | Example | Shows |
 |---|---|

@@ -95,7 +95,7 @@ shell `public/app/index.html` and the `/app` route in `src/routes.ts`).
   out of `sitemap.xml` and `llms.txt`.
 - It is not disallowed in `robots.txt`: a crawler never fetches a blocked page, so it never reads that page's
   `noindex`.
-- Anonymous visitors go to `/sign-in` and back (`signInRedirect` in the app shell's `src/sign-in.ts`).
+- Send anonymous visitors to sign in and back with [`signInRedirect`](../cloudflare/sign-in-methods.md#optional-member-page).
 - Unknown URLs outside the prefix stay real 404s; only paths under the prefix answer with the shell.
 
 ## Render cost and its limits
@@ -168,7 +168,7 @@ listing them:
   and uses only its classes; a site may use its own styles instead.
 - Content managed in Admin (draft, publish, edit, unpublish) shows on the site without a rebuild. Images go through
   Admin's media library (`mantle help media-r2`); store committed asset IDs and never use an ID as an image URL.
-- Members' pages, if any, send anonymous visitors to `/sign-in` (`signInRedirect` in the app shell's `src/sign-in.ts`).
+- Members' pages, if any, return visitors to the requested page after sign-in.
 - Who runs the site: an About/contact page and a footer with the business's name, location and contact, and on the
   home page `Organization` (or `LocalBusiness`) JSON-LD with the same facts and the logo, so a reader or an answer
   engine can tell whether the site is legitimate. Ask for the facts the brief lacks; never invent an address.

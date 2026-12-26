@@ -40,7 +40,7 @@ const site = (env: Env) => web({
  *   /{locale}/recipes/{slug}.md  Markdown alternate (web())
  *   /llms.txt, /sitemap.xml      every published recipe in every locale (web())
  *   /robots.txt                  keeps crawlers out of /admin/
- *   /sign-in                     member sign-in (the shell's src/sign-in.ts), where the save button sends anonymous visitors
+ *   /sign-in                     member sign-in, where the save button sends anonymous visitors
  */
 export async function appRoutes(request: Request, env: Env, _context: { caller: () => Promise<Caller>; waitUntil: (task: Promise<unknown>) => void }): Promise<Response | undefined> {
   const url = new URL(request.url), match = page.exec(url.pathname);

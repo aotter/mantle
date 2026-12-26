@@ -132,7 +132,8 @@ try {
     console.log(positionals[0] === "topics" ? topicList() : help(positionals[0]));
   } else if (command === "init") {
     if (positionals.length > 1) throw new Error(usage);
-    console.log((await import("./init.js")).init(positionals[0] ?? ".", values["dry-run"]));
+    const { init } = await import("./init.js");
+    console.log(await init(positionals[0] ?? ".", values["dry-run"]));
   } else if (command === "describe") {
     const target = positionals.shift();
     if (!target || !targets.includes(target as Target) || !positionals.length) throw new Error(usage);

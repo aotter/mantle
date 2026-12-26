@@ -29,6 +29,7 @@ import { verifyPaging, pagingSeed } from "./paging-scenarios.js";
         "window-groups",
         "joined",
         "lookup",
+        "marker",
         "singleton",
         "integer-groups",
       ];

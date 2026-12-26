@@ -62,7 +62,7 @@ Search for `AGENT:` for what an app must keep or still provide: list paging, Mar
 | A draft, an unknown recipe or path; a missing `.md` | 404 | `no-store` |
 | Another method on a page | 405 | `no-store` |
 | `/api/...` (the save button); an error | REST; the shell's `surfaceFailure` | `private, no-store` |
-| `/sign-in` | Member sign-in (the shell's `src/sign-in.ts`) | `no-store` |
+| `/sign-in` | Member sign-in, registration and password changes ([reuse this page](../../handbook/cloudflare/sign-in-methods.md#optional-member-page)) | `no-store` |
 | `/assets/client/h/<name>-<hash>.js` and `.css` (what the pages link) | The edge, without the Worker | `public, max-age=86400, immutable` (the build's `_headers`) |
 | `/assets/client/<name>.js` and `.css` (the same files under their stable names) | The edge, without the Worker | `public, max-age=0, must-revalidate` (the platform's default) |
 

@@ -2,8 +2,7 @@
  * Member sign-in for app pages (Admin has its own at /admin/sign-in): email and password through Better Auth's own
  * endpoints, then back to `?return=`. A member page calls `signInRedirect(request)` when `await caller()` is anonymous.
  * Signs in, creates an account, or changes a password (signing in with the current one first, then signing out every
- * other device). AGENT: unstyled on purpose; add the app's styling and copy. Delete this file and its route if the app
- * has no member pages.
+ * other device).
  */
 export function signInRedirect(request: Request): Response {
   const url = new URL(request.url);

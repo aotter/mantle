@@ -39,7 +39,7 @@ export function emitPaging(
         refuse(
           path,
           proof?.reason ??
-            "Paged Views need a complete typed NOT NULL key tuple, indexed Schema order and a non-fanning relation, or a proved singleton. For a lookup by a unique field, end ORDER BY with the Schema's id (`ORDER BY t.id`).",
+            "Paged Views need a complete typed NOT NULL key tuple, indexed Schema order and a non-fanning relation, or a proved singleton. For a lookup, match id or every column of a unique index (including scope) with compatible fixed values using = and AND.",
         );
       continue;
     }

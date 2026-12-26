@@ -30,7 +30,8 @@ is needed. See [Purchasing](../purchasing/README.md) for a custom Admin page usi
   through Admin, list their email in `members` first.
 - **Email codes instead of passwords**: an email allowlist only means something when sign-in proves the address, so
   club-events keeps Better Auth's email OTP rather than the shell's email and password: its `src/auth.ts`,
-  `src/service.ts`, `src/sign-in.ts`, `wrangler.jsonc` and `worker-configuration.d.ts` replace the shell's, and
+  `src/service.ts`, `wrangler.jsonc` and `worker-configuration.d.ts` replace the shell's.
+  `src/routes.ts` serves the email-code page from `src/sign-in.ts` at `/sign-in`.
   `ADMIN_EMAIL`'s first sign-in becomes the first officer. `mantle help cloudflare/sign-in-methods` has this recipe;
   replace the console sender in `src/auth.ts` with a real one before deploying.
 - **An event with its attendees in one read**: the admin View `event-roster` returns each event with an `attendees`

@@ -13,7 +13,7 @@ Node 22.22 or newer. Pin every `@aotter/mantle*` package to one exact version.
 
 | You want | Do |
 | --- | --- |
-| A complete application | `mantle init [directory]`, then follow its `README.md`. It writes the app shell once: Better Auth email and password with `admin` and `user`, the Admin console, MCP for both roles, REST, and a member `/sign-in` page. Existing files stop it; `--dry-run` lists what it would write. |
+| A new Workers + D1 app | Write `manifests/*.yaml` in a new directory, then run `mantle init .`. It checks the manifests, writes the shell, installs dependencies with pnpm and runs the app's generate script. See the [ticket example](quickstart-worker.md). |
 | Only typed SQL and bindings inside an app you already have | Skip `init`. Write manifests and run `mantle generate <target> <output-directory> <manifest>...`; see `mantle help project-and-cli` and [adopting Mantle in an existing app](../guides/typed-queries.md#adopt-mantle-in-an-existing-application). |
 
 `init` writes the `cloudflare-d1` shell, the default target. `bun-sqlite`, `bun-postgres` and `cloudflare-postgres`
@@ -51,16 +51,14 @@ After the go-ahead, do every step below without stopping, and end with the repor
 for what the plan did not cover and needs the user: a credential, a deployment, a destructive action or a change of
 scope.
 
-1. `mantle init`, install, then read the app's `README.md` and search for `AGENT:`. If the user chose another method,
-   apply its recipe now (`mantle help sign-in-methods`), so acceptance runs with it.
-2. Map the brief to the [four atoms](../concepts/four-atoms.md): Schemas, Views, Procedures, Triggers.
+1. Map the brief to the [four atoms](../concepts/four-atoms.md): Schemas, Views, Procedures, Triggers.
    Decide what each role (`admin`, `user`) does on each surface: Admin, MCP, REST and any visitor pages.
    For one site-wide document such as a homepage or footer, use a [global singleton](../reference/schema.md#global-singleton).
    For uniqueness within a tenant or owner, use a regular Schema with a composite unique index.
    Declare links between Schemas on the field that stores the referenced ID, including in history rows.
    For example, use `holdId: { type: string, x-mantle-ref: holds }` for a link to `holds.id`. Leave external IDs
    unlinked. The `Id` suffix alone declares no relationship.
-3. For each need, find the pattern in `mantle help examples` (the **Combining** table) and read that example's
+2. For each need, find the pattern in `mantle help examples` (the **Combining** table) and read that example's
    manifest and source. Examples are references: take the pattern into your own manifests; do not copy an example
    directory into the app.
    - Business rules that one operation enforces (an approval threshold, a stock decrement, a guard, several rows that
@@ -78,14 +76,17 @@ scope.
      - a history, audit or outbox row written in the same transaction as each change:
        [a database-event Trigger](../reference/trigger.md#database-event-triggers).
    - For recurring work with fixed input, declare a [scheduled Trigger](../reference/trigger.md#scheduled-triggers)
-     (`mantle help trigger`). Wire the generated runner to the host timer and test a tick. If the job needs
+     (`mantle help trigger`). A manifest-first `init` wires it to Workers Cron. Test a tick. If the job needs
      the actual scheduled time, pass it from the host handler to a Procedure instead.
    - Visitor pages (anything anonymous and indexable) follow `mantle help public-pages`: its one requirement (the
      content is in the HTML the server returns), the recommended shape with its reasons (the recipes example), and the
      checklist. A brief that names a site, shop or catalogue for visitors includes every item of that checklist.
    - An interactive part on a public page (save, add to cart) or an interactive area (a cart, a dashboard, a planner):
      the same page's "When to choose something else" says which shape fits and what an app beside the pages must keep.
-4. `pnpm generate`, implement every handler it lists, `pnpm check`, then `pnpm smoke`. Write app code in the
+3. Write `manifests/*.yaml`, run `mantle init .` and read the app's `README.md` and `AGENT:` markers. If the user
+   chose another sign-in method, apply its recipe (`mantle help sign-in-methods`) and rerun `pnpm generate`.
+4. Implement any listed handlers. Extend the shell's smoke test for the business rules, then run `pnpm check`
+   and `pnpm smoke`. Write app code in the
    order of [Write the least code](#write-the-least-code). When a manifest cannot say what the brief needs, or
    generation refuses a declaration, read [what Core does, and what it does not](../concepts/core-boundary.md)
    (`mantle help core-boundary`) before working around Mantle or proposing a change to it: most such limits are the
@@ -93,7 +94,7 @@ scope.
 5. **Show the user the wiring.** As soon as the manifests generate, run `pnpm accept --open`: it starts the app,
    signs the admin in for them and opens the Developer UI (`/admin/dev`) in the user's browser, showing
    the Schemas, Views, Procedures and Triggers and how they connect, with each surface's routes and tools. Tell the user
-   what they are looking at. Check the Relationships diagram against the links you mapped in step 2. Keep building
+   what they are looking at. Check the Relationships diagram against the links you mapped in step 1. Keep building
    while they look; the app rebuilds on every change. Without a browser on the machine, give the user the admin URL
    it prints.
 6. **Run [role-only acceptance](../guides/agent-workflow-acceptance.md)** (`mantle help agent-workflow-acceptance`) as

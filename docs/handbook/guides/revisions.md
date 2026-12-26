@@ -126,9 +126,8 @@ through a wrong pointer. It does not stop a pointer to another post's sealed rev
 `switch-revision` being the only writer of `current_revision`: it checks that the revision belongs to the post and seals
 what it selects. List Views rely on that; single-row reads keep the two-column check.
 
-A lookup by a unique field ends its `ORDER BY` with the Schema's `id`, which generation needs to
-prove it returns one row. `published_at` is the first publication; `switched_at` (the post's `updated_at`, which the
-switch moves) and `edited_at` give the page's last-modified date.
+`published_at` records the first publication. `switched_at` (the post's `updated_at`, which the switch moves)
+and `edited_at` give the page's last-modified date.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2
@@ -147,7 +146,6 @@ spec:
     SELECT p.slug, r.title, r.summary, r.body, p.published_at, p.updated_at AS switched_at, r.updated_at AS edited_at
     FROM posts p JOIN post_revisions r ON r.id = p.current_revision AND r.post = p.id
     WHERE p.slug = input.slug
-    ORDER BY p.id
 ---
 apiVersion: cms.mantle.aotter.net/v2
 kind: View
@@ -576,8 +574,8 @@ export async function postRoutes(request: Request, db: Handle, origin: string, c
 }
 ```
 
-Call it from `src/routes.ts`: `return postRoutes(request, env.DB, env.PUBLIC_ORIGIN, context.caller)`. The app shell's
-`/sign-in` page can replace the 404 for signed-out editors if you prefer a redirect.
+In `src/routes.ts`, use `return postRoutes(request, env.DB, env.PUBLIC_ORIGIN, context.caller)`. For signed-out editors
+you can redirect to the [optional member page](../cloudflare/sign-in-methods.md#optional-member-page) in place of the 404.
 
 This route needs `caller()` to see the editor, so it works for applications with their own sign-in. Under
 [gateway mode](../reference/authorization.md#gateway-mode), a host that forwards staff identity only to Admin and API

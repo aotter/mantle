@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { smoke } from "./smoke-kit.mjs";
 
 await smoke(async ({ call, mcp, signIn, sql, owner, step, logs }) => {
+  const page = await call("GET", "/sign-in");
+  assert.equal(page.status, 200);
+  assert.ok(page.body.includes("/api/auth/email-otp/send-verification-otp"));
   assert.equal((await call("POST", "/api/registrations", { body: { eventId: "x" } })).status, 401);
   assert.equal((await call("GET", "/api/views/events")).status, 401);
   step("anonymous: register and the event list are 401");

@@ -30,7 +30,12 @@ mantle bundle <entry> <outdir> [--assets <dir>]
 mantle describe <target> <manifest>... [--diff <old.json>]  # compile and print JSON; writes nothing
 ```
 
-`init` writes application code the app then owns. `generate` writes only generated output and Wrangler build keys,
+With only `manifests/*.yaml` and optional `.git` in a new directory, `init` checks the manifests, writes the
+Workers + D1 shell, installs with `pnpm install --ignore-scripts`, generates and runs `pnpm check`. It wires declared
+schedules and saves the initial schema in `migrations/0001_initial.sql`. It never applies SQL or deploys.
+`--dry-run` previews without writing or installing. Without manifests, `init` only writes the shell.
+
+`generate` writes only generated output and Wrangler build keys,
 on every run; after writing, it follows the `--entry` file's imports and warns for each selected REST, MCP or Admin
 module the entry never imports.
 

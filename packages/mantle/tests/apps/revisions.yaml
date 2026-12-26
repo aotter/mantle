@@ -59,7 +59,6 @@ spec:
     SELECT p.slug, r.title, r.summary, r.body, p.published_at, p.updated_at AS switched_at, r.updated_at AS edited_at
     FROM posts p JOIN post_revisions r ON r.id = p.current_revision AND r.post = p.id
     WHERE p.slug = input.slug
-    ORDER BY p.id
 ---
 apiVersion: cms.mantle.aotter.net/v2
 kind: View

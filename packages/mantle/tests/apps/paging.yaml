@@ -81,6 +81,14 @@ spec:
 ---
 apiVersion: cms.mantle.aotter.net/v2
 kind: View
+metadata: {name: marker}
+spec:
+  surface: public
+  input: {type: object, required: [code], properties: {code: {type: string}}, additionalProperties: false}
+  sql: SELECT id FROM markers WHERE entry = trim(input.code) AND lang = 'en'
+---
+apiVersion: cms.mantle.aotter.net/v2
+kind: View
 metadata: {name: lookup}
 spec:
   surface: public
