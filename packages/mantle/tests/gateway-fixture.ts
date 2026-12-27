@@ -24,6 +24,7 @@ export const gatewaySource = [
     }),
   ),
   manifest("Procedure", "write", {
+    admin: true,
     requires: { auth: { all: ["ctx.admin"] } },
     input: {
       type: "object",
@@ -37,6 +38,7 @@ export const gatewaySource = [
     },
   }),
   manifest("Procedure", "touch", {
+    admin: true,
     requires: { auth: { all: ["ctx.user"] } },
     input: { type: "object", additionalProperties: false },
     output: { type: "object" },
