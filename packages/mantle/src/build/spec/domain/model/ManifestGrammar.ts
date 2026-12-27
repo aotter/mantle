@@ -405,7 +405,7 @@ export interface ProcedureManifestSpec {
   readonly uiSchema?: Record<string, unknown>;
   /** JSON Schema for the response body. */
   readonly output: JsonSchema;
-  /** Expose a native Admin operation independently of MCP Triggers. Defaults to false. */
+  /** Expose a native Admin operation independently of MCP Triggers. Absent is false; an explicit `false` says so on purpose. */
   readonly admin?: boolean;
   /** Handler binding: `{ ref }` (consumer supplies a handler map) or
    *  `{ sql }` (write statements, compiled to the plan's IR; ADR-0034). */

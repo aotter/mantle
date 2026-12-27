@@ -42,11 +42,13 @@ type RequiredGroup<T extends AdminTypes> = T extends { readonly navGroups: infer
 
 /**
  * Generated Admin metadata for `defineAdmin`: the column names each View's rows carry in the browser where they differ from
- * the SQL output names an MCP tool returns, so an MCP App's rows match the browser's. It also identifies native-only operations. It grants and
- * denies nothing. The built-in entry has none.
+ * the SQL output names an MCP tool returns, so an MCP App's rows match the browser's. `nativeOnly` names the
+ * operations without an admin MCP tool and `mcpOnly` the tools that are not native operations, so `useOperation` offers each only
+ * where it is served. It grants and denies nothing. The built-in entry has none.
  */
 export interface AdminMeta<T extends AdminTypes = AdminTypes> {
   readonly nativeOnly?: readonly string[];
+  readonly mcpOnly?: readonly string[];
   readonly rowNames?: { readonly [N in keyof T["views"]]?: { readonly [column: string]: string } };
 }
 

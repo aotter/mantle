@@ -479,4 +479,5 @@ Transport Triggers still bind HTTP and MCP independently. No fifth atom or separ
 Authorization constrains callers, and UI metadata places an operation once registered. Neither implies exposure.
 In particular, the compiler infers row targets for internal SQL helpers too. Using those targets for discovery
 would turn an implementation detail into an entry point. Generation warns about missing admin MCP parity
-without making a tool a prerequisite for a native operation.
+without making a tool a prerequisite for a native operation. It also names each admin MCP tool that has not declared
+`admin`, because such a Trigger used to register the native operation; an explicit `false` settles it.

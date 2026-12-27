@@ -774,7 +774,7 @@ export async function compileLinkedPlan(
       output: p.spec.output,
       inputs: typesOf(p.spec.input),
       ...(p.spec.requires ? { requires: p.spec.requires } : {}),
-      ...(p.spec.admin ? { admin: true } : {}),
+      ...(p.spec.admin !== undefined ? { admin: p.spec.admin } : {}),
       ...(p.spec.mcp ? { mcp: p.spec.mcp } : {}),
     };
     if ("ref" in p.spec.handler) {

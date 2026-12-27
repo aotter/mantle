@@ -93,7 +93,10 @@ Each target’s `_meta` contains:
 - `nativeDatabase`: whether the Procedure declares `spec.db: native`; routes summarize their variants. A warning-phase deployment can report false and still provide a native handle. Ref calls through `store.procedures` are not statically summarized.
 - `surfaces` and `triggers`: every declared exposure and each Trigger’s id
   and source, including a View's GET Triggers. Views include `admin` for
-  developer previews.
+  developer previews. On a Procedure, `admin` means an admin MCP tool;
+  `admin-operation` marks a [native Admin operation](procedure.md) (`spec.admin: true`)
+  that has no such tool. The variants of `admin:POST /operations/:name` list every
+  native operation.
 - `requires`: conjunctive predicates in `all`.
   Admin-only targets include the admin gate.
 - `variants`: each selectable target’s id, input schema, requirements, flags

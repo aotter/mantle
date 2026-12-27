@@ -122,7 +122,7 @@ test("--admin emits the MCP App compatibility test, which says how to build and 
   expect(Object.keys(await files(false))).not.toContain("admin-mcp-app.check.mjs");
 });
 
-test("an inferred row target and ctx.admin do not expose a helper, and the tool is independently typed", async () => {
+test("an inferred row target and ctx.admin do not expose a helper, and the tool is typed for useOperation on its own", async () => {
   const generate = async (admin: unknown, surface?: string) => {
     const docs = sources.slice(0, -2);
     const p = JSON.parse(sources.at(-2)!.text);
@@ -140,8 +140,9 @@ test("an inferred row target and ctx.admin do not expose a helper, and the tool 
       const result = await generate(admin, surface);
       if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
       const client = result.files["admin-client.ts"]!;
-      expect(client.includes('readonly operations: { readonly "mark-done"')).toBe(!!admin);
+      expect(client.includes('readonly operations: { readonly "mark-done"')).toBe(!!admin || surface === "admin");
       expect(client.includes('nativeOnly: ["mark-done"]')).toBe(!!admin && surface !== "admin");
+      expect(client.includes('mcpOnly: ["mark-done"]')).toBe(!admin && surface === "admin");
       expect(client.includes('readonly mcpProcedures: "mark-done"')).toBe(surface === "admin");
       expect(result.files["admin-bindings.ts"]!.includes("validation/procedures/mark-done.js")).toBe(!!admin);
       expect(result.warnings?.filter(w => w.includes("no admin mcp Trigger"))).toHaveLength(

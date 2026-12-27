@@ -256,7 +256,25 @@ function sqlOutputWarnings(plan: RuntimePlan): string[] {
   );
 }
 
-function missingMcpWarnings(plan: RuntimePlan): string[] {
+/** An admin MCP Trigger once registered the native operation too; name the Procedures that have not said whether they are one. */
+function adminOptInWarnings(plan: RuntimePlan): string[] {
+  const tools = new Set(
+    Object.values(plan.triggers).flatMap(t =>
+      "procedure" in t && t.source.kind === "mcp" && t.source.surface === "admin" ? [t.procedure] : [],
+    ),
+  );
+  return Object.entries(plan.procedures)
+    .filter(
+      // A collection placement without the opt-in has its own warning.
+      ([name, p]) => p.admin === undefined && tools.has(name) && typeof p.uiSchema?.["collectionAction"] !== "string",
+    )
+    .map(
+      ([name]) =>
+        `Procedure '${name}' is an admin MCP tool but not a native Admin operation, so Admin shows no button for it and POST /operations/${name} is not found. Set spec.admin: true to offer it in Admin too, or spec.admin: false to keep it a tool only.`,
+    );
+}
+
+function missingMcpWarnings(plan: RuntimePlan, withAdmin: boolean): string[] {
   const mcp = new Set<string>(),
     adminMcp = new Set<string>(),
     http = new Set<string>();
@@ -269,12 +287,14 @@ function missingMcpWarnings(plan: RuntimePlan): string[] {
     }
   }
   return Object.entries(plan.procedures).flatMap(([name, p]) => {
-    const admin = p.admin && !adminMcp.has(name);
-    if (!admin && (!http.has(name) || mcp.has(name))) return [];
-    const surface = admin || p.requires?.auth?.all.includes("ctx.admin") ? "admin" : "public";
+    const admin = withAdmin && p.admin && !adminMcp.has(name),
+      unpaired = http.has(name) && !mcp.has(name);
+    if (!admin && !unpaired) return [];
+    const adminOnly = p.requires?.auth?.all.includes("ctx.admin");
+    const surface = admin || adminOnly ? "admin" : "public";
     const gap = admin ? "is an Admin operation but has no admin mcp Trigger" : "has an http Trigger but no mcp Trigger";
     return [
-      `Procedure '${name}' ${gap}, so the user's AI cannot reach this operation${admin ? " through admin MCP" : ""}. Add a Trigger with spec.source: { kind: mcp, surface: ${surface} } and spec.target: { procedure: ${name} }.`,
+      `Procedure '${name}' ${gap}, so the user's AI cannot reach this operation${admin ? " through admin MCP" : ""}. Add a Trigger with spec.source: { kind: mcp, surface: ${surface} } and spec.target: { procedure: ${name} }.${admin && unpaired && !adminOnly ? " Its http Trigger also serves callers who are not admins: add a second one with surface: public for their AI." : ""}`,
     ];
   });
 }
@@ -432,11 +452,17 @@ export async function generateFromSources(
     ...result,
     ...(report.schedules && { schedules: report.schedules }),
     warnings: [
-      ...missingMcpWarnings(compiled.plan),
+      ...missingMcpWarnings(compiled.plan, !!request.admin),
       ...outputNameWarnings(compiled.plan),
       ...emptyInsertSelectWarnings(compiled.plan),
       ...sqlOutputWarnings(compiled.plan),
-      ...(request.admin ? [...adminCreateWarnings(compiled.plan), ...adminSearchWarnings(compiled.plan)] : []),
+      ...(request.admin
+        ? [
+            ...adminCreateWarnings(compiled.plan),
+            ...adminOptInWarnings(compiled.plan),
+            ...adminSearchWarnings(compiled.plan),
+          ]
+        : []),
       ...(compiled.plan.access?.warnings ?? []),
     ],
     files: { ...files, ...gatewayFiles, ...generatedFiles({ "schema.sql": ddl.join(";\n\n") + ";\n" + siteSql }) },

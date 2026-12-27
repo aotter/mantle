@@ -240,11 +240,31 @@ test("native operation routes and MCP endpoints resolve independently", async ()
     for (const mcp of [true, false]) {
       const text = (mcp ? dual : dual.split("---").slice(0, 2).join("---")).replace("admin: true", `admin: ${admin}`);
       const report = await describeApp(await compile(text));
-      expect(target(report, "procedure:add-thing").surfaces).toEqual([admin || mcp ? "admin" : "internal"]);
+      expect(target(report, "procedure:add-thing").surfaces).toEqual([
+        mcp ? "admin" : admin ? "admin-operation" : "internal",
+      ]);
       const route = matchVariant(report, { surface: "admin", method: "POST", path: "/admin/api/operations/add-thing" });
       expect(route?.variant?.id).toBe(admin ? "procedure:add-thing" : undefined);
       expect(!!matchTarget(report, { surface: "mcp", tool: "add_thing", path: "/mcp/admin" })).toBe(mcp);
+      // the documented trimmed description answers the same
+      const trimmed = {
+        ...report,
+        targets: report.targets.map(({ name, _meta: { id, surfaces } }) => ({ name, _meta: { id, surfaces } })),
+      };
+      expect(!!matchTarget(trimmed, { surface: "mcp", tool: "add_thing", path: "/mcp/admin" })).toBe(mcp);
     }
+});
+
+test("a dotted native operation with only a public tool is not an admin MCP tool", async () => {
+  const { matchTarget } = await import("../dist/domain/describe/index.js");
+  const report = await describeApp(
+    await compile(dual.replaceAll("add-thing", "billing.close").replace("surface: admin", "surface: public")),
+  );
+  const { surfaces } = target(report, "procedure:billing.close");
+  expect(surfaces).toEqual(["admin-operation", "public"]);
+  const { name } = report.targets.find(t => t._meta.id === "procedure:billing.close")!;
+  expect(matchTarget(report, { surface: "mcp", tool: name, path: "/mcp/admin" })).toBeNull();
+  expect(matchTarget(report, { surface: "mcp", tool: name, path: "/mcp" })?.id).toBe("procedure:billing.close");
 });
 
 test("WebMCP dispatch includes publishing and media tools and cannot claim readOnly", async () => {

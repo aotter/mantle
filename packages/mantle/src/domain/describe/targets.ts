@@ -202,13 +202,14 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
       const surfaces = [
         ...new Set([
           ...(view ? [view.surface, "admin", ...(view.surface === "public" ? ["rest"] : [])] : []),
-          ...(proc?.admin ? ["admin"] : []),
           ...triggers.map(t => (t.source.kind === "mcp" ? t.source.surface : "rest")),
         ]),
       ].sort();
+      // On a Procedure, `admin` means its admin MCP tool, which readers of `surfaces` serve and match by. A native operation
+      // without that tool gets its own value, and a paired one keeps the `surfaces` (so the v1 hash) it had before the opt-in.
+      if (proc?.admin && !surfaces.includes("admin")) surfaces.unshift("admin-operation");
       if (!surfaces.length) surfaces.push("internal");
-      // Native registration is already pinned by surfaces and the operation dispatcher's variants.
-      // Preserve v1 hashes when a paired Procedure migrates without changing any route.
+      // The operation dispatcher's variants pin the registration, so the flag alone does not change this target's hash.
       const { admin: _admin, ...declaration } = p as typeof p & { admin?: boolean };
       out.push({
         id: `${kind}:${name}`,
@@ -218,9 +219,9 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
           view?.surface ??
           (surfaces.includes("public") || surfaces.includes("rest")
             ? "public"
-            : surfaces.includes("admin")
-              ? "admin"
-              : "internal"),
+            : surfaces.includes("internal")
+              ? "internal"
+              : "admin"),
         surfaces,
         triggers,
         title,

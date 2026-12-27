@@ -1,8 +1,8 @@
 {
   "precedence bun-sqlite": {
     "access-targets.ts": "7ff2659ff4379cc58392493d085e7d4b8b14a3e188796760cc76bef68bd7d2e0",
-    "admin-descriptors.ts": "b1885584a86b10d876f04028df91606aeb9ef5a040b6c057587b237e986d9284",
-    "admin-developer-console.ts": "0cae30da8dfdee12a4dd71d8992a8800fb92ec2f76cbba69a27b83ae0ac12e4b",
+    "admin-descriptors.ts": "612aa6b3510d8e5175cc114a1518a995c73ecf823bc69152da04a0dc261bfb1f",
+    "admin-developer-console.ts": "5d3a5495b291a1110aa5b01753e0c0d2c6fcd516b31c0d97ef294bb97a06ef30",
     "erasure.ts": "064ac107d0d344d65059d2a3cfef2af0a1d6b1f7c51332333620a5ab5cab031f",
     "generated.ts": "cee7e37468ecc1d3a4fd24f6b1bef294861eb16c1e5acde08efc25c1fec67bd6",
     "mcp.ts": "7de0df3bc3325bc72d2c5655fe718e71c78dd22a68acd834cb7e053b1292d285",
@@ -24,8 +24,8 @@
   },
   "precedence bun-postgres": {
     "access-targets.ts": "1d793c2db57ab615966608150371665edaed2b2326c11d26fd7d02766db140f2",
-    "admin-descriptors.ts": "b1885584a86b10d876f04028df91606aeb9ef5a040b6c057587b237e986d9284",
-    "admin-developer-console.ts": "0cae30da8dfdee12a4dd71d8992a8800fb92ec2f76cbba69a27b83ae0ac12e4b",
+    "admin-descriptors.ts": "612aa6b3510d8e5175cc114a1518a995c73ecf823bc69152da04a0dc261bfb1f",
+    "admin-developer-console.ts": "5d3a5495b291a1110aa5b01753e0c0d2c6fcd516b31c0d97ef294bb97a06ef30",
     "erasure.ts": "cfa9f9f1ce9df14960108a990b03b81c9262cf037e14af25b628a8e21e393f4c",
     "generated.ts": "9117bfbb14d972942a0f1a7f0ed610c3a4ac76e81d4bfbd24e025250708f1916",
     "mcp.ts": "985d3188c0594a7d7009dc138fc7fc3f5f654513ac8ec376570f4d75779f3d3a",
@@ -47,8 +47,8 @@
   },
   "precedence cloudflare-d1": {
     "access-targets.ts": "7ff2659ff4379cc58392493d085e7d4b8b14a3e188796760cc76bef68bd7d2e0",
-    "admin-descriptors.ts": "b1885584a86b10d876f04028df91606aeb9ef5a040b6c057587b237e986d9284",
-    "admin-developer-console.ts": "0cae30da8dfdee12a4dd71d8992a8800fb92ec2f76cbba69a27b83ae0ac12e4b",
+    "admin-descriptors.ts": "612aa6b3510d8e5175cc114a1518a995c73ecf823bc69152da04a0dc261bfb1f",
+    "admin-developer-console.ts": "5d3a5495b291a1110aa5b01753e0c0d2c6fcd516b31c0d97ef294bb97a06ef30",
     "erasure.ts": "e6165b33e9895df9a27dd68fb40d238d2a099c52b81cefadc37147b6b8fe5fcf",
     "generated.ts": "9a4dc190ca6228d330bc4565d9ef7f3dc4143182bf97248c66db7a1b95d8028e",
     "mcp.ts": "93766f63e9d3a7fcfa3d7832bd657c98ad072de4913a8c74a8a2fcdc5223c90c",
@@ -70,8 +70,8 @@
   },
   "precedence cloudflare-postgres": {
     "access-targets.ts": "1d793c2db57ab615966608150371665edaed2b2326c11d26fd7d02766db140f2",
-    "admin-descriptors.ts": "b1885584a86b10d876f04028df91606aeb9ef5a040b6c057587b237e986d9284",
-    "admin-developer-console.ts": "0cae30da8dfdee12a4dd71d8992a8800fb92ec2f76cbba69a27b83ae0ac12e4b",
+    "admin-descriptors.ts": "612aa6b3510d8e5175cc114a1518a995c73ecf823bc69152da04a0dc261bfb1f",
+    "admin-developer-console.ts": "5d3a5495b291a1110aa5b01753e0c0d2c6fcd516b31c0d97ef294bb97a06ef30",
     "erasure.ts": "cfa9f9f1ce9df14960108a990b03b81c9262cf037e14af25b628a8e21e393f4c",
     "generated.ts": "9117bfbb14d972942a0f1a7f0ed610c3a4ac76e81d4bfbd24e025250708f1916",
     "mcp.ts": "985d3188c0594a7d7009dc138fc7fc3f5f654513ac8ec376570f4d75779f3d3a",

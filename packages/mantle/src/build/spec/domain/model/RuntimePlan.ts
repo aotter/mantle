@@ -100,7 +100,7 @@ export interface PlanProcedure {
   /** input property -> Mantle type, for an inline `sql` handler */
   readonly inputs: Readonly<Record<string, string>>;
   readonly requires?: AuthorizationRequirements;
-  /** Expose a native Admin operation independently of MCP Triggers. Defaults to false. */
+  /** Expose a native Admin operation independently of MCP Triggers. Absent is false; an explicit `false` says so on purpose. */
   readonly admin?: boolean;
   readonly target?: ProcedureTarget;
   readonly mcp?: ProcedureMcpAnnotations;

@@ -109,4 +109,32 @@ test("HTTP and native Admin share one missing-tool warning", async () => {
   });
   if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
   expect(result.warnings).toEqual([expect.stringContaining("surface: admin")]);
+  // members call the http route too, so the one warning names their tool as well
+  expect(result.warnings![0]).toContain("surface: public");
+});
+
+test("the native opt-in is asked for only with --admin, and an explicit false answers it", async () => {
+  const warnings = async (admin: boolean, spec: object, tool: boolean) => {
+    const text = [
+      doc("Procedure", "approve", {
+        requires: { auth: { all: ["ctx.admin"] } },
+        input: { type: "object" },
+        output: { type: "object" },
+        handler: { ref: "approve" },
+        ...spec,
+      }),
+      ...(tool ? [trigger("approve-tool", "approve", { kind: "mcp", surface: "admin" })] : []),
+    ].join("\n---\n");
+    const result = await generateFromSources({
+      target: "bun-sqlite",
+      admin,
+      sources: { sources: [{ sourceId: "approve.yaml", text }] },
+    });
+    if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
+    return result.warnings ?? [];
+  };
+  expect(await warnings(true, {}, true)).toEqual([expect.stringContaining("not a native Admin operation")]);
+  for (const admin of [true, false]) expect(await warnings(true, { admin }, true)).toEqual([]);
+  expect(await warnings(false, {}, true)).toEqual([]);
+  expect(await warnings(false, { admin: true }, false)).toEqual([]);
 });
