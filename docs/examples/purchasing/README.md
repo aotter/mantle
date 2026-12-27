@@ -63,7 +63,7 @@ The same manifest, with the supplier callback and `pnpm smoke` turned on.
   the `CASE`. Larger requests wait for an admin. An auto-approved request sends no approval email, and the daily cron
   orders it from the supplier (it already retries every `approved` request); route small requests through a `ref`
   handler like `approve-request` if they must be ordered and announced at once.
-- **Admin-only operations**: `approve-request` and `reject-request` declare `requires: ctx.admin` and a `target`, so
+- **Admin-only operations**: `approve-request` and `reject-request` set `admin: true`, require `ctx.admin` and declare a row `target`, so
   Admin shows them as operations on a request. Their `kind: mcp, surface: admin` Triggers make them
   `approve_request` / `reject_request` tools on `/mcp/admin`. They are not listed on `/mcp`.
 - **A rejection with a reason**: the rejection form requires a non-blank reason of at most 1,000 characters. The

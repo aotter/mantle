@@ -42,6 +42,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: {name: edit-note}
 spec:
+ admin: true
  requires: {auth: {all: [ctx.admin]}}
  input: {type: object, properties: {id: {type: string}, title: {type: string}}, required: [id,title], additionalProperties: false}
  output: {type: object, properties: {title: {type: string}}, required: [title]}

@@ -35,6 +35,7 @@ const ref = `apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: {name: app-note}
 spec:
+  admin: true
   requires: {auth: {all: [ctx.user, ctx.admin, {ctx.auth.scope: notes:write}]}}
   input: {type: object, required: [title], properties: {title: {type: string}}, additionalProperties: false}
   output: {type: object, required: [title], properties: {title: {type: string}}, additionalProperties: false}

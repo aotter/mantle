@@ -74,6 +74,7 @@ const sources = [
   manifest("View", "public-tasks", { surface: "public", sql: "SELECT id,title FROM tasks ORDER BY id" }),
   manifest("View", "internal-tasks", { surface: "internal", sql: "SELECT id,title FROM tasks ORDER BY id" }),
   manifest("Procedure", "mark-done", {
+    admin: true,
     title: "Complete",
     description: "Complete a task.",
     requires: { auth: { all: ["ctx.admin"] } },
@@ -598,4 +599,43 @@ test("a View tool keeps the definitions its lifted fields reference", async () =
     type: "integer",
     minimum: 1,
   });
+});
+
+test("native descriptors and WebMCP use independent opt-ins", async () => {
+  const input = sources.map(source => {
+    const {
+      kind,
+      metadata: { name },
+      spec,
+    } = JSON.parse(source.text);
+    return kind === "Procedure" ? manifest(kind, name, { ...spec, admin: name === "notify-task" }) : source;
+  });
+  const { loaded } = await metadata(await planOf(input));
+  expect(loaded.operations.map((op: { name: string }) => op.name)).toEqual(["notify-task"]);
+  expect(loaded.webmcp.tools.map((t: { name: string }) => t.name)).toContain("mark_done");
+  expect(loaded.webmcp.tools.map((t: { name: string }) => t.name)).not.toContain("notify_task");
+});
+
+test("the Developer UI gives a native operation one audience, scheduled or not", async () => {
+  const sweep = {
+    input: { type: "object", additionalProperties: false },
+    output: { type: "object" },
+    handler: { ref: "sweep" },
+  };
+  for (const [admin, audience] of [
+    [true, "admin"],
+    [undefined, "system"],
+  ] as const) {
+    const { graph, logic } = developerConsole(
+      await planOf([
+        manifest("Procedure", "sweep", { ...sweep, admin }),
+        manifest("Trigger", "nightly", {
+          source: { kind: "schedule", cron: "0 1 * * *" },
+          target: { procedure: "sweep" },
+        }),
+      ]),
+    );
+    expect(logic.procedures.map(p => p.audience)).toEqual([audience]);
+    expect(graph.atoms.find(a => a.id === "Procedure:sweep")).toMatchObject({ audience });
+  }
 });

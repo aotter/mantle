@@ -1051,7 +1051,8 @@ binds the row identity and observed version, validates input, and runs the
 existing authorized Procedure tool. There is no View `actions` field.
 Declare `Procedure.spec.target: { schema: requests, id: id, version: expectedVersion }`
 and expose it with a Trigger whose `source: { kind: mcp, surface: admin }` and
-`target: { procedure: approve }`. Return the target row's unchanged `id` and
+`target: { procedure: approve }`. That is enough for an MCP App. Set `spec.admin: true`
+to offer the same action in the browser's Admin too, or `spec.admin: false` for the tool only. Return the target row's unchanged `id` and
 `version` in the View, preserving their column provenance (do not replace them
 with a computed label, joined row identity or synthetic version). Admin derives
 row bindings from that target and the View's proven columns. See
@@ -1078,7 +1079,8 @@ function Approve({ id }: { id: string }) {
 Import `useState` from React and `useOperation` from your generated
 `admin-client` (its types are tied to your manifests). Include observed-version
 input when the Procedure declares OCC; never replace it with an unguarded write.
-Without serverTools capability, `run` is absent and this button stays disabled.
+Without serverTools capability, `run` is absent and this button stays disabled; so it does
+in the browser when the Procedure is not a native operation (`spec.admin: true`).
 A missing or denied tool is reported as unavailable when invoked; an enabled
 button does not establish permission. To ship a record-oriented MCP UI today, explicitly
 declare its read View and write Procedure; `useEntry` is unavailable in MCP.
@@ -1212,7 +1214,7 @@ through the hooks (`useView("pending-requests", input)` calls the View's tool th
 the host), so use only `both` hooks and components, and render something sensible
 when a hook reads `unavailable`.
 The generated `admin-client.ts` records, for each View, `true` when it is an admin MCP tool and `null` when not; `tsc`
-refuses a `renders` that is misspelt, names a collection, or names a View with no
+refuses a `renders` that is misspelt, names a collection, or names a View or Procedure with no
 admin MCP tool. An application's own tool listed in `adminMcpApps({ tools })` is accepted once declared:
 `declare module "@aotter/mantle-admin/app" { interface AdminMcpTools { approve_request: true } }`. When several
 pages name one View, the first is shown.

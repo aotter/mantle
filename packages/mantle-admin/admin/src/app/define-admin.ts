@@ -42,10 +42,13 @@ type RequiredGroup<T extends AdminTypes> = T extends { readonly navGroups: infer
 
 /**
  * Generated Admin metadata for `defineAdmin`: the column names each View's rows carry in the browser where they differ from
- * the SQL output names an MCP tool returns, so an MCP App's rows match the browser's. It names columns only; it grants and
- * denies nothing. The built-in entry has none.
+ * the SQL output names an MCP tool returns, so an MCP App's rows match the browser's. `nativeOnly` names the
+ * operations without an admin MCP tool and `mcpOnly` the tools that are not native operations, so `useOperation` offers each only
+ * where it is served. It grants and denies nothing. The built-in entry has none.
  */
 export interface AdminMeta<T extends AdminTypes = AdminTypes> {
+  readonly nativeOnly?: readonly string[];
+  readonly mcpOnly?: readonly string[];
   readonly rowNames?: { readonly [N in keyof T["views"]]?: { readonly [column: string]: string } };
 }
 
@@ -252,12 +255,17 @@ export interface AdminPage<T extends AdminTypes = AdminTypes> {
   /**
    * Also the page of an MCP App: when the host called this tool, the App shows `element` instead of a View's rows, or for
    * a Procedure's result, in the `mcp-app` surface (browser-only hooks read `unavailable`, links go through the host).
-   * `renders` names an admin View that has an MCP tool, an admin operation, or an application tool declared in
+   * `renders` names a View or Procedure with an admin MCP tool, or an application tool declared in
    * `AdminMcpTools`, each of which `adminMcpApps({ tools })` must list unless it is a View; `tsc` refuses any other name.
    * The page reads its data through the hooks, so in a host without server tools it shows what its components make of
    * `unavailable`. When several pages name one tool, the first is shown.
    */
-  readonly mcp?: { readonly renders: McpViews<T> | Name<keyof T["operations"]> | Name<keyof AdminMcpTools> };
+  readonly mcp?: {
+    readonly renders:
+      | McpViews<T>
+      | (T extends { readonly mcpProcedures: infer N extends string } ? N : Name<keyof T["operations"]>)
+      | Name<keyof AdminMcpTools>;
+  };
 }
 
 /** Declare a project group for every `uiSchema.nav.group` the manifest uses; `tsc` refuses a missing one, and refuses Admin's own group ids. */

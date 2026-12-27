@@ -196,6 +196,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: new-revision }
 spec:
+  admin: true
   title: New revision
   description: Start a new revision of this post from its current one; a post without one starts empty.
   requires: { auth: { all: [ctx.admin] } }
@@ -233,6 +234,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: switch-revision }
 spec:
+  admin: true
   title: Switch revision
   description: Make one of this post's complete revisions the one its page shows. Also rolls back to an earlier revision.
   requires: { auth: { all: [ctx.admin] } }
@@ -324,6 +326,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: prune-revision }
 spec:
+  admin: true
   title: Delete revision
   description: Delete an editable revision that has never been sealed.
   requires: { auth: { all: [ctx.admin] } }
@@ -346,8 +349,7 @@ That is the escape hatch, visible in code review, not the editor's path.
 
 ## Admin operations
 
-Admin lists an operation only when an admin MCP Trigger exposes it; the same Triggers give an AI client on `/mcp/admin`
-the same three tools.
+Each Procedure above sets `admin: true` for native Admin. These Triggers offer the same three operations on `/mcp/admin`.
 
 ```yaml
 apiVersion: cms.mantle.aotter.net/v2

@@ -693,6 +693,7 @@ test("generated selected Admin factories conform to the actual public server int
 kind: Procedure
 metadata: {name: app-test}
 spec:
+  admin: true
   requires: {auth: {all: [ctx.admin]}}
   input: {type: object, properties: {label: {type: string}}, required: [label], additionalProperties: false}
   output: {type: object, properties: {label: {type: string}}, required: [label]}
@@ -2279,6 +2280,7 @@ test("Store, Admin native and the Admin create route refuse the same forbidden w
     kind: "Procedure",
     metadata: { name: "move" },
     spec: {
+      admin: true,
       title: "Move",
       input: { type: "object", additionalProperties: false },
       output: { type: "object" },
@@ -2418,6 +2420,7 @@ test("ref operations run with the handlers given to adminBindings; admin() needs
 kind: Procedure
 metadata: {name: app-test}
 spec:
+  admin: true
   requires: {auth: {all: [ctx.admin]}}
   input:
     type: object
@@ -2428,11 +2431,6 @@ spec:
     additionalProperties: false
   output: {type: object, properties: {label: {type: string}}, required: [label]}
   handler: {ref: app.test}
----
-apiVersion: cms.mantle.aotter.net/v2
-kind: Trigger
-metadata: {name: app-test-mcp}
-spec: {source: {kind: mcp, surface: admin}, target: {procedure: app-test}}
 `,
   };
   const dir = await mkdtemp(join(import.meta.dir, "apps/.admin-ref-"));
@@ -2448,6 +2446,7 @@ spec: {source: {kind: mcp, surface: admin}, target: {procedure: app-test}}
     const operation = adminBindings({
       handlers: { "app-test": async (_ctx: unknown, input: { label: string }) => ({ label: input.label + "!" }) },
     }).operations.find((o: { name: string }) => o.name === "app-test");
+    expect(operation.allows({})).toBe(false);
     expect(operation.validate({ label: "hi", metadata: { public: "yes" } })).toEqual({
       label: "hi",
       metadata: { public: "yes" },

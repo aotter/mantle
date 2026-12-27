@@ -205,7 +205,12 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
           ...triggers.map(t => (t.source.kind === "mcp" ? t.source.surface : "rest")),
         ]),
       ].sort();
+      // On a Procedure, `admin` means its admin MCP tool, which readers of `surfaces` serve and match by. A native operation
+      // without that tool gets its own value, and a paired one keeps the `surfaces` (so the v1 hash) it had before the opt-in.
+      if (proc?.admin && !surfaces.includes("admin")) surfaces.unshift("admin-operation");
       if (!surfaces.length) surfaces.push("internal");
+      // The operation dispatcher's variants pin the registration, so the flag alone does not change this target's hash.
+      const { admin: _admin, ...declaration } = p as typeof p & { admin?: boolean };
       out.push({
         id: `${kind}:${name}`,
         name: tool?.name ?? mcpToolNameSegment(name),
@@ -214,9 +219,9 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
           view?.surface ??
           (surfaces.includes("public") || surfaces.includes("rest")
             ? "public"
-            : surfaces.includes("admin")
-              ? "admin"
-              : "internal"),
+            : surfaces.includes("internal")
+              ? "internal"
+              : "admin"),
         surfaces,
         triggers,
         title,
@@ -233,7 +238,7 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
         nativeDatabase: proc?.db === "native",
         trustedOnly: !!proc?.trustedOnly,
         variants: [],
-        behavior: { declaration: p, dependencies: inspected.dependencies },
+        behavior: { declaration, dependencies: inspected.dependencies },
       });
     }
   }
@@ -283,9 +288,9 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
   };
   const declarations = [...out];
   const adminOperations = new Set(
-    mcpTools(plan, "admin")
-      .filter(t => t.kind === "procedure")
-      .map(t => `procedure:${t.source}`),
+    Object.entries(plan.procedures)
+      .filter(([, p]) => p.admin)
+      .map(([name]) => `procedure:${name}`),
   );
   for (const d of declarations)
     if (d.kind === "view" && d.surfaces.includes("public"))

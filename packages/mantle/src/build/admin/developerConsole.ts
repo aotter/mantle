@@ -63,8 +63,14 @@ export function developerConsole(plan: RuntimePlan) {
   const scheduleTriggers = Object.entries(plan.schedules ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const scheduledOnly = new Set(scheduleTriggers.filter(([, s]) => !s.sweep).map(([, s]) => s.procedure));
   for (const [, trigger] of procedureTriggers) scheduledOnly.delete(trigger.procedure);
+  // A native operation is called by admins too, and with no other Trigger only by them.
+  const operationOnly = new Set(Object.keys(plan.procedures).filter(name => plan.procedures[name]!.admin));
+  for (const name of operationOnly) scheduledOnly.delete(name);
+  for (const [, trigger] of procedureTriggers) operationOnly.delete(trigger.procedure);
   const procedureAudience = (name: string): Audience =>
-    scheduledOnly.has(name) ? "system" : (audienceOf(plan.procedures[name]?.requires) ?? "public");
+    scheduledOnly.has(name)
+      ? "system"
+      : (audienceOf(plan.procedures[name]?.requires) ?? (operationOnly.has(name) ? "admin" : "public"));
   const sweepSchema = (s: { readonly sweep?: true; readonly procedure: string }) =>
     s.sweep ? s.procedure.slice(0, -".sweepExpired".length) : undefined;
   const handlerOf = (h: RuntimePlan["procedures"][string]["handler"]) =>
@@ -331,6 +337,7 @@ export function developerConsole(plan: RuntimePlan) {
   const adminProcedures = new Set(
     callable.filter(entry => entry.kind === "procedure" && entry.surface === "admin").map(entry => entry.target),
   );
+  for (const [name, p] of Object.entries(plan.procedures)) if (p.admin) adminProcedures.add(name);
   const otherProcedures = new Set(
     [...http, ...callable.filter(entry => entry.surface === "public")]
       .filter(entry => entry.kind === "procedure")

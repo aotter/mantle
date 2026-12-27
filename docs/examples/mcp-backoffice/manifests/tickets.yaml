@@ -53,6 +53,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: file-ticket }
 spec:
+  admin: true
   title: File a ticket
   description: Open an internal ticket. The same Procedure is a tool on /mcp and on /mcp/admin, and the create action on the Tickets collection.
   requires: { auth: { all: [ctx.user] } }
@@ -76,6 +77,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: complete-ticket }
 spec:
+  admin: true
   title: Complete a ticket
   description: Mark an open ticket done. A ticket that is not open is CONFLICT.
   requires: { auth: { all: [ctx.admin] } }

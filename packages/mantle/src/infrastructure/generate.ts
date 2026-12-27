@@ -85,12 +85,18 @@ function castInputs(statement: LoweredStatement, path: string, refusals: Generat
 
 /** Operational records are added in Admin only through a Procedure placed with `uiSchema.collectionAction`; name the Schemas left without one. */
 function adminCreateWarnings(plan: RuntimePlan): string[] {
-  const placed = new Set(
-    Object.values(plan.procedures)
-      .map(p => p.uiSchema?.["collectionAction"])
-      .filter((name): name is string => typeof name === "string")
-      .map(name => name.toLowerCase()),
-  );
+  const placed = new Set<string>(),
+    unbound: string[] = [];
+  for (const [name, p] of Object.entries(plan.procedures)) {
+    const collection = p.uiSchema?.["collectionAction"];
+    if (typeof collection !== "string") continue;
+    // A more specific warning replaces the generic missing-create advice for this collection.
+    placed.add(collection.toLowerCase());
+    if (!p.admin)
+      unbound.push(
+        `Procedure '${name}' places a collectionAction on '${collection}' without a native Admin operation. Set admin: true to show the action or remove the placement.`,
+      );
+  }
   return Object.values(plan.schemas)
     .filter(s => {
       const required = new Set(s.schema.required ?? []);
@@ -112,9 +118,10 @@ function adminCreateWarnings(plan: RuntimePlan): string[] {
     })
     .map(
       s =>
-        `Schema '${s.name}' is operational and writable, but no Procedure places a create action on it, so Admin cannot add its records. Add a Procedure with uiSchema.collectionAction: ${s.name} and an admin MCP Trigger, or mark the Schema readOnly.${s.userScopes?.length ? ` That Procedure takes ${s.userScopes.map(u => `'${u.column}'`).join(", ")} as an optional input for callers holding { all: true } (field scope in the Schema reference).` : ""}`,
+        `Schema '${s.name}' is operational and writable, but no Procedure places a create action on it, so Admin cannot add its records. Add a Procedure with admin: true and uiSchema.collectionAction: ${s.name}, or mark the Schema readOnly.${s.userScopes?.length ? ` That Procedure takes ${s.userScopes.map(u => `'${u.column}'`).join(", ")} as an optional input for callers holding { all: true } (field scope in the Schema reference).` : ""}`,
     )
     .concat(
+      unbound,
       Object.values(plan.schemas)
         // A create action's Procedure writes the field itself; only Admin's generic create needs the default.
         .filter(s => s.schema.readOnly !== true && !placed.has(s.name.toLowerCase()))
@@ -128,7 +135,7 @@ function adminCreateWarnings(plan: RuntimePlan): string[] {
             )
             .map(
               ([name]) =>
-                `Schema '${s.name}' field '${name}' is required and readOnly without a default, so Admin's generic create cannot fill it. Give it a default (Admin stores it on create), or create the records through a Procedure with uiSchema.collectionAction: ${s.name}.`,
+                `Schema '${s.name}' field '${name}' is required and readOnly without a default, so Admin's generic create cannot fill it. Give it a default (Admin stores it on create), or create the records through a Procedure with admin: true and uiSchema.collectionAction: ${s.name}.`,
             ),
         ),
     );
@@ -249,23 +256,47 @@ function sqlOutputWarnings(plan: RuntimePlan): string[] {
   );
 }
 
-function missingMcpWarnings(plan: RuntimePlan): string[] {
-  const mcp = new Set(
-    Object.values(plan.triggers).flatMap(trigger =>
-      "procedure" in trigger && trigger.source.kind === "mcp" ? [trigger.procedure] : [],
+/** An admin MCP Trigger once registered the native operation too; name the Procedures that have not said whether they are one. */
+function adminOptInWarnings(plan: RuntimePlan): string[] {
+  const tools = new Set(
+    Object.values(plan.triggers).flatMap(t =>
+      "procedure" in t && t.source.kind === "mcp" && t.source.surface === "admin" ? [t.procedure] : [],
     ),
   );
-  const http = new Set(
-    Object.values(plan.triggers).flatMap(trigger =>
-      "procedure" in trigger && trigger.source.kind === "http" ? [trigger.procedure] : [],
-    ),
-  );
-  return [...http]
-    .filter(name => !mcp.has(name))
-    .map(name => {
-      const surface = plan.procedures[name]?.requires?.auth?.all.includes("ctx.admin") ? "admin" : "public";
-      return `Procedure '${name}' has an http Trigger but no mcp Trigger, so the user's AI cannot reach this operation. Add a Trigger with spec.source: { kind: mcp, surface: ${surface} } and spec.target: { procedure: ${name} }.`;
-    });
+  return Object.entries(plan.procedures)
+    .filter(
+      // A collection placement without the opt-in has its own warning.
+      ([name, p]) => p.admin === undefined && tools.has(name) && typeof p.uiSchema?.["collectionAction"] !== "string",
+    )
+    .map(
+      ([name]) =>
+        `Procedure '${name}' is an admin MCP tool but not a native Admin operation, so Admin shows no button for it and POST /operations/${name} is not found. Set spec.admin: true to offer it in Admin too, or spec.admin: false to keep it a tool only.`,
+    );
+}
+
+function missingMcpWarnings(plan: RuntimePlan, withAdmin: boolean): string[] {
+  const mcp = new Set<string>(),
+    adminMcp = new Set<string>(),
+    http = new Set<string>();
+  for (const t of Object.values(plan.triggers)) {
+    if (!("procedure" in t)) continue;
+    if (t.source.kind === "http") http.add(t.procedure);
+    if (t.source.kind === "mcp") {
+      mcp.add(t.procedure);
+      if (t.source.surface === "admin") adminMcp.add(t.procedure);
+    }
+  }
+  return Object.entries(plan.procedures).flatMap(([name, p]) => {
+    const admin = withAdmin && p.admin && !adminMcp.has(name),
+      unpaired = http.has(name) && !mcp.has(name);
+    if (!admin && !unpaired) return [];
+    const adminOnly = p.requires?.auth?.all.includes("ctx.admin");
+    const surface = admin || adminOnly ? "admin" : "public";
+    const gap = admin ? "is an Admin operation but has no admin mcp Trigger" : "has an http Trigger but no mcp Trigger";
+    return [
+      `Procedure '${name}' ${gap}, so the user's AI cannot reach this operation${admin ? " through admin MCP" : ""}. Add a Trigger with spec.source: { kind: mcp, surface: ${surface} } and spec.target: { procedure: ${name} }.${admin && unpaired && !adminOnly ? " Its http Trigger also serves callers who are not admins: add a second one with surface: public for their AI." : ""}`,
+    ];
+  });
 }
 
 export interface GenerateRequest {
@@ -421,11 +452,17 @@ export async function generateFromSources(
     ...result,
     ...(report.schedules && { schedules: report.schedules }),
     warnings: [
-      ...missingMcpWarnings(compiled.plan),
+      ...missingMcpWarnings(compiled.plan, !!request.admin),
       ...outputNameWarnings(compiled.plan),
       ...emptyInsertSelectWarnings(compiled.plan),
       ...sqlOutputWarnings(compiled.plan),
-      ...(request.admin ? [...adminCreateWarnings(compiled.plan), ...adminSearchWarnings(compiled.plan)] : []),
+      ...(request.admin
+        ? [
+            ...adminCreateWarnings(compiled.plan),
+            ...adminOptInWarnings(compiled.plan),
+            ...adminSearchWarnings(compiled.plan),
+          ]
+        : []),
       ...(compiled.plan.access?.warnings ?? []),
     ],
     files: { ...files, ...gatewayFiles, ...generatedFiles({ "schema.sql": ddl.join(";\n\n") + ";\n" + siteSql }) },

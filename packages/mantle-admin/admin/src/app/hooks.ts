@@ -292,7 +292,8 @@ export interface AdminHooks<T extends AdminTypes> {
     id: string,
   ): EntryState<T["collections"][N]["data"]>;
   /**
-   * `POST /admin/api/operations/{name}`, or the operation's admin MCP tool in a host. A success refreshes Views, entries and
+   * `POST /admin/api/operations/{name}`, or the operation's admin MCP tool in a host; `run` is
+   * undefined on a surface that does not serve it. A success refreshes Views, entries and
    * totals, once; `refresh` narrows the Views read again to the ones named.
    */
   useOperation<N extends keyof T["operations"] & string>(
@@ -375,7 +376,9 @@ const implementation = {
     name: string,
     options: { readonly refresh?: readonly ViewRefresh[] } = {},
   ): OperationState<object, unknown> {
-    const { transport } = useAdminContext();
+    const { transport, meta } = useAdminContext();
+    const elsewhere = transport.surface === "mcp-app" ? meta.nativeOnly : meta.mcpOnly;
+    const available = transport.writable && !elsewhere?.includes(name);
     const client = useQueryClient();
     const { refresh } = options;
     const mutation = useMutation({
@@ -392,7 +395,7 @@ const implementation = {
       },
       meta: { invalidates: false },
     });
-    return { run: transport.writable ? mutation.mutateAsync : undefined, pending: mutation.isPending };
+    return { run: available ? mutation.mutateAsync : undefined, pending: mutation.isPending };
   },
   useCollectionTotal(collection: string): TotalState {
     const { transport } = useAdminContext();

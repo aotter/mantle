@@ -100,7 +100,7 @@ wrote through the app's own Views with HTTP Triggers (`mantle help trigger`).
 | `PATCH /entries/{id}?collection=<schema>` | Body `{ data, expectedVersion }`; sends the observed version, not the next one. A key left out of `data` keeps its value and `null` clears it ([leave out, replace or clear](#leave-out-replace-or-clear)). Publishing entries must be drafts unless the Schema sets `publishing: { liveEdits: true }`; a [lock](../reference/schema.md#locks) that holds refuses it with 409 `kind: "lock"`. |
 | `POST /entries/{id}/publish?collection=<schema>` | Body `{ expectedVersion }`; validates required data before publishing. |
 | `POST /entries/{id}/unpublish?collection=<schema>` | Body `{ expectedVersion }`; returns the entry to draft. |
-| `POST /operations/{name}` | Body is the Procedure's input; runs an Admin operation (a Procedure with `requires: ctx.admin` or a `target`). Returns `{ ok: true, output }`, where `output` is what REST and MCP return (`{ results }` for a SQL Procedure). |
+| `POST /operations/{name}` | Body is the Procedure's input; runs a native Admin operation (a Procedure with `spec.admin: true`); any other name is a 404. Returns `{ ok: true, output }`, where `output` is what REST and MCP return (`{ results }` for a SQL Procedure). |
 | `GET /views/{name}` | Generated admin View query parameters plus `limit`/`cursor`; returns `{ rows, nextCursor? }`. |
 | `GET /view-batch?names=a,b` | One to 20 comma-separated admin View names, deduplicated; reads the first row of each as the caller, with the single route's checks (`requires`, scope, TTL, `authorize`), and returns `{ views: { <name>: { rows } \| { unavailable: true } \| { error: true } } }`. A refused View and a missing one are the same `{ unavailable: true }`; a View that cannot answer with no input, or that `authorize` refuses with a 429, is `{ error: true }`. Neither fails the batch. Empty or more than 20 names is a 400, before the database is acquired. |
 | `GET /me` | Returns `{ userId, role, admin, login, image }` for the signed-in caller. |
@@ -194,7 +194,7 @@ way to name them. Leave `refresh` out when unsure; a View you forget to name kee
 
 In an MCP host, `useView` and `useOperation` call the View's or operation's admin MCP tool (its name lowercased, kebab to snake) through the host (`tools/call`),
 under the caller's MCP authorization; the browser-only hooks read `unavailable` there, so declare the data an App needs as an
-admin View. Without the host's `serverTools`, `run` is `undefined`. `useHost()` is `null` in the browser and the host's API
+admin View. If the host lacks `serverTools` or the operation lacks an admin MCP Trigger, `run` is `undefined`. `useOperation` also takes a tool-only Procedure (an admin MCP Trigger without `admin: true`), whose `run` is `undefined` in the browser. `useHost()` is `null` in the browser and the host's API
 (context, capabilities, `openLink`, `sendMessage`, `updateModelContext`, `requestDisplayMode`, `downloadFile`,
 `registerTools`) in a host; `useAdminSurface()` says which. `sendMessage` and `downloadFile` resolve to `"accepted"` (the
 host answered without an error, not proof of delivery), `"refused"` (an error answer, or not offered) or `"unknown"` (no
@@ -422,7 +422,7 @@ plugin's is the built-in component, and the application's own `components` are o
 load. `mantle bundle` builds that App from this same entry (`<assets>/admin/mcp-app.html`) and fails it on an origin that is not
 declared. The build writes the declaration into the file, and `adminMcpApps` sends it to the host as `_meta.ui.csp` on `resources/read`.
 A page may also be an MCP App view: `pages: [{ path, title, element, mcp: { renders: "<view>" } }]`, where `renders` is an admin
-View that has an MCP tool (`tsc` checks it against the generated `admin-client.ts`), an admin operation, or an application tool
+View that has an MCP tool (`tsc` checks it against the generated `admin-client.ts`), a Procedure with an admin MCP tool, or an application tool
 declared in `interface AdminMcpTools` that `adminMcpApps({ tools })` lists.
 
 Authorization is unchanged by any of this. A component that shows or hides something grants or denies nothing; the server
@@ -838,7 +838,7 @@ The purchasing example (`node_modules/@aotter/mantle/docs/examples/purchasing/`)
 
 Operational collections have no generic create or draft: officers add records through a Procedure placed with `collectionAction` (the list header shows its button and input form), so every write is a declared, validated program. For a user-field scoped Schema the Procedure can stay SQL; see [field scope](../reference/schema.md#field-scope) for the partition input.
 
-Admin operations are Procedures exposed by an admin MCP Trigger. Declare
+Set `Procedure.spec.admin: true` for each native operation. An admin MCP Trigger independently offers the Procedure as a tool; for a tool only, set `admin: false`. Declare
 `Procedure.spec.uiSchema.collectionAction: <schema-name>` to show the operation
 in that collection's list header. Row operations are chosen by the Procedure's
 explicit `target: { schema, id, version? }`: `id` names the input bound to the

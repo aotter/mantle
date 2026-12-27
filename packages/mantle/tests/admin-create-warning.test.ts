@@ -26,6 +26,7 @@ test("Admin create gaps are named for writable operational Schemas only", async 
     await warnings(
       schema("events", { uiSchema: {} }),
       doc("Procedure", "create-event", {
+        admin: true,
         title: "New",
         requires: { auth: { all: ["ctx.admin"] } },
         uiSchema: { collectionAction: "events" },
@@ -79,6 +80,7 @@ test("a required readOnly field without a default warns only when Admin's generi
       await all(
         deals,
         doc("Procedure", "open-deal", {
+          admin: true,
           title: "Open",
           requires: { auth: { all: ["ctx.admin"] } },
           uiSchema: { collectionAction: "deals" },
@@ -208,4 +210,35 @@ test("an Admin-listed Schema without searchableFields names the field its list i
     sources: { sources: [{ sourceId: "app.yaml", text: people() }] },
   });
   expect(result.ok && result.warnings?.filter(w => w.includes("searchableFields"))).toEqual([]);
+});
+
+test("an unbound placement gets one actionable warning even on a read-only collection", async () => {
+  for (const readOnly of [true, false]) {
+    const result = await generateFromSources({
+      target: "bun-sqlite",
+      admin: true,
+      sources: {
+        sources: [
+          {
+            sourceId: "app.yaml",
+            text: [
+              schema("events", {
+                schema: { type: "object", readOnly, required: ["title"], properties: { title: { type: "string" } } },
+              }),
+              doc("Procedure", "add-event", {
+                uiSchema: { collectionAction: "events" },
+                input: { type: "object" },
+                output: { type: "object" },
+                handler: { ref: "add" },
+              }),
+            ].join("\n---\n"),
+          },
+        ],
+      },
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    expect(result.warnings?.filter(w => w.includes("admin: true"))).toEqual([
+      expect.stringContaining("Procedure 'add-event'"),
+    ]);
+  }
 });

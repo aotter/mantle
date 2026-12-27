@@ -230,12 +230,13 @@ spec:
   target: { procedure: cancel-registration }
 ---
 # Officers add records through declared Procedures: operational collections have no generic create in Admin.
-# collectionAction puts the Procedure's button and input form in that collection's list header; the admin MCP
-# Trigger is what makes it an Admin operation (and lets the officers' AI do the same).
+# admin: true makes the Procedure an Admin operation, and collectionAction puts its button and input form in that
+# collection's list header. The admin MCP Trigger offers the same operation to the officers' AI.
 apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: create-event }
 spec:
+  admin: true
   title: New event
   description: Create a club event with its capacity.
   requires: { auth: { all: [ctx.admin] } }
@@ -257,6 +258,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: add-member }
 spec:
+  admin: true
   title: Add a member
   description: Let an email sign up as a club member.
   requires: { auth: { all: [ctx.admin] } }

@@ -114,10 +114,25 @@ export function validateProcedureSpec(m: ProcedureManifest, idx: number): Proced
   const s = m.spec as unknown as Record<string, unknown>;
   rejectUnknownKeys(
     s,
-    ["title", "description", "requires", "restrict", "input", "uiSchema", "output", "handler", "db", "mcp", "target"],
+    [
+      "title",
+      "description",
+      "requires",
+      "restrict",
+      "input",
+      "uiSchema",
+      "output",
+      "handler",
+      "db",
+      "mcp",
+      "target",
+      "admin",
+    ],
     idx,
     "/spec",
   );
+  if (s["admin"] !== undefined && typeof s["admin"] !== "boolean")
+    throw new ManifestParseError("Procedure.spec.admin must be a boolean", idx, "/spec/admin");
   if (s["mcp"] !== undefined) {
     const mcp = s["mcp"];
     if (typeof mcp !== "object" || mcp === null || Array.isArray(mcp)) {

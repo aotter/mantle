@@ -358,11 +358,8 @@ export function emitAdminBindings(
       )})(raw);return Object.fromEntries(Object.entries(row).map(([key,value])=>[Object.hasOwn(viewNames${n},key)?viewNames${n}[key as keyof typeof viewNames${n}]:key,value]));}}`,
     );
   }
-  for (const [name, p] of Object.entries(plan.procedures).filter(([name]) =>
-    Object.values(plan.triggers).some(
-      t => "procedure" in t && t.procedure === name && t.source.kind === "mcp" && t.source.surface === "admin",
-    ),
-  )) {
+  for (const [name, p] of Object.entries(plan.procedures)) {
+    if (!p.admin) continue;
     const n = operations.length,
       ref = "ref" in p.handler,
       encoded = encodeURIComponent(name),
