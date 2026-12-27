@@ -224,6 +224,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: approve-request }
 spec:
+  admin: true
   title: Approve a purchase request
   description: Approve a submitted request; deducts the department budget, records a ledger row and places the supplier order.
   requires: { auth: { all: [ctx.admin] } }
@@ -269,6 +270,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: reject-request }
 spec:
+  admin: true
   title: Reject a purchase request
   uiSchema: { fields: { reason: { widget: textarea } } }
   description: Reject a submitted request with a reason; keeps the department budget unchanged and notifies the requester.
@@ -397,6 +399,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: open-budget }
 spec:
+  admin: true
   title: Open a budget
   description: Give a department a purchasing budget.
   requires: { auth: { all: [ctx.admin] } }

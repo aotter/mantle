@@ -153,7 +153,7 @@ describe("MCP App transport", () => {
   });
 });
 
-const meta: AdminMeta = { rowNames: { pending: { prioritylevel: "priorityLevel" } } };
+const meta: AdminMeta = { nativeOnly: ["local"], rowNames: { pending: { prioritylevel: "priorityLevel" } } };
 const transportOf = (overrides: Partial<AdminTransport> = {}): AdminTransport => ({
   surface: "browser", host: null, writable: true,
   view: async () => ({ status: "ok", data: { rows: [{ id: "r1" }], nextCursor: "next" } }),
@@ -421,6 +421,14 @@ describe("data hooks", () => {
       for (const stop of unsubscribe) stop();
       client.clear();
     });
+  });
+
+  it("offers a native-only operation only in the browser", () => {
+    const client = new QueryClient();
+    const probe = () => useOperation("local").run;
+    expect(mount(client, transportOf(), probe).seen).toBeTypeOf("function");
+    expect(mount(client, transportOf({ surface: "mcp-app" }), probe).seen).toBeUndefined();
+    client.clear();
   });
 
   it("do not refresh anything when an operation fails, and read a refusal as unavailable", async () => {

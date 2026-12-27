@@ -91,3 +91,22 @@ test("CLI warns on stderr, succeeds, and never implies an MCP surface", async ()
     await rm(dir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("HTTP and native Admin share one missing-tool warning", async () => {
+  const text = [
+    doc("Procedure", "save", {
+      admin: true,
+      input: { type: "object" },
+      output: { type: "object" },
+      handler: { ref: "save" },
+    }),
+    trigger("save-http", "save", { kind: "http", method: "POST", path: "/api/save" }),
+  ].join("\n---\n");
+  const result = await generateFromSources({
+    target: "bun-sqlite",
+    admin: true,
+    sources: { sources: [{ sourceId: "save.yaml", text }] },
+  });
+  if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
+  expect(result.warnings).toEqual([expect.stringContaining("surface: admin")]);
+});

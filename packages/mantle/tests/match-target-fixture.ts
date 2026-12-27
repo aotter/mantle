@@ -25,6 +25,7 @@ export const precedence = [
     ["pair", "POST", "/api/{kind}/{id}"],
   ].flatMap(([name, method, path]) => [
     manifest("Procedure", name!, {
+      admin: name === "item",
       input: {
         type: "object",
         properties: Object.fromEntries([...path!.matchAll(/\{(\w+)\}/g)].map(([, key]) => [key, { type: "string" }])),

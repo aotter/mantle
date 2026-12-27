@@ -471,3 +471,12 @@ explicit `Trigger` + explicit `expose:`).
 
 - `Schema.spec.transitionChecks` declares named `BEFORE UPDATE` row-transition invariants comparing `OLD.*` and `NEW.*`, compiled directly into database triggers on SQLite/D1 and PostgreSQL.
 - `Trigger.spec` gains a second closed, mutually exclusive branch (`on` / `when?` / `insert`) alongside the existing transport branch (`source` / `target`), compiling single-hop `AFTER -> INSERT` database triggers for multi-writer audit ledgers and claim-check transactional outbox. Mixing transport and database keys fails parsing (`INVALID_MANIFEST_ENVELOPE`).
+
+## Amendment — Native Admin operations (#2350)
+
+A Procedure opts into the generated native Admin API with `spec.admin: true` (default false).
+Transport Triggers still bind HTTP and MCP independently. No fifth atom or separate list of operations is needed.
+Authorization constrains callers, and UI metadata places an operation once registered. Neither implies exposure.
+In particular, the compiler infers row targets for internal SQL helpers too. Using those targets for discovery
+would turn an implementation detail into an entry point. Generation warns about missing admin MCP parity
+without making a tool a prerequisite for a native operation.

@@ -236,6 +236,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: create-event }
 spec:
+  admin: true
   title: New event
   description: Create a club event with its capacity.
   requires: { auth: { all: [ctx.admin] } }
@@ -257,6 +258,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: add-member }
 spec:
+  admin: true
   title: Add a member
   description: Let an email sign up as a club member.
   requires: { auth: { all: [ctx.admin] } }

@@ -10,6 +10,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: {name: change}
 spec:
+  admin: true
   requires: {auth: {all: [ctx.admin]}}
   input:
     type: object

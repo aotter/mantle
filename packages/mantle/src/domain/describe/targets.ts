@@ -202,10 +202,14 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
       const surfaces = [
         ...new Set([
           ...(view ? [view.surface, "admin", ...(view.surface === "public" ? ["rest"] : [])] : []),
+          ...(proc?.admin ? ["admin"] : []),
           ...triggers.map(t => (t.source.kind === "mcp" ? t.source.surface : "rest")),
         ]),
       ].sort();
       if (!surfaces.length) surfaces.push("internal");
+      // Native registration is already pinned by surfaces and the operation dispatcher's variants.
+      // Preserve v1 hashes when a paired Procedure migrates without changing any route.
+      const { admin: _admin, ...declaration } = p as typeof p & { admin?: boolean };
       out.push({
         id: `${kind}:${name}`,
         name: tool?.name ?? mcpToolNameSegment(name),
@@ -233,7 +237,7 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
         nativeDatabase: proc?.db === "native",
         trustedOnly: !!proc?.trustedOnly,
         variants: [],
-        behavior: { declaration: p, dependencies: inspected.dependencies },
+        behavior: { declaration, dependencies: inspected.dependencies },
       });
     }
   }
@@ -283,9 +287,9 @@ export function targetDefinitions(plan: RuntimePlan): TargetDefinition[] {
   };
   const declarations = [...out];
   const adminOperations = new Set(
-    mcpTools(plan, "admin")
-      .filter(t => t.kind === "procedure")
-      .map(t => `procedure:${t.source}`),
+    Object.entries(plan.procedures)
+      .filter(([, p]) => p.admin)
+      .map(([name]) => `procedure:${name}`),
   );
   for (const d of declarations)
     if (d.kind === "view" && d.surfaces.includes("public"))

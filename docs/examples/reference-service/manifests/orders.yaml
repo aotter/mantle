@@ -65,6 +65,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: restock }
 spec:
+  admin: true
   title: Restock an item
   description: Add stock to an item by SKU, creating the item if it is new.
   requires: { auth: { all: [ctx.admin] } }
@@ -123,6 +124,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: create-item }
 spec:
+  admin: true
   title: Create a catalog item
   description: Admin-only create with zero stock. Optional priceCents is in minor currency units; omitted or null means unknown price. Returns a safe item snapshot with actual backend id and version. Not idempotent; duplicate SKU is CONFLICT. Use restock for inventory changes.
   requires: { auth: { all: [ctx.admin] } }
@@ -151,6 +153,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: rename-item }
 spec:
+  admin: true
   title: Rename a catalog item
   description: Admin-only partial update of name using the reviewed expectedVersion. Returns actual committed item id/version and safe fields. Stock, price and SKU are preserved; they are not replacement inputs. Null name is invalid. Stale/concurrent writes are CONFLICT; no automatic refresh/retry.
   requires: { auth: { all: [ctx.admin] } }

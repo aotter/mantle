@@ -166,6 +166,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: add-item }
 spec:
+  admin: true
   title: Add an item
   description: Add a catalog item with a starting stock.
   requires: { auth: { all: [ctx.admin] } }

@@ -331,6 +331,7 @@ export function developerConsole(plan: RuntimePlan) {
   const adminProcedures = new Set(
     callable.filter(entry => entry.kind === "procedure" && entry.surface === "admin").map(entry => entry.target),
   );
+  for (const [name, p] of Object.entries(plan.procedures)) if (p.admin) adminProcedures.add(name);
   const otherProcedures = new Set(
     [...http, ...callable.filter(entry => entry.surface === "public")]
       .filter(entry => entry.kind === "procedure")

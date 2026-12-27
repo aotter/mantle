@@ -39,6 +39,7 @@ const sources = [
   }),
   manifest("View", "public-tasks", { surface: "public", sql: "SELECT id, title FROM tasks ORDER BY id" }),
   manifest("Procedure", "mark-done", {
+    admin: true,
     requires: { auth: { all: ["ctx.admin"] } },
     input: {
       type: "object",
@@ -119,4 +120,32 @@ test("--admin emits the MCP App compatibility test, which says how to build and 
   expect(test).toContain("is missing: run \\`npm run build\\` first.");
   expect(test).toContain("await checkMcpApp({ catalogue: mcpAppCatalogues.admin, html });");
   expect(Object.keys(await files(false))).not.toContain("admin-mcp-app.check.mjs");
+});
+
+test("an inferred row target and ctx.admin do not expose a helper, and the tool is independently typed", async () => {
+  const generate = async (admin: unknown, surface?: string) => {
+    const docs = sources.slice(0, -2);
+    const p = JSON.parse(sources.at(-2)!.text);
+    docs.push(manifest("Procedure", "mark-done", { ...p.spec, title: "Done", admin }));
+    if (surface)
+      docs.push(
+        manifest("Trigger", "done-tool", { source: { kind: "mcp", surface }, target: { procedure: "mark-done" } }),
+      );
+    return generateFromSources({ target: "bun-sqlite", admin: true, sources: { sources: docs } });
+  };
+  const invalid = await generate("true");
+  expect(!invalid.ok && invalid.diagnostics[0]?.message).toContain("Procedure.spec.admin must be a boolean");
+  for (const admin of [undefined, true])
+    for (const surface of [undefined, "public", "admin"]) {
+      const result = await generate(admin, surface);
+      if (!result.ok) throw Error(JSON.stringify(result.diagnostics));
+      const client = result.files["admin-client.ts"]!;
+      expect(client.includes('readonly operations: { readonly "mark-done"')).toBe(!!admin);
+      expect(client.includes('nativeOnly: ["mark-done"]')).toBe(!!admin && surface !== "admin");
+      expect(client.includes('readonly mcpProcedures: "mark-done"')).toBe(surface === "admin");
+      expect(result.files["admin-bindings.ts"]!.includes("validation/procedures/mark-done.js")).toBe(!!admin);
+      expect(result.warnings?.filter(w => w.includes("no admin mcp Trigger"))).toHaveLength(
+        admin && surface !== "admin" ? 1 : 0,
+      );
+    }
 });

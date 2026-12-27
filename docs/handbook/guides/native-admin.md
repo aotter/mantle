@@ -194,7 +194,7 @@ way to name them. Leave `refresh` out when unsure; a View you forget to name kee
 
 In an MCP host, `useView` and `useOperation` call the View's or operation's admin MCP tool (its name lowercased, kebab to snake) through the host (`tools/call`),
 under the caller's MCP authorization; the browser-only hooks read `unavailable` there, so declare the data an App needs as an
-admin View. Without the host's `serverTools`, `run` is `undefined`. `useHost()` is `null` in the browser and the host's API
+admin View. If the host lacks `serverTools` or the operation lacks an admin MCP Trigger, `run` is `undefined`. `useHost()` is `null` in the browser and the host's API
 (context, capabilities, `openLink`, `sendMessage`, `updateModelContext`, `requestDisplayMode`, `downloadFile`,
 `registerTools`) in a host; `useAdminSurface()` says which. `sendMessage` and `downloadFile` resolve to `"accepted"` (the
 host answered without an error, not proof of delivery), `"refused"` (an error answer, or not offered) or `"unknown"` (no
@@ -422,7 +422,7 @@ plugin's is the built-in component, and the application's own `components` are o
 load. `mantle bundle` builds that App from this same entry (`<assets>/admin/mcp-app.html`) and fails it on an origin that is not
 declared. The build writes the declaration into the file, and `adminMcpApps` sends it to the host as `_meta.ui.csp` on `resources/read`.
 A page may also be an MCP App view: `pages: [{ path, title, element, mcp: { renders: "<view>" } }]`, where `renders` is an admin
-View that has an MCP tool (`tsc` checks it against the generated `admin-client.ts`), an admin operation, or an application tool
+View that has an MCP tool (`tsc` checks it against the generated `admin-client.ts`), a Procedure with an admin MCP tool, or an application tool
 declared in `interface AdminMcpTools` that `adminMcpApps({ tools })` lists.
 
 Authorization is unchanged by any of this. A component that shows or hides something grants or denies nothing; the server
@@ -838,7 +838,7 @@ The purchasing example (`node_modules/@aotter/mantle/docs/examples/purchasing/`)
 
 Operational collections have no generic create or draft: officers add records through a Procedure placed with `collectionAction` (the list header shows its button and input form), so every write is a declared, validated program. For a user-field scoped Schema the Procedure can stay SQL; see [field scope](../reference/schema.md#field-scope) for the partition input.
 
-Admin operations are Procedures exposed by an admin MCP Trigger. Declare
+Set `Procedure.spec.admin: true` for each native operation. An admin MCP Trigger independently offers the Procedure as a tool. Declare
 `Procedure.spec.uiSchema.collectionAction: <schema-name>` to show the operation
 in that collection's list header. Row operations are chosen by the Procedure's
 explicit `target: { schema, id, version? }`: `id` names the input bound to the

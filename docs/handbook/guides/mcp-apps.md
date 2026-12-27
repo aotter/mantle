@@ -1212,7 +1212,7 @@ through the hooks (`useView("pending-requests", input)` calls the View's tool th
 the host), so use only `both` hooks and components, and render something sensible
 when a hook reads `unavailable`.
 The generated `admin-client.ts` records, for each View, `true` when it is an admin MCP tool and `null` when not; `tsc`
-refuses a `renders` that is misspelt, names a collection, or names a View with no
+refuses a `renders` that is misspelt, names a collection, or names a View or Procedure with no
 admin MCP tool. An application's own tool listed in `adminMcpApps({ tools })` is accepted once declared:
 `declare module "@aotter/mantle-admin/app" { interface AdminMcpTools { approve_request: true } }`. When several
 pages name one View, the first is shown.

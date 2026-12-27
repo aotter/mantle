@@ -375,7 +375,8 @@ const implementation = {
     name: string,
     options: { readonly refresh?: readonly ViewRefresh[] } = {},
   ): OperationState<object, unknown> {
-    const { transport } = useAdminContext();
+    const { transport, meta } = useAdminContext();
+    const available = transport.writable && !(transport.surface === "mcp-app" && meta.nativeOnly?.includes(name));
     const client = useQueryClient();
     const { refresh } = options;
     const mutation = useMutation({
@@ -392,7 +393,7 @@ const implementation = {
       },
       meta: { invalidates: false },
     });
-    return { run: transport.writable ? mutation.mutateAsync : undefined, pending: mutation.isPending };
+    return { run: available ? mutation.mutateAsync : undefined, pending: mutation.isPending };
   },
   useCollectionTotal(collection: string): TotalState {
     const { transport } = useAdminContext();

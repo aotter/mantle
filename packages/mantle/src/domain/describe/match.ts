@@ -7,6 +7,7 @@ export type TargetRequest =
   | { readonly surface: "mcp"; readonly tool: string; readonly path?: string };
 interface MatchMeta {
   readonly id: string;
+  readonly triggers?: readonly { readonly source: { readonly kind: string; readonly surface?: string } }[];
   readonly surfaces?: readonly string[];
   readonly variants?: readonly { readonly id: string }[];
 }
@@ -81,7 +82,11 @@ function compile<Meta extends MatchMeta>(describe: MatchDescription<Meta>): Tabl
                 ? []
                 : ["admin"]
             : meta.id.startsWith("procedure:")
-              ? s.filter(x => x === "public" || x === "admin")
+              ? meta.triggers && !meta.id.includes(".")
+                ? meta.triggers.flatMap(({ source }) =>
+                    source.kind === "mcp" && source.surface ? [source.surface] : [],
+                  )
+                : s.filter(x => x === "public" || x === "admin")
               : [];
       if (endpoints.length) table.tools.push({ name, endpoints, meta });
     }

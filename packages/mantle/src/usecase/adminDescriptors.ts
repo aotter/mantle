@@ -88,10 +88,9 @@ export function emitAdminDescriptors(
     });
   const adminTools = mcpTools(plan, "admin"),
     toolNames = new Set(adminTools.map(t => t.name));
-  const operations = adminTools
-    .filter(t => t.kind === "procedure")
-    .map(t => {
-      const p = plan.procedures[t.source]!;
+  const operations = Object.entries(plan.procedures)
+    .filter(([, p]) => p.admin)
+    .map(([name, p]) => {
       const preconditions =
         p.target && "sql" in p.handler
           ? rowPreconditions(
@@ -103,7 +102,7 @@ export function emitAdminDescriptors(
           : [];
       return {
         ...(preconditions.length ? { preconditions } : {}),
-        name: t.source,
+        name,
         title: p.title ?? null,
         description: p.description ?? null,
         input: p.input,

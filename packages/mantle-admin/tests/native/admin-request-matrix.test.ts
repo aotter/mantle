@@ -34,8 +34,13 @@ const titled = { type: "object", required: ["title"], properties: { title: { typ
 const noInput = { type: "object", additionalProperties: false };
 const adminOnly = { auth: { all: ["ctx.admin"] } };
 const operation = (name: string, handler: object) => [
-  manifest("Procedure", name, { requires: adminOnly, input: noInput, output: { type: "object" }, handler }),
-  manifest("Trigger", `${name}-admin`, { source: { kind: "mcp", surface: "admin" }, target: { procedure: name } }),
+  manifest("Procedure", name, {
+    admin: true,
+    requires: adminOnly,
+    input: noInput,
+    output: { type: "object" },
+    handler,
+  }),
 ];
 const source = [
   manifest("Schema", "records", { title: "Records", lifecycle: "publishing", schema: titled }),

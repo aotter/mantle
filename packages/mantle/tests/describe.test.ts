@@ -223,6 +223,7 @@ spec:
 ${H}kind: Procedure
 metadata: {name: add-thing}
 spec:
+  admin: true
   input: {type: object, required: [title], properties: {title: {type: string}}}
   output: {type: object}
   handler: {sql: "INSERT INTO things (title) VALUES (input.title) RETURNING id"}
@@ -231,6 +232,21 @@ ${H}kind: Trigger
 metadata: {name: add-admin}
 spec: {source: {kind: mcp, surface: admin}, target: {procedure: add-thing}}
 `;
+const internalOnly = dual.split("---").slice(0, 2).join("---").replace("  admin: true\n", "");
+
+test("native operation routes and MCP endpoints resolve independently", async () => {
+  const { matchTarget, matchVariant } = await import("../dist/domain/describe/index.js");
+  for (const admin of [true, false])
+    for (const mcp of [true, false]) {
+      const text = (mcp ? dual : dual.split("---").slice(0, 2).join("---")).replace("admin: true", `admin: ${admin}`);
+      const report = await describeApp(await compile(text));
+      expect(target(report, "procedure:add-thing").surfaces).toEqual([admin || mcp ? "admin" : "internal"]);
+      const route = matchVariant(report, { surface: "admin", method: "POST", path: "/admin/api/operations/add-thing" });
+      expect(route?.variant?.id).toBe(admin ? "procedure:add-thing" : undefined);
+      expect(!!matchTarget(report, { surface: "mcp", tool: "add_thing", path: "/mcp/admin" })).toBe(mcp);
+    }
+});
+
 test("WebMCP dispatch includes publishing and media tools and cannot claim readOnly", async () => {
   const report = await describeApp(await compile(posts));
   const dispatcher = target(report, "admin:POST /webmcp/:tool");
@@ -255,7 +271,7 @@ test("WebMCP dispatch includes publishing and media tools and cannot claim readO
     "delete_media_asset",
   ])
     expect(dispatcher.variants.some(v => v.id === `admin:tool:${name}`)).toBe(true);
-  const empty = await describeApp(await compile(dual.split("---").slice(0, 2).join("---")));
+  const empty = await describeApp(await compile(internalOnly));
   expect(target(empty, "admin:POST /operations/:name").readOnly).toBe(false);
   expect(target(empty, "admin:GET /views/:name").readOnly).toBe(false);
 });
@@ -281,7 +297,7 @@ test("public MCP and REST exposure survives an admin MCP binding with independen
 });
 
 test("internal to public, new triggers and removing trustedOnly widen and change hashes", async () => {
-  const internal = await compile(dual.split("---").slice(0, 2).join("---"));
+  const internal = await compile(internalOnly);
   const pub = await compile(dual.replace("surface: admin", "surface: public"));
   const id = "procedure:add-thing";
   expect(await targetHash(internal, id)).not.toBe(await targetHash(pub, id));

@@ -115,6 +115,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: { name: open-ticket }
 spec:
+  admin: true
   title: Open a ticket
   requires: { auth: { all: [ctx.admin] } }
   uiSchema: { collectionAction: tickets }

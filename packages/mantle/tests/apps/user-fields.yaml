@@ -64,6 +64,7 @@ apiVersion: cms.mantle.aotter.net/v2
 kind: Procedure
 metadata: {name: rename-order}
 spec:
+  admin: true
   title: Rename an order
   requires: {auth: {all: [ctx.admin]}}
   input: {type: object, required: [id, title], properties: {id: {type: string}, title: {type: string, minLength: 1}}, additionalProperties: false}
