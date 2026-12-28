@@ -272,7 +272,9 @@ const canReview = Array.isArray(assignments) && assignments.some(
 Declare 1–8 required properties. Each name matches `^[a-z][a-zA-Z0-9_]{0,62}$` and each definition contains only
 `type`, a scalar type from above. Supply an array of up to 64 plain records, each with exactly these keys.
 The caller boundary validates the scalar values and freezes a copy, preserving order and duplicates. It rejects
-single records, `{ all: true }`, nulls and nested values. Only application code interprets these records. A
+single records, `{ all: true }`, null items or properties and nested values. A top-level `null` leaves the field
+absent, as for scalar fields. Existing users can sign in before a new column is populated. Only application code
+interprets these records. A
 `scope` or `restrict` using this field fails generation with `USER_FIELD_CONFLICT`.
 
 Upgrade the runtime before using this declaration. Generated `userFields` and `describe` report `type: record`,

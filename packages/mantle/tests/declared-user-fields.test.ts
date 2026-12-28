@@ -344,9 +344,9 @@ test("record properties are described and pinned, and caller construction valida
   expect(fieldsOf(caller([])).assignments).toEqual([]);
   expect(fieldsOf(caller(Array(64).fill(review))).assignments).toHaveLength(64);
   expect(fieldsOf(caller(undefined))).toEqual({});
+  expect(fieldsOf(caller(null))).toEqual({});
   for (const bad of [
     review,
-    null,
     { all: true },
     [null],
     [[]],

@@ -114,7 +114,7 @@ export function userCaller(
   const fields: Record<string, UserValue> = Object.create(null);
   for (const [field, spec] of Object.entries(options.fields ?? {})) {
     if (!validUserFieldName(field)) return invalid(`Invalid or reserved user field '${field}'.`);
-    if (Object.hasOwn(user, field) && user[field] !== undefined && (spec.type === "record" || user[field] !== null))
+    if (Object.hasOwn(user, field) && user[field] !== undefined && user[field] !== null)
       fields[field] = valueOf(user[field], spec, field);
   }
   Object.freeze(fields);

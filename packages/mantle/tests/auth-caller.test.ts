@@ -2102,7 +2102,6 @@ test("all credentials load the same current roles, ban and JSON user fields", as
   });
   const { cookie, userId } = await app.signIn();
   const { internalAdapter } = await app.auth.$context;
-  await internalAdapter.updateUser(userId, { role: "admin,editor", assignments, region: { all: true } } as never);
   const { accessToken } = await oauthAccessToken(app, cookie);
   const service = authenticatedAs({ id: userId, role: "admin", region: ["JP"] }, { fields, credential: "api-key" });
   const resolve = (withFields = true) =>
@@ -2117,6 +2116,12 @@ test("all credentials load the same current roles, ban and JSON user fields", as
         resolveCredential: () => service,
       }),
     ]);
+  // Existing users have NULL in a newly added optional JSON field.
+  for (const caller of await resolve()) {
+    expect(caller.kind).toBe("user");
+    expect(fieldsOf(caller)).toEqual({});
+  }
+  await internalAdapter.updateUser(userId, { role: "admin,editor", assignments, region: { all: true } } as never);
   for (const caller of await resolve()) {
     expect(rolesOf(caller)).toEqual(["admin", "editor"]);
     expect(fieldsOf(caller)).toEqual({ assignments, region: { all: true } });
