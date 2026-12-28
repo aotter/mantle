@@ -1389,15 +1389,29 @@ export async function compileLinkedPlan(
   }
   // Declarations merge last, so each is checked against every use (ADR-0046, 2026-12-01 amendment).
   const descriptions: Record<string, LocalizedText> = Object.create(null);
+  const scalarType = (type: "string" | "number" | "boolean" | "integer") =>
+    type === "integer" ? { type: "number" as const, integer: true as const } : { type };
   for (const { manifest: m, source } of linked.userFields) {
-    const { type, multiple = false, enum: values, description } = m.spec;
+    const { spec } = m;
+    const { description } = spec;
     try {
-      declareUserField(userFields, m.metadata.name, {
-        type: type === "integer" ? "number" : type,
-        ...(type === "integer" ? { integer: true as const } : {}),
-        multiple,
-        ...(values ? { enum: values } : {}),
-      });
+      declareUserField(
+        userFields,
+        m.metadata.name,
+        spec.type === "object"
+          ? {
+              type: "record",
+              multiple: true,
+              properties: Object.fromEntries(
+                Object.entries(spec.properties).map(([key, property]) => [key, scalarType(property.type)]),
+              ),
+            }
+          : {
+              ...scalarType(spec.type),
+              multiple: spec.multiple ?? false,
+              ...(spec.enum ? { enum: spec.enum } : {}),
+            },
+      );
     } catch (error) {
       if (!(error instanceof SqlRefusal)) throw error;
       diagnostics.push(
@@ -1414,7 +1428,7 @@ export async function compileLinkedPlan(
   const warnings: string[] = [];
   // A boolean field's values are true and false.
   for (const [field, spec] of Object.entries(userFields))
-    if (!spec.enum && spec.type !== "boolean")
+    if (!spec.enum && spec.type !== "boolean" && spec.type !== "record")
       warnings.push(
         `USER_FIELD_VALUES_UNENUMERATED: '${field}' has no enum; no generated list of all values is available.`,
       );

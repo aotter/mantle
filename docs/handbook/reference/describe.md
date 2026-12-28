@@ -29,7 +29,8 @@ The schemaVersion 1 report contains:
 - `access`: `plan.access.userFields`, mapping every user field, inferred from a
   `scope` or `restrict` or [declared](authorization.md#declared-user-fields) by a
   `UserField`, to its type, multiplicity and optional enum, and a declaration's
-  `description`.
+  `description`. A [list of records](authorization.md#keeping-related-values-together) reports `type: record`,
+  `multiple: true` and its required scalar `properties`.
 - `targets`: MCP Tool-shaped objects with `name`, `title`, `description`,
   `inputSchema`, `annotations` and `_meta`. View and Procedure names follow
   MCP naming. Route inputs are plain objects with a name selector for known

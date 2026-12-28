@@ -607,14 +607,22 @@ export type HttpMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 /** A user field the application reads in `authorize(target, caller)` though no `scope` or `restrict` names it. */
 export type UserFieldManifest = ManifestEnvelope<"UserField", UserFieldManifestSpec>;
 
-export interface UserFieldManifestSpec {
-  readonly type: "string" | "integer" | "number" | "boolean";
-  /** An array of values. Default false; a boolean is never multiple. */
-  readonly multiple?: boolean;
-  /** Every value the field may hold, of its `type`; not for a boolean. */
-  readonly enum?: readonly (string | number)[];
-  readonly description?: LocalizedText;
-}
+type UserFieldScalar = "string" | "integer" | "number" | "boolean";
+export type UserFieldManifestSpec =
+  | {
+      readonly type: UserFieldScalar;
+      /** An array of values. Default false; a boolean is never multiple. */
+      readonly multiple?: boolean;
+      /** Every value the field may hold, of its `type`; not for a boolean. */
+      readonly enum?: readonly (string | number)[];
+      readonly description?: LocalizedText;
+    }
+  | {
+      readonly type: "object";
+      readonly multiple: true;
+      readonly properties: Readonly<Record<string, { readonly type: UserFieldScalar }>>;
+      readonly description?: LocalizedText;
+    };
 
 /* ─── Union ─── */
 

@@ -16,7 +16,9 @@ export function registerUserField(fields: Record<string, UserFieldSpec>, field: 
     );
   // An integer column narrows the field for every use: a fractional value matches no integer row and is refused at identity.
   const merged = old?.enum && !spec.enum ? old : spec;
-  fields[field] = Object.freeze(old?.integer && !merged.integer ? { ...merged, integer: true as const } : merged);
+  fields[field] = Object.freeze(
+    old?.integer && merged.type === "number" && !merged.integer ? { ...merged, integer: true as const } : merged,
+  );
 }
 const shape = (s: UserFieldSpec) =>
   `${s.integer ? "integer" : s.type}${s.multiple ? " multiple" : ""}${s.enum ? ` enum ${JSON.stringify(s.enum)}` : ""}`;
@@ -36,7 +38,7 @@ export function declareUserField(fields: Record<string, UserFieldSpec>, field: s
       (old.enum && spec.enum && enumKey(old.enum) !== enumKey(spec.enum)))
   )
     conflict(`UserField '${field}' declares ${shape(spec)}, but a scope or restrict uses it as ${shape(old)}.`);
-  const merged = old ? (old.enum || !spec.enum ? old : { ...old, enum: spec.enum }) : spec;
+  const merged = old ? (old.type === "record" || old.enum || !spec.enum ? old : { ...old, enum: spec.enum }) : spec;
   if (merged.integer && merged.enum?.some(v => !Number.isInteger(v)))
     conflict(`UserField '${field}' lists a non-integer value, but an integer column narrows it to integers.`);
   fields[field] = Object.freeze(merged);
