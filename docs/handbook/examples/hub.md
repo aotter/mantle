@@ -10,4 +10,4 @@ Read the linked manifest before taking the parts your host supports.
   [service composition](../cloudflare/service-entry.md). Examples with handler refs require application code.
 - **New standalone Worker.** Follow the [quickstart](../start/quickstart-worker.md) to start from a manifest.
 
-The [reference service](https://github.com/aotter/mantle/tree/v0.2.3-alpha.14/docs/examples/reference-service) is the release smoke test for packed packages, not a starting point. Its source lives in the tagged repository; it is not included in the npm docs.
+The [reference service](https://github.com/aotter/mantle/tree/v0.2.3-alpha.15/docs/examples/reference-service) is the release smoke test for packed packages, not a starting point. Its source lives in the tagged repository; it is not included in the npm docs.

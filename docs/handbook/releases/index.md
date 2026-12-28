@@ -34,6 +34,30 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.15
+
+Pin all Mantle packages you use to `0.2.3-alpha.15` together. Regenerate and verify sign-in, Admin operations,
+MCP visibility and paging. Existing application data migrations and deployed latency remain unverified.
+
+**Breaking:**
+
+- Built-in `delete`, `detach`, `follow`, `ignore` and `anonymize` policies (#2340) →
+  [custom erasure](../guides/account-erasure.md) with a reason and an idempotent `erase(db, request)` handler
+  via `--erasure`. Keep `retain` reasons. Finish pending requests before upgrading. Own the transaction and
+  deduplicate by `requestId`, review migrations and confirm the new plan and release.
+- Unfiltered MCP discovery with `discovery: "authorized"` and no callback (#2341) → per-caller filtering.
+  Set `discovery: "all"` for the full catalog.
+- Mixed-type paging joins and ambiguous derived columns (#2345) → match declared key types for to-one joins
+  and use distinct, explicit column aliases.
+- Default `/sign-in` and copy-only `mantle init` in a directory with manifests (#2348) →
+  [opt in to sign-in](../cloudflare/sign-in-methods.md) and preview with `mantle init --dry-run`.
+  Manifest-driven initialization needs pnpm. Use an empty directory for the shell alone.
+- Implicit native operations from Admin MCP triggers (#2351) → set `Procedure.spec.admin: true` to register
+  a native operation. Keep the trigger for MCP and set `admin: false` for tool-only procedures.
+- Scalar-only `UserField` and `UserValue` unions (#2353) → handle `type: "record"` and narrow array elements
+  before treating them as scalars. Upgrade the runtime before generating [record fields](../reference/authorization.md),
+  then refresh target pins. Existing scalar declarations need no changes.
+
 ### Upgrading to 0.2.3-alpha.14
 
 Pin all Mantle packages you use to `0.2.3-alpha.14` together and regenerate. Test sign-in, draft saves and
