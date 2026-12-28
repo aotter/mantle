@@ -126,7 +126,7 @@ Self-service deletion and Admin's member removal (`identity.deleteUser`, also us
 completed receipt. The request id Mantle passes is opaque and stable for one ban of one user under one plan. Remove users
 through Admin or `identity.deleteUser`: the raw `/api/auth/admin/remove-user` route deletes nothing on its own (409
 `ERASURE_REQUIRED`). A user unbanned while the deletion runs keeps the identity (409 `ERASURE_FENCE_STALE`); deleting
-again bans and erases afresh. [ADR-0051](https://github.com/aotter/mantle/blob/v0.2.3-alpha.15/docs/adr/0051-account-erasure.md) gives the mechanism.
+again bans and erases afresh. [ADR-0051](https://github.com/aotter/mantle/blob/v0.2.3-alpha.16/docs/adr/0051-account-erasure.md) gives the mechanism.
 
 If erasure fails, the user stays banned and signed out and the identity stays. The banned user cannot sign in again,
 so an admin finishes it by deleting the user; the same request id resumes where the erasure stopped.
