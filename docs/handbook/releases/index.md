@@ -34,6 +34,13 @@ move, and never booting 0.2 against a 0.1.x database.
 
 ## 0.2.3 — in preparation
 
+### Upgrading to 0.2.3-alpha.16
+
+Pin all Mantle packages you use to `0.2.3-alpha.16` together. Existing sign-in screens require no changes.
+To enable code resend in `SignInFlow`, supply localized `resend` labels. Return `retryAfter` in seconds
+when delivery is rate-limited. Verify that failed sends preserve the entered code and successful resends
+clear it. Delivery through your email provider and its rate limits remain unverified.
+
 ### Upgrading to 0.2.3-alpha.15
 
 Pin all Mantle packages you use to `0.2.3-alpha.15` together. Regenerate and verify sign-in, Admin operations,
