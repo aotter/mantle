@@ -37,7 +37,7 @@ export function SignInButton({
  * — hosts can tell "the server said no" apart from "the request never
  * completed" without the flow knowing anything about transport.
  */
-export type SignInFlowStepResult = void | { error: string };
+export type SignInFlowStepResult = void | { error: string; retryAfter?: number };
 
 /** Every string the flow renders, so hosts need no particular i18n bundle. */
 export type SignInFlowLabels = {
@@ -54,6 +54,8 @@ export type SignInFlowLabels = {
 
 export type SignInFlowProps = {
   labels: SignInFlowLabels;
+  /** Opt in to resend with a 60-second cooldown after delivery. Failed sends may return retryAfter in seconds. */
+  resend?: { button: string; countdown: (seconds: number) => string; sentTo: (email: string) => string };
   onSendCode: (email: string) => Promise<SignInFlowStepResult>;
   /**
    * Resolving without an error is terminal: the flow stays busy and locked so
@@ -112,7 +114,9 @@ export function signInFlowReducer(state: SignInFlowState, event: SignInFlowEvent
     case "start":
       return { ...state, busy: true, error: null };
     case "sent":
-      return event.error ? { ...state, busy: false, error: event.error } : { ...state, busy: false, step: "otp" };
+      return event.error
+        ? { ...state, busy: false, error: event.error }
+        : { ...state, busy: false, step: "otp", otp: "" };
     case "verified":
       return event.error ? { ...state, busy: false, error: event.error } : state;
     case "failed":
@@ -124,14 +128,15 @@ export function signInFlowReducer(state: SignInFlowState, event: SignInFlowEvent
 
 /**
  * Two-step email-OTP sign-in: an email screen that swaps for a
- * six-digit code screen once a code is on its way. Owns the step, busy
- * and error state only — the caller supplies transport (`onSendCode`,
+ * six-digit code screen once a code is on its way. Owns the form state
+ * and optional resend cooldown. The caller supplies transport (`onSendCode`,
  * `onVerifyCode`), whatever navigation follows a successful verify, and
  * all copy. Mantle Admin renders this same component, so a host gets
  * Admin's behaviour rather than a snapshot of it.
  */
 export function SignInFlow({
   labels,
+  resend,
   onSendCode,
   onVerifyCode,
   className,
@@ -144,14 +149,44 @@ export function SignInFlow({
   // same tick must not dispatch two sends or two verifies.
   const inFlight = React.useRef(false);
 
+  const input = React.useRef<HTMLInputElement>(null);
+  const [delivery, setDelivery] = React.useState<"idle" | "sending" | "resent">("idle");
+  const [cooldown, setCooldown] = React.useState<{ address: string; until: number }>();
+  const [now, setNow] = React.useState(Date.now);
+  const address = email.trim().toLowerCase();
+  const seconds = resend && cooldown?.address === address ? Math.ceil((cooldown.until - now) / 1000) : 0;
+  React.useEffect(() => {
+    if (!cooldown) return;
+    const timer = setInterval(() => {
+      const time = Date.now();
+      setNow(time);
+      if (time >= cooldown.until) setCooldown(undefined);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldown]);
+  React.useEffect(() => {
+    if (delivery === "resent") input.current?.focus();
+  }, [delivery]);
+
   const run = (request: () => Promise<SignInFlowStepResult>, done: "sent" | "verified"): void => {
     if (busy || !claimInFlight(inFlight)) return;
     dispatch({ type: "start" });
+    const resending = done === "sent" && step === "otp";
+    if (resend) setDelivery(resending ? "sending" : "idle");
     // Promise.resolve().then(request) turns a synchronous throw from the host
     // callback into a rejection; otherwise busy and the lock would stick.
     void Promise.resolve()
       .then(request)
       .then(result => {
+        if (resend && done === "sent") {
+          const wait = result?.error ? result.retryAfter : 60;
+          if (wait && wait > 0 && Number.isSafeInteger(wait)) {
+            const time = Date.now();
+            setNow(time);
+            setCooldown({ address, until: time + wait * 1000 });
+          }
+          if (resending) setDelivery(result?.error ? "idle" : "resent");
+        }
         dispatch(result?.error ? { type: done, error: result.error } : { type: done });
         // A successful verify hands off to host navigation; keep the lock so
         // the consumed code cannot be resubmitted while the page unloads.
@@ -159,6 +194,7 @@ export function SignInFlow({
         inFlight.current = false;
       })
       .catch(() => {
+        if (resending) setDelivery("idle");
         dispatch({ type: "failed", error: labels.requestFailed });
         inFlight.current = false;
       });
@@ -166,7 +202,7 @@ export function SignInFlow({
 
   const sendCode = (e: React.FormEvent): void => {
     e.preventDefault();
-    if (!email) return;
+    if (!email || seconds) return;
     run(() => onSendCode(email), "sent");
   };
 
@@ -187,13 +223,14 @@ export function SignInFlow({
             id={`${idPrefix}-email`}
             type="email"
             value={email}
+            disabled={busy}
             onChange={e => dispatch({ type: "email", value: e.currentTarget.value })}
             placeholder={labels.emailPlaceholder}
             required
             autoComplete={emailAutoComplete}
           />
-          <SignInButton type="submit" className="w-full" busy={busy} disabled={!email}>
-            {labels.sendButton}
+          <SignInButton type="submit" className="w-full" busy={busy} disabled={!email || seconds > 0}>
+            {resend && seconds ? resend.countdown(seconds) : labels.sendButton}
           </SignInButton>
         </form>
       ) : (
@@ -204,8 +241,11 @@ export function SignInFlow({
           }}
           className="space-y-2"
         >
-          <p className="text-xs text-muted-foreground">{labels.sentTo(email)}</p>
+          <p className="text-xs text-muted-foreground" role="status">
+            {resend && delivery === "resent" ? resend.sentTo(email) : labels.sentTo(email)}
+          </p>
           <OneTimeCodeInput
+            ref={input}
             id={`${idPrefix}-otp`}
             aria-label={labels.otpLabel}
             autoComplete="one-time-code"
@@ -216,14 +256,31 @@ export function SignInFlow({
             onComplete={verifyCode}
             required
           />
-          <SignInButton type="submit" className="w-full" busy={busy} disabled={otp.length !== 6}>
+          <SignInButton
+            type="submit"
+            className="w-full"
+            busy={busy && delivery !== "sending"}
+            disabled={busy || otp.length !== 6}
+          >
             {labels.verifyButton}
           </SignInButton>
+          {resend && (
+            <SignInButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              busy={delivery === "sending"}
+              disabled={busy || seconds > 0}
+              onClick={sendCode}
+            >
+              {seconds ? resend.countdown(seconds) : resend.button}
+            </SignInButton>
+          )}
           <button
             type="button"
+            disabled={busy}
             onClick={() => {
-              inFlight.current = false;
-              dispatch({ type: "back" });
+              if (!inFlight.current) dispatch({ type: "back" });
             }}
             className="text-xs text-muted-foreground underline-offset-2 hover:underline"
           >

@@ -121,11 +121,19 @@ import "@aotter/mantle-ui/kit.css";
 `SignInFlow` exports Admin's own two-step email-OTP form (email screen, then
 six-digit code screen). The host injects transport (`onSendCode`,
 `onVerifyCode`), whatever navigation follows a successful verify, and all copy;
-the component owns only the step, busy, and error state. A verify that resolves
+the component owns the form state. A verify that resolves
 without an error is terminal: the form stays busy and locked so the consumed
 code cannot be resubmitted, and the host must navigate or unmount it (Admin
 does `window.location.assign`). Admin renders the same component, so a host's
 sign-in cannot drift from it.
+
+Pass `resend={{ button, countdown, sentTo }}` to show a resend button on the
+code screen. Supply the button text and functions that format the remaining
+seconds and the email address for the resend confirmation. The same
+`onSendCode` callback handles both sends. Success clears the code and starts
+a 60-second cooldown. Returning `{ error, retryAfter }` keeps the code and
+waits that many seconds before another send. Verification remains available
+during the countdown. The server still enforces delivery limits.
 
 Use `@aotter/mantle-ui/tokens.css` when an application only needs the
 Mantle color, radius, background, and sidebar variables. The kit intentionally

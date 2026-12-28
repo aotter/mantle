@@ -1,7 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { AuthCard, AuthLegalNotice, Button, Card, CardContent, CardHeader, Input } from "../src/kit/index.js";
+import {
+  AuthCard,
+  AuthLegalNotice,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  Input,
+  SIGN_IN_FLOW_INITIAL,
+  signInFlowReducer,
+} from "../src/kit/index.js";
 
 describe("Mantle UI kit", () => {
   it("renders the shared shadcn primitives without an Admin runtime", () => {
@@ -16,6 +26,13 @@ describe("Mantle UI kit", () => {
     expect(html).toContain('data-slot="card"');
     expect(html).toContain('data-slot="input"');
     expect(html).toContain('data-slot="button"');
+  });
+
+  it("clears the existing OTP only after a successful resend", () => {
+    const state = { ...SIGN_IN_FLOW_INITIAL, step: "otp" as const, otp: "123", busy: true };
+    expect(signInFlowReducer(state, { type: "sent", error: "wait" })).toMatchObject({ otp: "123", busy: false });
+    expect(signInFlowReducer(state, { type: "failed", error: "offline" })).toMatchObject({ otp: "123", busy: false });
+    expect(signInFlowReducer(state, { type: "sent" })).toMatchObject({ otp: "", step: "otp", busy: false });
   });
 
   it("renders only the legal links supplied by the host application", () => {
