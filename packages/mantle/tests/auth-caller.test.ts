@@ -2082,11 +2082,26 @@ describe("verified user field sources", () => {
 });
 
 test("all credentials load the same current roles, ban and JSON user fields", async () => {
-  const fields = { region: { type: "string", multiple: true } } as const;
-  const app = await makeApp({ additionalFields: { region: { type: "json", required: false, input: false } } });
+  const fields = {
+    region: { type: "string", multiple: true },
+    assignments: {
+      type: "record",
+      multiple: true,
+      properties: { unit: { type: "string" }, active: { type: "boolean" } },
+    },
+  } as const;
+  const assignments = [
+    { unit: "JP", active: true },
+    { unit: "TW", active: false },
+  ];
+  const app = await makeApp({
+    additionalFields: {
+      assignments: { type: "json", required: false, input: false },
+      region: { type: "json", required: false, input: false },
+    },
+  });
   const { cookie, userId } = await app.signIn();
   const { internalAdapter } = await app.auth.$context;
-  await internalAdapter.updateUser(userId, { role: "admin,editor", region: { all: true } } as never);
   const { accessToken } = await oauthAccessToken(app, cookie);
   const service = authenticatedAs({ id: userId, role: "admin", region: ["JP"] }, { fields, credential: "api-key" });
   const resolve = (withFields = true) =>
@@ -2101,14 +2116,24 @@ test("all credentials load the same current roles, ban and JSON user fields", as
         resolveCredential: () => service,
       }),
     ]);
+  // Existing users have NULL in a newly added optional JSON field.
+  for (const caller of await resolve()) {
+    expect(caller.kind).toBe("user");
+    expect(fieldsOf(caller)).toEqual({});
+  }
+  await internalAdapter.updateUser(userId, { role: "admin,editor", assignments, region: { all: true } } as never);
   for (const caller of await resolve()) {
     expect(rolesOf(caller)).toEqual(["admin", "editor"]);
-    expect(fieldsOf(caller)).toEqual({ region: { all: true } });
+    expect(fieldsOf(caller)).toEqual({ assignments, region: { all: true } });
   }
-  app.sqlite.run("UPDATE user SET role = ?, region = ? WHERE id = ?", ["editor", JSON.stringify(["TW"]), userId]);
+  app.sqlite.run("UPDATE user SET role = ?, region = ?, assignments = '[]' WHERE id = ?", [
+    "editor",
+    JSON.stringify(["TW"]),
+    userId,
+  ]);
   for (const caller of await resolve()) {
     expect(caller).toMatchObject({ admin: false, role: "editor" });
-    expect(fieldsOf(caller)).toEqual({ region: ["TW"] });
+    expect(fieldsOf(caller)).toEqual({ region: ["TW"], assignments: [] });
   }
   expect((await resolve(false))[2]).toMatchObject({ admin: false, role: "editor" });
   await internalAdapter.updateUser(userId, { banned: true } as never);

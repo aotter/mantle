@@ -503,7 +503,7 @@ test("bind capability: output with an OR-clause needs USER_REFS_V2, and a V1-onl
   // This runtime links both; an unknown version still fails.
   expect(() => userRefs(true, 1)).not.toThrow();
   expect(() => userRefs(true, 2)).not.toThrow();
-  expect(() => userRefs(true, 3)).toThrow("version");
+  expect(() => userRefs(true, 4)).toThrow("version");
   // A runtime that knows only V1 (the user-fields module before #2105) fails to load the OR output.
   const dir = resolve(directory, "v1-runtime"),
     kernel = resolve(import.meta.dir, "../src/kernel");

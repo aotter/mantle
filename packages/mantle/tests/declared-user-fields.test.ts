@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { compilePlan, d1Dialect } from "../src/build/compiler.js";
 import { describeApp } from "../src/domain/describe/index.js";
 import { hostCaller } from "../src/kernel/host-caller.js";
+import { scopeInsert, userBinds } from "../src/kernel/user-fields.js";
 import { userCaller } from "../src/kernel/user-caller.js";
 import { fieldsOf } from "../src/kernel/caller-identity.js";
 import type { Caller } from "../src/kernel/contracts.js";
@@ -256,6 +257,123 @@ test("the declaration grammar refuses reserved names, a multiple or enumerated b
   expect(await failure(orders(), list, duties(), duties())).toContain("UserField");
 });
 
+const properties = {
+  unit: { type: "string" },
+  duty: { type: "string" },
+  level: { type: "integer" },
+  rate: { type: "number" },
+  active: { type: "boolean" },
+} as const;
+const assignmentSpec = { type: "object", multiple: true, properties };
+const assignments = doc("UserField", "assignments", assignmentSpec);
+const review = { unit: "east", duty: "review", level: 2, rate: 1.5, active: true };
+const submit = { ...review, unit: "west", duty: "submit" };
+
+test("record declarations are closed, bounded and ineligible for row policy", async () => {
+  for (const overrides of [
+    { multiple: undefined },
+    { multiple: false },
+    { enum: [] },
+    { type: "string" },
+    { properties: undefined },
+    { properties: null },
+    { properties: [] },
+    { properties: {} },
+    { properties: Object.fromEntries(Array.from({ length: 9 }, (_, i) => ["key" + i, { type: "number" }])) },
+    { properties: { ["__proto__"]: { type: "string" } } },
+    ...[
+      null,
+      [],
+      "string",
+      {},
+      { type: "array" },
+      { type: "object" },
+      { type: "string", enum: ["a"] },
+      { type: "string", optional: true },
+    ].map(unit => ({ properties: { unit } })),
+  ]) {
+    expect(await failure(doc("UserField", "assignments", { ...assignmentSpec, ...overrides }))).toContain(
+      "INVALID_MANIFEST_ENVELOPE",
+    );
+  }
+  expect(await failure(orders("region IN auth.user('assignments')"), assignments)).toContain("USER_FIELD_CONFLICT");
+  const either = doc("View", "either", {
+    surface: "public",
+    restrict: { orders: "region IN auth.user('regions') OR auth.user('allRegions')" },
+    sql: "SELECT id FROM orders ORDER BY region, id",
+  });
+  expect(await failure(orders(), either, doc("UserField", "allRegions", assignmentSpec))).toContain(
+    "USER_FIELD_CONFLICT",
+  );
+  for (const view of [list, either]) {
+    const files = await generateOrThrow("bun-sqlite", [
+      { sourceId: "records.yaml", text: [orders(), view, assignments].join("\n---\n") },
+    ]);
+    expect(files["generated.ts"]).toContain("USER.userRefs(true, 3)");
+  }
+});
+
+test("record properties are described and pinned, and caller construction validates and freezes every row", async () => {
+  const compiled = await compile(orders(), list, assignments);
+  const changed = await compile(
+    orders(),
+    list,
+    doc("UserField", "assignments", { ...assignmentSpec, properties: { ...properties, level: { type: "number" } } }),
+  );
+  if (!compiled.ok || !changed.ok) throw Error("expected valid declarations");
+  const { userFields: fields, warnings } = compiled.plan.access!;
+  expect(warnings).toEqual([]);
+  const described = await describeApp(compiled.plan);
+  expect(described.access.assignments).toEqual({
+    type: "record",
+    multiple: true,
+    properties: { ...properties, level: { type: "number", integer: true } },
+  });
+  expect(described.targets.map(t => t._meta.targetHash)).not.toEqual(
+    (await describeApp(changed.plan)).targets.map(t => t._meta.targetHash),
+  );
+  const caller = (assignments: unknown) => userCaller({ id: "u", assignments }, { fields });
+  const first = { ...review };
+  const input = [first, submit, first];
+  const result = fieldsOf(caller(input)).assignments;
+  first.unit = "west";
+  input.pop();
+  expect(result).toEqual([review, submit, review]);
+  expect(Object.isFrozen(result)).toBe(true);
+  expect(Array.isArray(result) && result.every(Object.isFrozen)).toBe(true);
+  expect(fieldsOf(caller([])).assignments).toEqual([]);
+  expect(fieldsOf(caller(Array(64).fill(review))).assignments).toHaveLength(64);
+  expect(fieldsOf(caller(undefined))).toEqual({});
+  expect(fieldsOf(caller(null))).toEqual({});
+  for (const bad of [
+    review,
+    { all: true },
+    [null],
+    [[]],
+    Array(1),
+    Array(65).fill(review),
+    [Object.create(review)],
+    [{ ...review, extra: true }],
+    [{ ...review, active: 1 }],
+    [{ ...review, rate: Infinity }],
+    [{ ...review, level: 1.2 }],
+    [{ unit: "east", duty: "review", level: 2, active: true }],
+    ...[null, undefined, [], { all: true }, "", "\0", "\ud800", "é".repeat(129)].map(unit => [
+      review,
+      { ...review, unit },
+    ]),
+  ])
+    expect(() => caller(bad)).toThrow(expect.objectContaining({ code: "USER_FIELD_INVALID", status: 400 }));
+  // A caller from an app with a different declaration cannot bind records into SQL.
+  for (const sqlite of [true, false])
+    expect(() =>
+      userBinds(sqlite)({ k: "user", type: "string", multiple: true, field: "assignments" }, caller([review])),
+    ).toThrow("scalar");
+  expect(() => scopeInsert([{ column: "unit", field: "assignments", type: "string" }], caller([review]), {})).toThrow(
+    "scalar",
+  );
+});
+
 test("generated boundaries validate a declared-only field and expose it on caller.fields to authorize", async () => {
   const files = await generateOrThrow("bun-sqlite", [
     {
@@ -264,6 +382,7 @@ test("generated boundaries validate a declared-only field and expose it on calle
         orders(),
         list,
         duties({ description: "Duties" }),
+        assignments,
         doc("UserField", "seats", { type: "integer" }),
         doc("UserField", "vip", { type: "boolean" }),
       ].join("\n---\n"),
@@ -279,6 +398,11 @@ test("generated boundaries validate a declared-only field and expose it on calle
     db.exec(files["schema.sql"]!);
     const app = await import(resolve(dir, "generated.ts"));
     expect(app.userFields).toEqual({
+      assignments: {
+        type: "record",
+        multiple: true,
+        properties: { ...properties, level: { type: "number", integer: true } },
+      },
       duties: { type: "string", multiple: true, enum: ["orders", "refund_request"] },
       seats: { type: "number", integer: true, multiple: false },
       vip: { type: "boolean", multiple: false },
@@ -294,6 +418,8 @@ test("generated boundaries validate a declared-only field and expose it on calle
       },
       authorize: (_target: unknown, caller: Caller) => {
         seen = fieldsOf(caller);
+        if (Array.isArray(seen.assignments))
+          return seen.assignments.some(a => a.unit === "west" && a.duty === "review" && a.active === true);
         return !!(seen.duties as readonly string[] | undefined)?.includes("orders");
       },
     });
@@ -311,7 +437,16 @@ test("generated boundaries validate a declared-only field and expose it on calle
     expect((await call({ duties: ["orders"], seats: 2, vip: true })).status).toBe(200);
     expect(seen).toEqual({ duties: ["orders"], seats: 2, vip: true });
     expect((await call({ duties: ["refund_request"] })).status).toBe(403);
-    for (const user of [{ duties: ["other"] }, { duties: "orders,refund_request" }, { seats: 1.5 }, { vip: "true" }]) {
+    expect((await call({ assignments: [review, submit] })).status).toBe(403);
+    expect((await call({ assignments: [{ ...review, unit: "west" }, submit] })).status).toBe(200);
+    for (const user of [
+      { assignments: [{ ...review, active: "true" }] },
+      { assignments: { all: true } },
+      { duties: ["other"] },
+      { duties: "orders,refund_request" },
+      { seats: 1.5 },
+      { vip: "true" },
+    ]) {
       const response = await call({ duties: ["orders"], ...user });
       expect(response.status).toBe(412);
       expect((await response.json()).error.code).toBe("HOST_CONTRACT");

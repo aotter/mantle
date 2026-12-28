@@ -1,10 +1,4 @@
-export interface UserFieldSpec {
-  /** `boolean`: a field only a bare `auth.user('field')` restrict term reads (#2188), single-valued. */
-  readonly type: "string" | "number" | "boolean";
-  readonly integer?: true;
-  readonly multiple: boolean;
-  readonly enum?: readonly (string | number)[];
-}
+export type { UserField as UserFieldSpec } from "../../../../kernel/user-field-name.js";
 /** One value term of a row template: `column IN auth.user('field')`. */
 export interface UserScope {
   readonly column: string;

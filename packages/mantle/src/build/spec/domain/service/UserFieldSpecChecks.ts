@@ -1,8 +1,9 @@
 /** UserField: one caller field declared by name, its enum checked as the runtime checks values (ADR-0046, 2026-12-01). */
-import { validUserFieldName } from "../../../../kernel/user-field-name.js";
+import { userPropertyName, validUserFieldName } from "../../../../kernel/user-field-name.js";
 import type { UserFieldManifest } from "../model/ManifestGrammar.js";
 import { ManifestParseError, rejectUnknownKeys, validateLocalizedText } from "./ManifestFieldChecks.js";
 
+const mapping = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const TYPES = ["string", "integer", "number", "boolean"];
 // The values a caller may hold (kernel/user-caller.ts): integers, finite numbers, or strings of 1–256 UTF-8 bytes.
 const valid: Record<string, (v: unknown) => boolean> = {
@@ -18,17 +19,34 @@ const valid: Record<string, (v: unknown) => boolean> = {
 
 export function validateUserFieldSpec(m: UserFieldManifest, idx: number): UserFieldManifest {
   const s = m.spec as unknown as Record<string, unknown>;
-  rejectUnknownKeys(s, ["type", "multiple", "enum", "description"], idx, "/spec");
+  const type = s["type"];
+  rejectUnknownKeys(s, ["type", "multiple", type === "object" ? "properties" : "enum", "description"], idx, "/spec");
   if (!validUserFieldName(m.metadata.name))
     throw new ManifestParseError(
       `UserField metadata.name: invalid or reserved user field '${m.metadata.name}'`,
       idx,
       "/metadata/name",
     );
-  const type = s["type"];
+  if (type === "object") {
+    if (s["multiple"] !== true)
+      throw new ManifestParseError("UserField.spec.multiple must be true for objects", idx, "/spec/multiple");
+    const properties = s["properties"];
+    if (!mapping(properties) || !Object.keys(properties).length || Object.keys(properties).length > 8)
+      throw new ManifestParseError("UserField.spec.properties must name 1–8 properties", idx, "/spec/properties");
+    for (const [key, property] of Object.entries(properties)) {
+      const path = "/spec/properties/" + key;
+      if (!userPropertyName.test(key) || !mapping(property))
+        throw new ManifestParseError("Expected a named scalar property", idx, path);
+      rejectUnknownKeys(property, ["type"], idx, path);
+      if (typeof property["type"] !== "string" || !TYPES.includes(property["type"]))
+        throw new ManifestParseError("Expected a scalar property type", idx, path + "/type");
+    }
+    validateLocalizedText(s["description"], idx, "/spec/description", "UserField.spec.description", false);
+    return m;
+  }
   if (typeof type !== "string" || !TYPES.includes(type))
     throw new ManifestParseError(
-      `UserField.spec.type must be one of ${TYPES.join(", ")}; got ${JSON.stringify(type)}`,
+      `UserField.spec.type must be one of ${TYPES.join(", ")}, object; got ${JSON.stringify(type)}`,
       idx,
       "/spec/type",
     );

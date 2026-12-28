@@ -15,29 +15,60 @@ export const roleName = /^[a-z][a-zA-Z0-9_-]{0,62}$/;
 const invalid = (message: string): never => {
   throw new ContractError("USER_FIELD_INVALID", message, "auth:user", { status: 400 });
 };
+type ScalarField = Exclude<UserField, { type: "record" }>;
+function scalarValue(value: unknown, spec: Pick<ScalarField, "type" | "integer">, field: string): string | number {
+  if (typeof value !== spec.type) return invalid(`User field '${field}' must contain ${spec.type} values.`);
+  if (typeof value === "number") {
+    if (!(spec.integer ? Number.isInteger(value) : Number.isFinite(value)))
+      return invalid(`User field '${field}' must be ${spec.integer ? "an integer" : "finite"}.`);
+  } else if (typeof value === "string") {
+    const length = new TextEncoder().encode(value).length;
+    if (
+      !(value as string & { isWellFormed(): boolean }).isWellFormed() ||
+      value.includes("\0") ||
+      length < 1 ||
+      length > 256
+    )
+      return invalid(`User field '${field}' must be 1–256 UTF-8 bytes, without NUL or lone surrogates.`);
+  }
+  return value as string | number;
+}
+function booleanValue(value: unknown, field: string): boolean {
+  return typeof value === "boolean" ? value : invalid(`User field '${field}' must be true or false.`);
+}
 function valueOf(value: unknown, spec: UserField, field: string): UserValue {
-  // A boolean holds true or false only; { all: true } is the "every value" state of a set.
-  if (spec.type === "boolean")
-    return typeof value === "boolean" ? value : invalid(`User field '${field}' must be true or false.`);
+  if (spec.type === "record") {
+    if (!Array.isArray(value) || value.length > 64)
+      return invalid(`User field '${field}' must be an array of at most 64 records.`);
+    const properties = Object.entries(spec.properties);
+    return Object.freeze(
+      Array.from({ length: value.length }, (_, i) => {
+        const row = value[i];
+        if (
+          !row ||
+          typeof row !== "object" ||
+          Array.isArray(row) ||
+          (Object.getPrototypeOf(row) !== Object.prototype && Object.getPrototypeOf(row) !== null) ||
+          Reflect.ownKeys(row).length !== properties.length
+        )
+          return invalid(`User field '${field}' must contain records with exactly the declared properties.`);
+        const copy: Record<string, string | number | boolean> = {};
+        for (const [key, property] of properties) {
+          const path = field + "." + key;
+          if (!Object.hasOwn(row, key)) return invalid(`User field '${path}' is required.`);
+          copy[key] =
+            property.type === "boolean" ? booleanValue(row[key], path) : scalarValue(row[key], property, path);
+        }
+        return Object.freeze(copy);
+      }),
+    );
+  }
+  if (spec.type === "boolean") return booleanValue(value, field);
   if (isAllValues(value)) return Object.freeze({ all: true });
-  const scalar = (value: unknown): string | number => {
-    if (typeof value !== spec.type) return invalid(`User field '${field}' must contain ${spec.type} values.`);
-    if (typeof value === "number") {
-      if (!(spec.integer ? Number.isInteger(value) : Number.isFinite(value)))
-        return invalid(`User field '${field}' must be ${spec.integer ? "an integer" : "finite"}.`);
-    } else if (typeof value === "string") {
-      const length = new TextEncoder().encode(value).length;
-      if (
-        !(value as string & { isWellFormed(): boolean }).isWellFormed() ||
-        value.includes("\0") ||
-        length < 1 ||
-        length > 256
-      )
-        return invalid(`User field '${field}' must be 1–256 UTF-8 bytes, without NUL or lone surrogates.`);
-    }
-    if (spec.enum && !spec.enum.includes(value as string | number))
-      return invalid(`User field '${field}' is outside its enum.`);
-    return value as string | number;
+  const scalar = (value: unknown) => {
+    const item = scalarValue(value, spec, field);
+    if (spec.enum && !spec.enum.includes(item)) return invalid(`User field '${field}' is outside its enum.`);
+    return item;
   };
   if (!Array.isArray(value)) return scalar(value);
   if (!spec.multiple) return invalid(`User field '${field}' holds one value.`);

@@ -103,7 +103,7 @@ Values come from the verified Better Auth user record. Declare stored fields wit
 
 SQL cannot reference caller values: `auth.user()` fails with `USER_REF_SCOPE_ONLY`, and `auth.hasRole()` / `auth.role()` with `AUTH_ROLE_REMOVED`. Put the term in a `scope` or `restrict` instead; memberships and roles reach them as user fields, never as reads of an auth plugin's tables ([organization members](#organization-members-and-invitations)). Names are literals; Better Auth core fields and names beginning `mantle` are reserved.
 
-Values come from the original frozen Caller, which holds identity in a private WeakMap. Anonymous and copied/unbranded callers have no roles or user fields. Values are validated and frozen: finite numbers, integers when the field scopes an `integer` column; `true` or `false` for a field a bare restrict term reads; strings of 1–256 UTF-8 bytes without NUL or lone surrogates; arrays of at most 64 items with duplicates removed, only for multi-valued fields. `{ all: true }` is the typed "every value" state of one field, refused for a `boolean` field; storing it requires a Better Auth additional field of type `json`. Unknown user fields are discarded. A missing or empty value is refused before SQL runs (`UNAUTHENTICATED` for anonymous callers, otherwise `AUTH_DENIED`); it never matches every row. Inside a restrict OR-clause it instead matches no row for that term, so the clause's other terms decide ([creator or organization owner](#creator-or-organization-owner)); a host caller's field that the host did not forward at all is still refused there (`HOST_CONTRACT`, 412), and only a forwarded empty array matches no row. Never mint verified users from request data. Resolve credentials before constructing an identity, and pass the original Caller to generated operations.
+Values come from the original frozen Caller, which holds identity in a private WeakMap. Anonymous and copied/unbranded callers have no roles or user fields. Values are validated and frozen: finite numbers, integers when the field scopes an `integer` column; `true` or `false` for a field a bare restrict term reads; strings of 1–256 UTF-8 bytes without NUL or lone surrogates; scalar arrays of at most 64 items with duplicates removed, only for multi-valued fields. `{ all: true }` is the typed "every value" state of one field, refused for `boolean` and `object` fields; storing it requires a Better Auth additional field of type `json`. Unknown user fields are discarded. A missing or empty value is refused before SQL runs (`UNAUTHENTICATED` for anonymous callers, otherwise `AUTH_DENIED`); it never matches every row. Inside a restrict OR-clause it instead matches no row for that term, so the clause's other terms decide ([creator or organization owner](#creator-or-organization-owner)); a host caller's field that the host did not forward at all is still refused there (`HOST_CONTRACT`, 412), and only a forwarded empty array matches no row. Never mint verified users from request data. Resolve credentials before constructing an identity, and pass the original Caller to generated operations.
 
 ### Creator or organization owner
 
@@ -206,17 +206,18 @@ const authorize: Authorize = (target, caller) => {
 What `caller.fields.<name>` holds is the shared `UserValue` union, not a per-field type, so check its shape before
 using it:
 
-- a `multiple` field: an array of its values, or a single value when the source supplied one (a scalar is accepted for
+- a `multiple` scalar field: an array of its values, or a single value when the source supplied one (a scalar is accepted for
   a `multiple` field and kept as given), or `{ all: true }` when the source stores that (a Better Auth `json` field or a
   host's `user`);
 - a single-valued `string`, `integer` or `number` field: one value, or `{ all: true }` as above;
 - a `boolean` field: `true` or `false` only; `{ all: true }` is refused when the identity is built;
+- an `object` field: an array of records as shown below;
 - a field the source does not supply: absent.
 
-- `type` is `string`, `integer`, `number` or `boolean`. `multiple` (default `false`) makes the value an array of at
+- A scalar field's `type` is `string`, `integer`, `number` or `boolean`. `multiple` (default `false`) makes the value an array of at
   most 64 values. A `boolean` is never `multiple` and has no `enum`.
 - `enum` is optional; its values are distinct and of the field's type (integers for `integer`, strings of 1–256 UTF-8
-  bytes). Without one, generation warns `USER_FIELD_VALUES_UNENUMERATED`, as for an inferred field.
+  bytes). Without one, a string or numeric field warns `USER_FIELD_VALUES_UNENUMERATED`, as for an inferred field.
 - `description` is a string or locale map. It is listed by `describe` only: it is not part of `targetHash` or of
   generated code.
 - The name follows the field name rules above: Better Auth core fields and names beginning `mantle` are refused.
@@ -242,6 +243,43 @@ using it:
 
 Row isolation belongs in `scope` and `restrict`. An `authorize` check on a declared field decides whether a caller may
 use a target, never which rows it sees.
+
+#### Keeping related values together
+
+If a caller reviews orders in one unit and submits them in another, test the unit and duty on **the same record**.
+
+```yaml
+apiVersion: cms.mantle.aotter.net/v2
+kind: UserField
+metadata: { name: assignments }
+spec:
+  type: object
+  multiple: true
+  properties:
+    unit: { type: string }
+    duty: { type: string }
+    level: { type: integer }
+    active: { type: boolean }
+```
+
+```ts
+const assignments = "fields" in caller ? caller.fields?.assignments : undefined;
+const canReview = Array.isArray(assignments) && assignments.some(
+  a => a.unit === unit && a.duty === "review" && a.level >= 2 && a.active === true,
+);
+```
+
+Declare 1–8 required properties. Each name matches `^[a-z][a-zA-Z0-9_]{0,62}$` and each definition contains only
+`type`, a scalar type from above. Supply an array of up to 64 plain records, each with exactly these keys.
+The caller boundary validates the scalar values and freezes a copy, preserving order and duplicates. It rejects
+single records, `{ all: true }`, null items or properties and nested values. A top-level `null` leaves the field
+absent, as for scalar fields. Existing users can sign in before a new column is populated. Only application code
+interprets these records. A
+`scope` or `restrict` using this field fails generation with `USER_FIELD_CONFLICT`.
+
+Upgrade the runtime before using this declaration. Generated `userFields` and `describe` report `type: record`,
+`multiple: true` and `properties`, with `integer` represented as `{ type: "number", integer: true }`.
+Changing a property changes every target pin.
 
 ### Organization members and invitations
 
